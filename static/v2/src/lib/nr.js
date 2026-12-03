@@ -132,7 +132,7 @@ export const NR_DEFAULTS = {
     // is heard. Its own strength rather than the one above, because the two
     // mean different things: LSA's is the depth of a cut, this is a dry/wet
     // mix, and a mix at LSA's 40% is a denoiser mostly switched off.
-    // 'auto' runs the light model for the mode (CW's in CW, voice's otherwise);
+    // 'auto' runs the full model for the mode (CW's in CW, voice's otherwise);
     // or one by name: 'voice' | 'voice-light' | 'cw' | 'cw-light'.
     hnModel: 'auto',
     hnStrength: 100,

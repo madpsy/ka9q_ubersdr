@@ -17,9 +17,8 @@ Each file holds two of upstream's four models (ids from `wasm/denoise_web.c`):
 | 1 | Voice light | `denoise-voice.wasm` | The first design, as CW light |
 | 2 | Voice (full) | `denoise-voice.wasm` | "v2", as CW full |
 
-The client's Auto setting runs the light model for the mode, which costs next to nothing on any
-device. The full models are better denoisers but take a sixth of a core or more (more than a
-Raspberry Pi 4 has), so they run only when chosen by name.
+The client's Auto setting runs the full model for the mode. The light ones cost next to nothing,
+and are there for devices that can't spare a sixth of a core.
 
 Both files are `web/public/` in <https://github.com/e04/HamNoise> at commit `67ba309`
 (2 November 2026), unchanged. They are upstream's own builds (`web/scripts/build-wasm.sh`, Emscripten

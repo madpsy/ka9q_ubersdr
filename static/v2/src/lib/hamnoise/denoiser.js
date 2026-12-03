@@ -37,7 +37,8 @@
 // stream: light 0.3-0.8% on a Mac or a Ryzen and 4% on a Raspberry Pi 4; full
 // 13-18% on a Mac, 40-70% on a busy Ryzen, and 270-370% on a Pi 4, which
 // cannot run them at all. Upstream's own app offers CW light and voice full
-// only; Auto here runs the light pair (modelForMode).
+// only. Auto here runs the full pair, and drops to the light pair on a device
+// that cannot keep up (client.js, LOAD_FALLBACK).
 export const MODEL_CW_LIGHT = 0;
 export const MODEL_VOICE_LIGHT = 1;
 export const MODEL_VOICE = 2;
@@ -323,14 +324,14 @@ export async function instantiateHamNoise(bytes) {
 }
 
 /**
- * Which model to run: the one chosen, or under 'auto' the light model for the
- * mode — CW's in CW, voice's otherwise. Auto is light so that choosing
- * HamNoise costs next to nothing on any device; the full models, better but a
- * sixth of a core and more (beyond a Raspberry Pi 4 altogether), are there to
- * be chosen by name.
+ * Which model to run: the one chosen, or under 'auto' the full model for the
+ * mode — CW's in CW, voice's otherwise — or its light one where `light` says
+ * the device cannot keep up with the full (client.js).
  */
-export function modelForMode(mode, choice = 'auto') {
+export function modelForMode(mode, choice = 'auto', light = false) {
     if (Object.prototype.hasOwnProperty.call(MODEL_IDS, choice)) return MODEL_IDS[choice];
     const m = String(mode || '').toLowerCase();
-    return m === 'cwu' || m === 'cwl' || m === 'cw' ? MODEL_CW_LIGHT : MODEL_VOICE_LIGHT;
+    const cw = m === 'cwu' || m === 'cwl' || m === 'cw';
+    if (light) return cw ? MODEL_CW_LIGHT : MODEL_VOICE_LIGHT;
+    return cw ? MODEL_CW : MODEL_VOICE;
 }

@@ -341,9 +341,11 @@ export function dbfsScaleFraction(scale, dbfs) {
 // is now an SNR in dB and the scale is the one that means: below 0 the channel
 // is empty, 3-10 dB is weak but readable speech, and 20 dB and up is armchair
 // copy. The ramp reaches green at 15 dB, where a signal stops improving in any
-// way the listener notices. See channelNoisePower in radiod_status.go.
+// way the listener notices. The scale runs on to 50 so a strong broadcast still
+// has room to move rather than sitting on the end stop. See channelNoisePower
+// in radiod_status.go.
 export const SNR_MIN = -5;
-export const SNR_MAX = 30;
+export const SNR_MAX = 50;
 export const SNR_COLOUR_MIN = 0;
 export const SNR_COLOUR_MAX = 15;
 

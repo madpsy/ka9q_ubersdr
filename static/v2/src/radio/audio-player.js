@@ -9,6 +9,7 @@ import { applyParams, buildChain, frameLevelDb, gateOpen, nextMakeupDb, shapeKey
 import { NRProcessor } from '../lib/nr.js';
 import { NR2Processor } from '../lib/nr2.js';
 import { getRmNoise } from '../lib/rmnoise.js';
+import { getHamNoise } from '../lib/hamnoise/client.js';
 import { NoiseBlanker } from '../lib/noiseBlanker.js';
 import { Emitter } from './emitter.js';
 import { MIN_BLOCK_SEC } from './constants.js';
@@ -894,7 +895,7 @@ export class AudioPlayer extends Emitter {
         const spec = this.iq ? {} : (this.noiseSpec || {});
         const nbOn = !!(spec.nb && spec.nb.enabled);
         const nrOn = !!(spec.nr && spec.nr.enabled);
-        const nrType = spec.nr && ['nr2', 'rmn'].includes(spec.nr.type) ? spec.nr.type : 'lsa';
+        const nrType = spec.nr && ['nr2', 'rmn', 'hn'].includes(spec.nr.type) ? spec.nr.type : 'lsa';
 
         // Same stages, same engine, *and already wired into this context*:
         // retune the instances in place. Sliders move often, and rebuilding a
@@ -965,6 +966,37 @@ export class AudioPlayer extends Emitter {
             this.nrType = nrType;
             const proc = this.ctx.createScriptProcessor(1024, 2, 2);
 
+            if (nrType === 'hn') {
+                // HamNoise, a neural denoiser run in a worker in this browser
+                // (lib/hamnoise/client.js says why a worker). Mono, as RM Noise
+                // is: channel 0 goes, and what comes back is written to both.
+                // `process` returns null while the model loads and while its
+                // queue primes, and the input plays meanwhile.
+                const hn = getHamNoise();
+                this.nr = null;
+                proc.onaudioprocess = (e) => {
+                    const inL = e.inputBuffer.getChannelData(0);
+                    const outL = e.outputBuffer.getChannelData(0);
+                    const outR = e.outputBuffer.getChannelData(1);
+                    let done = null;
+                    try {
+                        done = hn.process(inL, e.inputBuffer.sampleRate || this.sampleRate);
+                    } catch (err) {
+                        done = null;
+                    }
+                    if (done) { outL.set(done); outR.set(done); } else { outL.set(inL); outR.set(inL); }
+                };
+                node.connect(proc);
+                this.nrMakeup = this.ctx.createGain();
+                proc.connect(this.nrMakeup);
+                node = this.nrMakeup;
+                this.nrNode = proc;
+                this._tuneNoise(spec);
+                node.connect(this.filterHead);
+                this._noiseWired = true;
+                return;
+            }
+
             if (nrType === 'rmn') {
                 // Somebody else's denoiser, over the network — one mono stream,
                 // not one per channel: the two channels of this stream are the
@@ -1031,7 +1063,13 @@ export class AudioPlayer extends Emitter {
             }
         }
         // No instances for the network engine — its settings are an account and
-        // a model number, and they live on the bridge.
+        // a model number, and they live on the bridge. HamNoise's live in its
+        // client: the model choice and the strength, which is its dry/wet mix.
+        if (this.nrType === 'hn' && this.nrNode && spec.nr) {
+            const hn = getHamNoise();
+            hn.setChoice(spec.nr.hnModel);
+            hn.setWet((Number(spec.nr.hnStrength ?? 100) || 0) / 100);
+        }
         if (this.nr && spec.nr) {
             for (const r of this.nr) {
                 if (this.nrType === 'nr2') r.setParameters(spec.nr.strength, spec.nr.floor, spec.nr.adaptRate);

@@ -28,6 +28,7 @@ import {
     NB_WIDTH_STEP, TRACE_LEN, TRACE_MS,
 } from '../lib/noiseBlanker.js';
 import { NR_RANGES } from '../lib/nr.js';
+import { getHamNoise, LOAD_WARN } from '../lib/hamnoise/client.js';
 import { cssVar } from '../lib/audioWaterfall.js';
 import {
     RM_REGISTER_URL, getRmNoise, rmCredentials, rmFamilyOfModel, rmModeSupported,
@@ -142,6 +143,91 @@ function NbScope({ thresholdDb }) {
 // it, so moving between the two interfaces does not mean typing it again. That
 // is a real convenience and a real exposure, and the note under the fields
 // says so rather than leaving somebody to assume otherwise.
+// How the status line names each model (lib/hamnoise/denoiser.js MODEL_IDS).
+const HN_MODEL_LABEL = {
+    voice: 'voice', 'voice-light': 'light voice', cw: 'CW', 'cw-light': 'light CW',
+};
+
+// HamNoise (lib/hamnoise/): a neural denoiser trained on HF noise, run in a
+// worker in this browser. Its controls are the model, the mix and the makeup
+// gain; what it says back is what it is doing and what that costs, because a
+// fifth of a core is worth knowing about and a phone may not have it to spare.
+function HamNoiseControls({ nr, setNr }) {
+    const hn = getHamNoise();
+    const [, bump] = useState(0);
+    useEffect(() => hn.on('change', () => bump((n) => n + 1)), [hn]);
+
+    const which = HN_MODEL_LABEL[hn.model] || 'voice';
+    let status;
+    if (hn.status === 'loading') status = `Loading the ${which} model…`;
+    else if (hn.status === 'ready') {
+        status = `${which[0].toUpperCase()}${which.slice(1)} model`
+            + (hn.paused ? ' · idle on silence' : ` · ${Math.round(hn.load * 100)}% CPU`)
+            + ` · ${Math.round(hn.latencyMs)} ms`;
+    } else if (hn.status === 'error') status = null;
+    else status = 'Starts with the audio';
+
+    return (
+        <>
+            {/* A select, not chips: five choices, and the light pair need
+                their word. */}
+            <Field label="Model" inline>
+                <select
+                    className="select"
+                    value={HN_MODEL_LABEL[nr.hnModel] ? nr.hnModel : 'auto'}
+                    onChange={(e) => setNr({ hnModel: e.target.value })}
+                    aria-label="HamNoise model"
+                >
+                    <option value="auto" title="The full CW model in CW, the full voice model otherwise">Auto</option>
+                    <option value="voice" title="The full voice model — the best on SSB, about a sixth of a core">Voice</option>
+                    <option value="voice-light" title="The light voice model — next to no CPU, but it takes some of the speech down with the noise">Voice (light)</option>
+                    <option value="cw" title="The full CW model — the lowest floor, about an eighth of a core">CW</option>
+                    <option value="cw-light" title="The light CW model — next to no CPU">CW (light)</option>
+                </select>
+            </Field>
+            <Field label="Strength" hint={`${nr.hnStrength ?? 100}%`}>
+                <Slider
+                    value={nr.hnStrength ?? 100}
+                    {...NR_RANGES.strength}
+                    onChange={(v) => setNr({ hnStrength: v })}
+                />
+            </Field>
+            <Field
+                label="Makeup gain"
+                hint={`${nr.makeupDb >= 0 ? '+' : ''}${nr.makeupDb} dB`}
+            >
+                <Slider
+                    value={nr.makeupDb}
+                    {...NR_RANGES.makeupDb}
+                    onChange={(v) => setNr({ makeupDb: v })}
+                />
+            </Field>
+            {hn.status === 'error' && (
+                <div className="note note--warn note--tight">
+                    HamNoise stopped: {hn.error}. The audio is going through untouched.
+                </div>
+            )}
+            {status && <div className="note note--tight">{status}</div>}
+            {hn.fellBack && (
+                <div className="note note--warn note--tight">
+                    This device could not keep up with the full model, so Auto switched to the
+                    light one. Choose a model by name to override.
+                </div>
+            )}
+            {hn.status === 'ready' && hn.load > LOAD_WARN && (
+                <div className="note note--warn note--tight">
+                    This device is only just keeping up with the {which} model. If the audio
+                    skips, choose a light model, which costs next to nothing.
+                </div>
+            )}
+            <div className="note note--tight">
+                HamNoise by e04 — a neural network trained on HF noise, run in this
+                browser. Nothing leaves it. Strength mixes the original back in.
+            </div>
+        </>
+    );
+}
+
 function RmNoiseControls() {
     const { tuning } = useRadio();
     const rm = getRmNoise();
@@ -445,7 +531,7 @@ export default function NoisePanel({ minimal }) {
             {nr.enabled && (
                 <Segmented
                     size="sm"
-                    value={['nr2', 'rmn'].includes(nr.type) ? nr.type : 'lsa'}
+                    value={['nr2', 'rmn', 'hn'].includes(nr.type) ? nr.type : 'lsa'}
                     onChange={(v) => setNr({ type: v })}
                     options={[
                         {
@@ -462,6 +548,11 @@ export default function NoisePanel({ minimal }) {
                             value: 'nr2',
                             label: 'NR',
                             title: 'Classic spectral subtraction, long window — v1\u2019s engine, suits narrowband',
+                        },
+                        {
+                            value: 'hn',
+                            label: 'HamNoise',
+                            title: 'HamNoise — a neural denoiser trained on HF noise, run in this browser',
                         },
                         {
                             value: 'rmn',
@@ -500,7 +591,9 @@ export default function NoisePanel({ minimal }) {
                 dropped here is the reading of it, not the working of it. */}
             {!minimal && nr.enabled && nr.type === 'rmn' && <RmNoiseControls />}
 
-            {!minimal && nr.enabled && nr.type !== 'rmn' && (
+            {!minimal && nr.enabled && nr.type === 'hn' && <HamNoiseControls nr={nr} setNr={setNr} />}
+
+            {!minimal && nr.enabled && nr.type !== 'rmn' && nr.type !== 'hn' && (
                 <>
                     <Field label="Strength" hint={`${nr.strength}%`}>
                         <Slider

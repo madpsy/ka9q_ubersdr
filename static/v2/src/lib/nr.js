@@ -126,6 +126,14 @@ export const NR_DEFAULTS = {
     // NR2's own knobs, unused by the LSA engine.
     floor: 10,
     adaptRate: 1.0,
+    // 'hn', HamNoise (lib/hamnoise/): which model, and how much of its output
+    // is heard. Its own strength rather than the one above, because the two
+    // mean different things: LSA's is the depth of a cut, this is a dry/wet
+    // mix, and a mix at LSA's 40% is a denoiser mostly switched off.
+    // 'auto' runs the full model for the mode (CW's in CW, voice's otherwise);
+    // or one by name: 'voice' | 'voice-light' | 'cw' | 'cw-light'.
+    hnModel: 'auto',
+    hnStrength: 100,
 };
 
 // The panel's slider ranges, shared with the mappable functions

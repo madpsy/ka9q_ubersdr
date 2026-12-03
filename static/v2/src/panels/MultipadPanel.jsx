@@ -662,7 +662,7 @@ function NoiseSelect() {
     const rmUsable = !!rmCreds.username && !!rmCreds.password && !rm.authFailed;
     const showRmn = rmUsable || rm.ready;
 
-    const clientType = ['nr2', 'rmn'].includes(noise.nr.type) ? noise.nr.type : 'lsa';
+    const clientType = ['nr2', 'rmn', 'hn'].includes(noise.nr.type) ? noise.nr.type : 'lsa';
     // Chosen but unable to run: no entry to point at, and nothing is being done
     // to the audio, so this reads "off" rather than naming an engine that is
     // passing everything straight through. The Noise panel is where that gets
@@ -713,6 +713,7 @@ function NoiseSelect() {
             <optgroup label="This client">
                 <option value="client:lsa" title="MMSE-LSA over tracked minima — best on voice">LSA</option>
                 <option value="client:nr2" title="Classic spectral subtraction, long window">NR</option>
+                <option value="client:hn" title="HamNoise — a neural denoiser trained on HF noise, run in this browser">HamNoise</option>
                 {showRmn && (
                     <option
                         value="client:rmn"

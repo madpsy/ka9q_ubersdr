@@ -24,6 +24,7 @@ import { FILTER_DEFAULTS } from './audio-filters.js';
 import { NB_DEFAULTS } from '../lib/noiseBlanker.js';
 import { NR_DEFAULTS } from '../lib/nr.js';
 import { getRmNoise, rmCredentials, rmModeSupported } from '../lib/rmnoise.js';
+import { getHamNoise } from '../lib/hamnoise/client.js';
 import {
     AGC_CONTROLS, MAX_FREQ, MIN_FREQ, MODE_BY_ID, MODES, applyTuningRange, bandwidthLimits, defaultAGC,
     hasAGCSettings,
@@ -1020,6 +1021,16 @@ export function RadioProvider({ children }) {
         // the same reason the gate above is — the panel that shows the model is
         // usually not on screen when the mode changes.
         getRmNoise().matchModel(tuning.mode);
+    }, [tuning.mode, noise.nr.enabled, noise.nr.type]);
+
+    // HamNoise runs in a worker that exists only while it is the chosen engine
+    // and there is audio it can work on. Here, not in the panel, for the same
+    // reason as the two above: the panel is not always mounted. The mode goes
+    // to it whatever happens, because its Auto setting picks the CW model in CW.
+    useEffect(() => {
+        const hn = getHamNoise();
+        hn.setMode(tuning.mode);
+        hn.setActive(noise.nr.enabled && noise.nr.type === 'hn' && !isIQ(tuning.mode));
     }, [tuning.mode, noise.nr.enabled, noise.nr.type]);
 
     // Choosing the network engine is the instruction to connect, wherever it

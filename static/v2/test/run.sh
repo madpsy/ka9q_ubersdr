@@ -562,6 +562,8 @@ esbuild whisperwasm.entry.js --bundle --format=cjs --platform=node \
     --outfile=.build/whisperwasm.cjs --log-level=warning
 esbuild audioclass.entry.js --bundle --format=cjs --platform=node \
     --outfile=.build/audioclass.cjs --log-level=warning
+esbuild hamnoise.entry.js --bundle --format=cjs --platform=node \
+    --outfile=.build/hamnoise.cjs --log-level=warning
 esbuild ../src/extensions/whisper/wasm/worker.entry.js --bundle --format=iife \
     --outfile=.build/whisper-worker.js --log-level=warning
 esbuild ../src/lib/measure.js --bundle --format=cjs --platform=node \
@@ -646,6 +648,7 @@ node whisperengines.test.js
 node whisperpanel.test.js
 node whisperwasm.test.js
 node audioclass.test.js
+node hamnoise.test.js
 node ../native/audioclass/test.js
 node waterfall.test.js
 node waterfalltimes.test.js

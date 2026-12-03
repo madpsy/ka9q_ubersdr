@@ -108,6 +108,19 @@ AUDIOCLASS=(
     --outfile=dist/audioclass-worker.js
 )
 
+# HamNoise's worker (src/lib/hamnoise/), for the same reason: the client noise
+# stage posts audio to it so the model never runs on the page's thread. It
+# carries no module; it is handed the model's bytes, which are committed in
+# hamnoise/ and fetched by the page only when the engine is chosen.
+HAMNOISE=(
+    src/lib/hamnoise/worker.entry.js
+    --bundle
+    --format=iife
+    --target=es2020
+    --log-level=warning
+    --outfile=dist/hamnoise-worker.js
+)
+
 # The names a manifest may use, for the admin editor to check one against.
 #
 # Generated from the source rather than written out again: the icon keys and the
@@ -142,8 +155,9 @@ case "$MODE" in
         esbuild "${PLAYGROUND[@]}" --minify
         esbuild "${WHISPER[@]}" --minify
         esbuild "${AUDIOCLASS[@]}" --minify
+        esbuild "${HAMNOISE[@]}" --minify
         panel_meta
-        echo "built $OUT ($(numfmt --to=iec < <(wc -c < "$OUT"))), dist/panel-runtime.js, dist/playground-worker.js, dist/whisper-worker.js, dist/audioclass-worker.js and dist/v2.css"
+        echo "built $OUT ($(numfmt --to=iec < <(wc -c < "$OUT"))), dist/panel-runtime.js, dist/playground-worker.js, dist/whisper-worker.js, dist/audioclass-worker.js, dist/hamnoise-worker.js and dist/v2.css"
         ;;
     dev)
         esbuild "${COMMON[@]}" --sourcemap=inline
@@ -151,14 +165,16 @@ case "$MODE" in
         esbuild "${PLAYGROUND[@]}" --sourcemap=inline
         esbuild "${WHISPER[@]}" --sourcemap=inline
         esbuild "${AUDIOCLASS[@]}" --sourcemap=inline
+        esbuild "${HAMNOISE[@]}" --sourcemap=inline
         panel_meta
-        echo "built $OUT, dist/panel-runtime.js, dist/playground-worker.js, dist/whisper-worker.js and dist/audioclass-worker.js (dev)"
+        echo "built $OUT, dist/panel-runtime.js, dist/playground-worker.js, dist/whisper-worker.js, dist/audioclass-worker.js and dist/hamnoise-worker.js (dev)"
         ;;
     watch)
         esbuild "${RUNTIME[@]}" --sourcemap=inline
         esbuild "${PLAYGROUND[@]}" --sourcemap=inline
         esbuild "${WHISPER[@]}" --sourcemap=inline
         esbuild "${AUDIOCLASS[@]}" --sourcemap=inline
+        esbuild "${HAMNOISE[@]}" --sourcemap=inline
         panel_meta
         esbuild "${COMMON[@]}" --sourcemap=inline --watch
         ;;

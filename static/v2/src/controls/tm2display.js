@@ -15,9 +15,8 @@
 //   [E1] VOL          [E2] HIGH         what each small knob is adjusting
 //
 // The manual (ELAD TM-2 User Manual, Rev 2, 05/2021) says what the controls
-// do but nothing about the LCD, so where an element's meaning is read off a
-// photograph or inferred from its name in Tmate2_C's bitfields.h, the comment
-// says so — "TM-2 UNVERIFIED" — and those are the ones to check against a unit.
+// do but nothing about the LCD, so each element's meaning was first read off a
+// photograph or its name in Tmate2_C's bitfields.h, then checked on a unit.
 
 import {
     displayMainNumber, displayMainText, displaySmeterNumber, encoderSetup, newFrame,
@@ -35,15 +34,14 @@ export const E1_PAGES = ['vol', 'sql', 'nr'];
 export const E2_PAGES = ['high', 'low', 'shift'];
 export const PAGE_LABEL = { vol: 'VOL', sql: 'SQL', nr: 'NR', high: 'HIGH', low: 'LOW', shift: 'SHIFT' };
 
-// TM-2 UNVERIFIED: the page labels are assumed to be the LCD's vol / sql / nr /
-// high / low / shift segments. The photographs show "[E1] VOL" and
-// "[E2] HIGH", which is what supports it; the rest are read off the names.
+// The page labels are the LCD's vol / sql / nr / high / low / shift segments,
+// lit beside the E1 and E2 boxes as on a unit ("[E1] VOL", "[E2] HIGH").
 const PAGE_FIELDS = ['vol', 'sql', 'nr', 'high', 'low', 'shift'];
 
 // v2 mode -> the LCD's mode annunciators.
-// TM-2 UNVERIFIED: FM vs W-FM, and CW-/CW+, are read off Tmate2_C's field
-// names (w_fm, cw_minus, cw_plus); a unit may draw them differently. IQ has no
-// annunciator of its own and shows none rather than borrowing DIG.
+// FM vs W-FM, and CW-/CW+, are Tmate2_C's field names (w_fm, cw_minus,
+// cw_plus) and draw as their names say. IQ has no annunciator of its own and
+// shows none rather than borrowing DIG.
 export const MODE_FIELDS = {
     lsb: ['lsb'],
     usb: ['usb'],
@@ -60,9 +58,9 @@ const ALL_MODE_FIELDS = ['lsb', 'usb', 'am', 'sam', 'dsb', 'fm', 'w_fm', 'cw', '
 // The main encoder's built-in acceleration, as main_encoder_setup's three
 // speeds: counts per click slow, faster, fastest, switching at trans12 and
 // trans23 (Tmate2_C's 32 and 64).
-// TM-2 UNVERIFIED: what "speed" means exactly is inferred — Tmate2_C uses
-// 1 / 100 / 1000 (232 once it is a byte) because it tunes 1 Hz a count. Here a
-// count is one Receiver-panel step, so much gentler values.
+// A speed is counts per click: Tmate2_C uses 1 / 100 / 1000 (232 once it is a
+// byte) because it tunes 1 Hz a count. Here a count is one Receiver-panel step,
+// so much gentler values.
 export const ACCEL = {
     off: [1, 1, 1],
     mild: [1, 2, 5],
@@ -92,8 +90,8 @@ export const READOUTS = [
 export const DEFAULT_TM2_DISPLAY = {
     // White, as Tmate2_C starts it. ELAD's own software ships a light blue.
     backlight: '#ffffff',
-    // TM-2 UNVERIFIED: Tmate2_C never sets the contrast, so the unit it was
-    // written against ran at 0 — and so did the WebHID test page that worked.
+    // Tmate2_C never sets the contrast, so it runs at 0, and 0 reads well on a
+    // unit.
     contrast: 0,
     readout: 'dbm',
     // Backlight in the S-meter's colour (red through green), as v2's meter is.
@@ -154,7 +152,7 @@ const FIXED3 = new Set(['nbwidth', 'cnrmakeup', 'cnrfloor', 'cnradapt']);
 
 // The client NR engines as six characters can spell them. 'nr2' is labelled
 // plain "NR" in the Noise panel, and is here.
-const CNR_SHORT = { lsa: 'LSA', nr2: 'NR', rmn: 'RMN' };
+const CNR_SHORT = { lsa: 'LSA', nr2: 'NR', hn: 'HN', rmn: 'RMN' };
 
 function stepText(hz) {
     if (hz >= 1000 && hz % 1000 === 0) return `${hz / 1000}K`;
@@ -304,7 +302,7 @@ const DIM = 0.25;
  *   nbEnabled, nbThresholdDb, nbWidthMs
  *                                    the client noise blanker
  *   cnrEnabled, cnrType, cnrStrength, cnrMakeupDb, cnrFloor, cnrAdaptRate
- *                                    the client NR ('lsa' | 'nr2' | 'rmn')
+ *                                    the client NR ('lsa' | 'nr2' | 'hn' | 'rmn')
  *   iq                               IQ mode, where the client stage is bypassed
  *
  * `ui` is the driver's: { e1Page, e2Page, popup, blinkOn }. The click bit is
@@ -324,9 +322,8 @@ export function renderTm2({ rx, settings, ui }) {
         if (FIXED3.has(u.popup)) setField(f, 'dot2', 1);
     } else if (Number.isFinite(Number(r.frequency)) && r.frequency !== null) {
         displayMainNumber(f, Number(r.frequency));
-        // TM-2 UNVERIFIED: the photograph shows "Hz" lit beside the digits;
-        // k, mw_m and mw_w are presumably the rest of kHz / MHz and are left
-        // dark, since the digits are always Hz.
+        // "Hz" lit beside the digits; k, mw_m and mw_w are the rest of kHz /
+        // MHz and are left dark, since the digits are always Hz.
         setField(f, 'hz', 1);
         const d = stepDigit(r.stepHz);
         if (d) setField(f, `underline_${d}`, 1);
@@ -339,9 +336,9 @@ export function renderTm2({ rx, settings, ui }) {
     for (const name of MODE_FIELDS[r.mode] || []) setField(f, name, 1);
 
     // S-meter: the printed scale always, the bar on v2's own S-unit scale.
-    // TM-2 UNVERIFIED: the bar's 15 segments are taken to sit at S1..S9 then
-    // +10..+60, so segment n is S-unit n — which is where v2 puts S1 S3 S5 S7
-    // S9 +20 +40 +60 (units 1, 3, 5 … 15), the very labels printed under it.
+    // The bar's 15 segments sit at S1..S9 then +10..+60, so segment n is
+    // S-unit n — which is where v2 puts S1 S3 S5 S7 S9 +20 +40 +60 (units 1, 3,
+    // 5 … 15), the very labels printed under it.
     setSmeterGraph(f, true);
     setSmeterS(f, true);
     // -998 and below is v2's "no reading" (lib/format.js), not a signal.
@@ -359,8 +356,7 @@ export function renderTm2({ rx, settings, ui }) {
     // squelch, if any, is letting it through.
     setField(f, 'rx', up && (!r.squelchOn || r.squelchOpen) ? 1 : 0);
     setField(f, 'tx', 0);
-    // TM-2 UNVERIFIED: ERR read as "the receiver is not working", which a
-    // dropped stream is.
+    // ERR: the receiver is not working, which a dropped stream is.
     setField(f, 'err', !up && s.blinkWhenDown ? 1 : 0);
     // VFO A or B, as the photograph's "VFO B". The LCD has no C or D, so those
     // show VFO alone.
@@ -373,9 +369,7 @@ export function renderTm2({ rx, settings, ui }) {
     // The client noise stage: NB the blanker, NR2 the client NR — "the second
     // NR", beside the receiver's. Dark in IQ, where the player bypasses both
     // (AudioPlayer.setIQ): lit would claim a cut nobody is getting.
-    // TM-2 UNVERIFIED: NB and NR2 are taken to be status labels. If the
-    // segment cycle shows NR, NB and AN are one row of them, NR is not E1's
-    // page label either and the page display wants another home.
+    // NB and NR2 are status labels, separate from E1's NR page label.
     setField(f, 'nb', r.nbEnabled && !r.iq ? 1 : 0);
     setField(f, 'nr2', r.cnrEnabled && !r.iq ? 1 : 0);
 

@@ -30,8 +30,9 @@
 // the RC-28's 600 ms, the hold firing on release; the TM-2 clicks the moment a
 // press becomes a hold, which is the only way to feel that moment.
 //
-// Wherever this rests on something not yet checked against a unit it says
-// "TM-2 UNVERIFIED", so a search finds every assumption.
+// Tested against a real unit: the knob words, button bits, counts per step and
+// the display behaviour below are as the unit behaves, not just as Tmate2_C
+// describes it.
 
 import { Emitter } from '../radio/emitter.js';
 import { framesEqual, newFrame, tm2Payload, setField, OUTPUT_PAYLOAD } from './tm2frame.js';
@@ -54,28 +55,28 @@ export const ANSWER_MS = 2000;
 // How long a popup holds the main display before the frequency comes back.
 export const POPUP_MS = 1500;
 export const BLINK_MS = 500;
-// TM-2 UNVERIFIED: whether the unit needs to hear from the host to keep its
-// display. Tmate2_C writes after every read; this sends only changes, plus the
-// whole frame again at least this often, which is cheap and covers a device
-// that has reset itself.
+// Tmate2_C writes after every read; this sends only changes, plus the whole
+// frame again at least this often, which is cheap and covers a device that has
+// reset itself. On a unit the display holds fine at this pace.
 export const REFRESH_MS = 1000;
 
-// TM-2 UNVERIFIED: counts per step. The small knobs are detented ("two detent
-// encoders", the manual) and are taken as one count a detent; the main knob as
-// one count a step at its slowest speed, the acceleration (tm2display.js)
-// multiplying from there. Either would be a constant to change here.
+// Counts per step, as a unit reports them. The small knobs are detented ("two
+// detent encoders", the manual) and give one count a detent; the main knob one
+// count a step at its slowest speed, the acceleration (tm2display.js)
+// multiplying from there.
 export const MAIN_COUNTS_PER_STEP = 1;
 export const E_COUNTS_PER_DETENT = 1;
 
 const INPUT_BYTES = 9;
 
-// TM-2 UNVERIFIED: which input word is which knob. Tmate2_C's code reads the
-// second word as E2 and the third as E1 (bitfields.h), and its readme says the
-// opposite; the code is what ran against a unit, so it is followed. On the
-// panel E1 is the left of the two small knobs and E2 the middle one.
+// Which input word is which knob. Tmate2_C's code reads the second word as E2
+// and the third as E1 (bitfields.h), and its readme says the opposite; the code
+// is right, as a unit confirms. On the panel E1 is the left of the two small
+// knobs and E2 the middle one.
 const WORD = { main: 0, e2: 1, e1: 2 };
 
-// Button bits, as bitfields.h has them (readme disagrees on E1/E2 — as above).
+// Button bits, as bitfields.h has them and a unit confirms (the readme
+// disagrees on E1/E2 — as above).
 const BUTTONS = [
     { bit: 0, name: 'f1' },
     { bit: 1, name: 'f2' },

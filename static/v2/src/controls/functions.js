@@ -907,6 +907,7 @@ function snap(v, step, min, max) {
 export const CLIENT_NR_ENGINES = [
     { id: 'lsa', label: 'LSA' },
     { id: 'nr2', label: 'NR (spectral subtraction)' },
+    { id: 'hn', label: 'HamNoise' },
     { id: 'rmn', label: 'RM Noise' },
 ];
 
@@ -946,14 +947,17 @@ function cycleClientNr(ctx, dir) {
     }
 }
 
+// `key` may be a function of the part's state, for a setting that is a
+// different field depending on what is selected (Client NR strength).
 function noiseLevel(id, label, part, key, range, hint) {
     return {
         id, label, hint, accepts: CONTINUOUS,
         run: (ev, ctx) => {
-            const cur = Number(noiseOf(ctx)[part][key]);
+            const k = typeof key === 'function' ? key(noiseOf(ctx)[part]) : key;
+            const cur = Number(noiseOf(ctx)[part][k]);
             const now = Number.isFinite(cur) ? cur : range.min;
             const v = snap(toRange(ev, now, range.min, range.max, range.step), range.step, range.min, range.max);
-            ctx.actions.setNoise({ [part]: { [key]: v } });
+            ctx.actions.setNoise({ [part]: { [k]: v } });
         },
     };
 }
@@ -1053,8 +1057,12 @@ const NOISE_CLIENT = group('Noise reduction — this client', [
             return !!nr.enabled && nr.type === e.id;
         },
     })),
-    noiseLevel('cnr_strength', 'Client NR strength', 'nr', 'strength', NR_RANGES.strength,
-        'LSA and NR; RM Noise has its own'),
+    // HamNoise keeps a strength of its own (a dry/wet mix, where LSA's is the
+    // depth of a cut — lib/nr.js NR_DEFAULTS), so the knob moves whichever
+    // belongs to the engine in use. Same range, so the knob feels the same.
+    noiseLevel('cnr_strength', 'Client NR strength', 'nr',
+        (nr) => (nr.type === 'hn' ? 'hnStrength' : 'strength'), NR_RANGES.strength,
+        'LSA, NR and HamNoise; RM Noise has its own'),
     noiseLevel('cnr_makeup', 'Client NR makeup gain', 'nr', 'makeupDb', NR_RANGES.makeupDb),
     noiseLevel('cnr_floor', 'Client NR spectral floor', 'nr', 'floor', NR_RANGES.floor, 'the NR engine only'),
     noiseLevel('cnr_adapt', 'Client NR adaptation', 'nr', 'adaptRate', NR_RANGES.adaptRate, 'the NR engine only'),

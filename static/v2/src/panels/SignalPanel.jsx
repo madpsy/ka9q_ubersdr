@@ -40,7 +40,7 @@ const KEEP_MS = 1000;
 const S_TICKS = [['1', 1], ['3', 3], ['5', 5], ['7', 7], ['9', 9], ['+20', 11], ['+40', 13], ['+60', 15]]
     .map(([label, s]) => [label, (s - S_UNITS_MIN) / (S_UNITS_MAX - S_UNITS_MIN)]);
 
-const SNR_TICKS = [SNR_MIN, 0, 10, 20, 30, 40, SNR_MAX].map((v) => [String(v), snrFraction(v)]);
+const SNR_TICKS = [SNR_MIN, 0, 10, 20, 30, 40, 50, SNR_MAX].map((v) => [String(v), snrFraction(v)]);
 
 // Labels sit centred on their tick, except the outermost pair, which align to
 // the ends of the track so they cannot hang off the panel.
@@ -760,8 +760,8 @@ export default function SignalPanel({ minimal }) {
 
     // The SNR's own hold, on the same rule. Kept in dB rather than as a
     // position, because the scale stops at SNR_MAX and a strong broadcast is
-    // well past it: a hold clamped to the end stop would print 50 dB beside a
-    // live 58. The fall is the S-meter's, converted to dB on this scale. No
+    // well past it: a hold clamped to the end stop would print 60 dB beside a
+    // live 68. The fall is the S-meter's, converted to dB on this scale. No
     // reading clears it, so a hold does not survive into the next signal.
     const snrPeak = useRef(null);
     const snrPeakAt = useRef(0);

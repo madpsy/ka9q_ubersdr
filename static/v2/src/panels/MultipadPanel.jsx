@@ -73,7 +73,7 @@ function scaleLabel(hz, step) {
 // The SNR, as a tide behind the frequency scale.
 //
 // The same reading and the same ramp as the top bar's meter and the Signal
-// panel's — `snrFraction` over -5 to 50 dB, `snrColour` red through yellow to
+// panel's — `snrFraction` over -5 to 60 dB, `snrColour` red through yellow to
 // green — so a glance at any of the three says the same thing about the same
 // signal. What differs is that this one is not a control and is not read: it is
 // there to be seen out of the corner of the eye while the thumb is on the drum,

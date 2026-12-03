@@ -302,7 +302,7 @@ const DIM = 0.25;
  *   nbEnabled, nbThresholdDb, nbWidthMs
  *                                    the client noise blanker
  *   cnrEnabled, cnrType, cnrStrength, cnrMakeupDb, cnrFloor, cnrAdaptRate
- *                                    the client NR ('lsa' | 'nr2' | 'hn' | 'rmn')
+ *                                    the client NR ('hn' | 'lsa' | 'nr2' | 'rmn')
  *   iq                               IQ mode, where the client stage is bypassed
  *
  * `ui` is the driver's: { e1Page, e2Page, popup, blinkOn }. The click bit is

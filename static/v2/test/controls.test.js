@@ -822,23 +822,23 @@ t('walking the client engines skips RM Noise where it cannot run', () => {
         runFunction(dir > 0 ? 'cnr_next' : 'cnr_prev', TRIG, r);
         return lastNoise(r)[0].nr;
     };
-    // No login: LSA → NR → HamNoise and round. HamNoise needs nothing to run.
+    // No login: HamNoise → LSA → NR and round. HamNoise needs nothing to run.
+    assert.deepStrictEqual(walk('hn', +1), { type: 'lsa', enabled: true });
     assert.deepStrictEqual(walk('lsa', +1), { type: 'nr2', enabled: true });
     assert.deepStrictEqual(walk('nr2', +1), { type: 'hn', enabled: true });
-    assert.deepStrictEqual(walk('hn', +1), { type: 'lsa', enabled: true });
-    assert.deepStrictEqual(walk('lsa', -1), { type: 'hn', enabled: true });
-    // Logged in, on SSB: RM Noise is in the walk, after HamNoise.
+    assert.deepStrictEqual(walk('hn', -1), { type: 'nr2', enabled: true });
+    // Logged in, on SSB: RM Noise is in the walk, last.
     const ok = { rmn: { needsLogin: false } };
-    assert.deepStrictEqual(walk('hn', +1, ok), { type: 'rmn', enabled: true });
-    assert.deepStrictEqual(walk('lsa', -1, ok), { type: 'rmn', enabled: true });
+    assert.deepStrictEqual(walk('nr2', +1, ok), { type: 'rmn', enabled: true });
+    assert.deepStrictEqual(walk('hn', -1, ok), { type: 'rmn', enabled: true });
     // Logged in, but on AM, which RM Noise does not do.
     const am = { ...ok, tuning: { frequency: 909000, mode: 'am', bandwidthLow: -5000, bandwidthHigh: 5000 } };
-    assert.deepStrictEqual(walk('hn', +1, am), { type: 'lsa', enabled: true });
+    assert.deepStrictEqual(walk('nr2', +1, am), { type: 'hn', enabled: true });
     // Sitting on RM Noise with no login: on to the next one that runs.
-    assert.deepStrictEqual(walk('rmn', +1), { type: 'lsa', enabled: true });
-    assert.deepStrictEqual(walk('rmn', -1), { type: 'hn', enabled: true });
+    assert.deepStrictEqual(walk('rmn', +1), { type: 'hn', enabled: true });
+    assert.deepStrictEqual(walk('rmn', -1), { type: 'nr2', enabled: true });
     // A context that cannot say (the bridge, a test) counts as no login.
-    assert.deepStrictEqual(walk('hn', +1, { rmn: undefined }), { type: 'lsa', enabled: true });
+    assert.deepStrictEqual(walk('nr2', +1, { rmn: undefined }), { type: 'hn', enabled: true });
 });
 
 t('NR on any receiver: the receiver’s filters where it has them, else the client’s', () => {

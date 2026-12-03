@@ -905,9 +905,9 @@ function snap(v, step, min, max) {
 // The client NR engines, in the panel's order. Labelled as the panel labels
 // them: 'nr2' is shown as plain "NR" there, v1's spectral subtraction.
 export const CLIENT_NR_ENGINES = [
+    { id: 'hn', label: 'HamNoise' },
     { id: 'lsa', label: 'LSA' },
     { id: 'nr2', label: 'NR (spectral subtraction)' },
-    { id: 'hn', label: 'HamNoise' },
     { id: 'rmn', label: 'RM Noise' },
 ];
 

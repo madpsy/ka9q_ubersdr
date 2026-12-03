@@ -525,9 +525,14 @@ export default function NoisePanel({ minimal }) {
             {nr.enabled && (
                 <Segmented
                     size="sm"
-                    value={['nr2', 'rmn', 'hn'].includes(nr.type) ? nr.type : 'lsa'}
+                    value={['lsa', 'nr2', 'rmn'].includes(nr.type) ? nr.type : 'hn'}
                     onChange={(v) => setNr({ type: v })}
                     options={[
+                        {
+                            value: 'hn',
+                            label: 'HamNoise',
+                            title: 'HamNoise — a neural denoiser trained on HF noise, run in this browser',
+                        },
                         {
                             value: 'lsa',
                             label: 'LSA',
@@ -542,11 +547,6 @@ export default function NoisePanel({ minimal }) {
                             value: 'nr2',
                             label: 'NR',
                             title: 'Classic spectral subtraction, long window — v1\u2019s engine, suits narrowband',
-                        },
-                        {
-                            value: 'hn',
-                            label: 'HamNoise',
-                            title: 'HamNoise — a neural denoiser trained on HF noise, run in this browser',
                         },
                         {
                             value: 'rmn',

@@ -895,7 +895,7 @@ export class AudioPlayer extends Emitter {
         const spec = this.iq ? {} : (this.noiseSpec || {});
         const nbOn = !!(spec.nb && spec.nb.enabled);
         const nrOn = !!(spec.nr && spec.nr.enabled);
-        const nrType = spec.nr && ['nr2', 'rmn', 'hn'].includes(spec.nr.type) ? spec.nr.type : 'lsa';
+        const nrType = spec.nr && ['lsa', 'nr2', 'rmn'].includes(spec.nr.type) ? spec.nr.type : 'hn';
 
         // Same stages, same engine, *and already wired into this context*:
         // retune the instances in place. Sliders move often, and rebuilding a

@@ -221,8 +221,8 @@ function HamNoiseControls({ nr, setNr }) {
                 </div>
             )}
             <div className="note note--tight">
-                HamNoise by e04 — a neural network trained on HF noise, run in this
-                browser. Nothing leaves it. Strength mixes the original back in.
+                A neural network trained on HF noise, run in this browser. Nothing leaves it.
+                Strength mixes the original back in.
             </div>
         </>
     );

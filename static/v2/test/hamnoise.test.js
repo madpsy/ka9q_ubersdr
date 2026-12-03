@@ -78,16 +78,17 @@ t('each module imports nothing and runs both its models, full and light, at 9600
     assert.notStrictEqual(cw.denoise_web_set_model(D.MODEL_VOICE), 0);
 });
 
-t('modelForMode: Auto runs the full model for the mode; a named model wins', () => {
-    assert.strictEqual(D.modelForMode('cwu'), D.MODEL_CW);
-    assert.strictEqual(D.modelForMode('CWL'), D.MODEL_CW);
-    assert.strictEqual(D.modelForMode('usb'), D.MODEL_VOICE);
-    assert.strictEqual(D.modelForMode('am'), D.MODEL_VOICE);
+t('modelForMode: Auto runs the light model for the mode; a named model wins', () => {
+    assert.strictEqual(D.modelForMode('cwu'), D.MODEL_CW_LIGHT);
+    assert.strictEqual(D.modelForMode('CWL'), D.MODEL_CW_LIGHT);
+    assert.strictEqual(D.modelForMode('usb'), D.MODEL_VOICE_LIGHT);
+    assert.strictEqual(D.modelForMode('am'), D.MODEL_VOICE_LIGHT);
     assert.strictEqual(D.modelForMode('usb', 'cw'), D.MODEL_CW);
     assert.strictEqual(D.modelForMode('cwu', 'voice'), D.MODEL_VOICE);
     assert.strictEqual(D.modelForMode('usb', 'cw-light'), D.MODEL_CW_LIGHT);
     assert.strictEqual(D.modelForMode('cwu', 'voice-light'), D.MODEL_VOICE_LIGHT);
-    assert.strictEqual(D.modelForMode('usb', 'nonsense'), D.MODEL_VOICE);
+    assert.strictEqual(D.modelForMode('usb', 'voice'), D.MODEL_VOICE);
+    assert.strictEqual(D.modelForMode('usb', 'nonsense'), D.MODEL_VOICE_LIGHT);
     for (const [name, id] of Object.entries(D.MODEL_IDS)) assert.strictEqual(D.MODEL_NAMES[id], name);
 });
 
@@ -281,7 +282,7 @@ t('client: nothing is fetched or started until the engine is chosen and audio fl
     assert.strictEqual(hn.process(noise(1024, 0.1), RATE), null);
     await until(() => hn.status === 'ready', 'ready');
     assert.deepStrictEqual(env.fetched, ['hamnoise/denoise-voice.wasm']);
-    assert.strictEqual(hn.model, 'voice');
+    assert.strictEqual(hn.model, 'voice-light');
 });
 
 t('client: plays the input until a block and a half is queued, then the model’s audio', async () => {
@@ -301,7 +302,7 @@ t('client: plays the input until a block and a half is queued, then the model’
     assert.ok(played, 'the model’s audio after priming');
     assert.strictEqual(played.length, 1024);
     assert.ok(n >= 2, 'not before the queue had primed');
-    assert.strictEqual(hn.model, 'cw');
+    assert.strictEqual(hn.model, 'cw-light');
     // Steady state: every block from here on comes from the model.
     for (let i = 0; i < 20; i++) {
         assert.ok(hn.process(noise(1024, 0.1), RATE), `block ${i}`);
@@ -315,12 +316,12 @@ t('client: a mode change under Auto swaps the model; the bytes are fetched once 
     hn.setMode('usb');
     hn.setActive(true);
     hn.process(noise(1024, 0.1), RATE);
-    await until(() => hn.status === 'ready' && hn.model === 'voice', 'voice ready');
+    await until(() => hn.status === 'ready' && hn.model === 'voice-light', 'voice light ready');
     hn.setMode('cwu');
     assert.strictEqual(hn.status, 'loading');
-    await until(() => hn.status === 'ready' && hn.model === 'cw', 'cw ready');
+    await until(() => hn.status === 'ready' && hn.model === 'cw-light', 'cw light ready');
     hn.setMode('lsb');
-    await until(() => hn.status === 'ready' && hn.model === 'voice', 'voice again');
+    await until(() => hn.status === 'ready' && hn.model === 'voice-light', 'voice light again');
     assert.deepStrictEqual(env.fetched, ['hamnoise/denoise-voice.wasm', 'hamnoise/denoise-cw.wasm']);
     // A fixed choice ignores the mode.
     hn.setChoice('cw');
@@ -328,39 +329,13 @@ t('client: a mode change under Auto swaps the model; the bytes are fetched once 
     hn.setMode('usb');
     await settle();
     assert.strictEqual(hn.model, 'cw');
-    // The light models are in the same two files: nothing more is fetched.
-    hn.setChoice('cw-light');
-    await until(() => hn.status === 'ready' && hn.model === 'cw-light', 'cw light');
-    hn.setChoice('voice-light');
-    await until(() => hn.status === 'ready' && hn.model === 'voice-light', 'voice light');
-    assert.strictEqual(env.fetched.length, 2);
-});
-
-t('client: under Auto, a device that cannot keep up falls back to the light model', async () => {
-    const env = fakeWorkerEnv();
-    const hn = H.createHamNoise(env.deps);
-    hn.setMode('usb');
-    hn.setActive(true);
-    hn.process(noise(1024, 0.1), RATE);
-    await until(() => hn.status === 'ready' && hn.model === 'voice', 'voice ready');
-    const overloaded = () => env.made[0].onmessage({ data: { type: 'stats', load: 1.3, paused: false } });
-    overloaded();
-    assert.strictEqual(hn.fellBack, true);
-    await until(() => hn.status === 'ready' && hn.model === 'voice-light', 'voice light');
-    // And it stays light for the mode: CW under the fallback is CW light.
-    hn.setMode('cwu');
-    await until(() => hn.status === 'ready' && hn.model === 'cw-light', 'cw light');
-    // A model chosen by name is the operator's call: no fallback.
+    // The full models are in the same two files: nothing more is fetched.
     hn.setChoice('voice');
-    assert.strictEqual(hn.fellBack, false);
-    await until(() => hn.status === 'ready' && hn.model === 'voice', 'voice by name');
-    overloaded();
-    await settle();
-    assert.strictEqual(hn.model, 'voice');
-    assert.strictEqual(hn.fellBack, false);
-    // Back to Auto is a fresh start, on the full model.
+    await until(() => hn.status === 'ready' && hn.model === 'voice', 'voice full');
+    assert.strictEqual(env.fetched.length, 2);
+    // Back to Auto: the light model for the mode.
     hn.setChoice('auto');
-    await until(() => hn.status === 'ready' && hn.model === 'cw', 'cw full again');
+    await until(() => hn.status === 'ready' && hn.model === 'voice-light', 'auto again');
 });
 
 t('client: leaving the engine terminates the worker and plays the input', async () => {
@@ -392,7 +367,6 @@ t('NR defaults: HamNoise starts on Auto at full strength', () => {
     assert.strictEqual(H.NR_DEFAULTS.hnModel, 'auto');
     assert.strictEqual(H.NR_DEFAULTS.hnStrength, 100);
     assert.ok(H.LOAD_WARN > 0 && H.LOAD_WARN < 1);
-    assert.ok(H.LOAD_FALLBACK > H.LOAD_WARN && H.LOAD_FALLBACK < 1);
 });
 
 chain.then(() => console.log(`\n${pass} passed`));

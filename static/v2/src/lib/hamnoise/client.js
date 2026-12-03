@@ -34,18 +34,12 @@
 // engine ends the worker: it is a fifth of a core and the memory of a model,
 // for a stage nobody is listening through.
 
-import { MODEL_CW, MODEL_FILES, MODEL_NAMES, MODEL_VOICE, modelForMode } from './denoiser.js';
+import { MODEL_CW, MODEL_FILES, MODEL_NAMES, MODEL_VOICE, MODEL_VOICE_LIGHT, modelForMode } from './denoiser.js';
 
 export const WORKER_URL = 'dist/hamnoise-worker.js';
 // The CPU figure past which the panel warns: the worker is keeping up, but not
 // by much, and a busier page or a slower phone would tip it over.
 export const LOAD_WARN = 0.7;
-// Past this, under Auto, the full model is given up for the light one. At 1
-// the worker cannot keep up at all and the queue never fills, so what plays is
-// the input, untouched: the operator hears no NR and nothing saying why. A
-// Raspberry Pi 4 runs the full models at a third of real time and the light
-// ones at a twentieth of a core, so this is not hypothetical.
-export const LOAD_FALLBACK = 0.9;
 const PRIME_BLOCKS = 1.5;
 
 export function createHamNoise(deps = {}) {
@@ -67,8 +61,7 @@ export function createHamNoise(deps = {}) {
     let choice = 'auto';       // 'auto', or a model's name (denoiser.js MODEL_IDS)
     let wet = 1;
     let rate = 0;              // the stream rate the worker was set up for
-    let modelId = MODEL_VOICE; // the model the worker has, or is getting
-    let light = false;         // Auto has fallen back to the light models
+    let modelId = MODEL_VOICE_LIGHT; // the model the worker has, or is getting
     let initGen = 0;
     const bytes = new Map();   // file -> Promise<ArrayBuffer>: two models to a file
 
@@ -85,8 +78,7 @@ export function createHamNoise(deps = {}) {
         paused: false,         // the model is idle on a silent channel
         latencyMs: 0,
         underruns: 0,
-        model: 'voice',        // 'voice' | 'voice-light' | 'cw' | 'cw-light': running, or loading
-        fellBack: false,       // Auto is on the light models: the full ones could not keep up
+        model: 'voice-light',  // 'voice' | 'voice-light' | 'cw' | 'cw-light': running, or loading
 
         on(event, fn) {
             if (event !== 'change') return () => {};
@@ -113,10 +105,7 @@ export function createHamNoise(deps = {}) {
 
         /** 'auto', or a model's name: 'voice' | 'voice-light' | 'cw' | 'cw-light'. */
         setChoice(c) {
-            const next = Object.values(MODEL_NAMES).includes(c) ? c : 'auto';
-            // A new choice is a new start: Auto gets another go at the full model.
-            if (next !== choice) { light = false; api.fellBack = false; }
-            choice = next;
+            choice = Object.values(MODEL_NAMES).includes(c) ? c : 'auto';
             reconsider();
         },
 
@@ -225,7 +214,7 @@ export function createHamNoise(deps = {}) {
 
     function startModel() {
         if (!wanted || !rate) return;
-        const id = modelForMode(mode, choice, light);
+        const id = modelForMode(mode, choice);
         modelId = id;
         const gen = ++initGen;
         clearQueue();
@@ -252,7 +241,7 @@ export function createHamNoise(deps = {}) {
 
     function reconsider() {
         if (!wanted || !rate) return;
-        if (modelForMode(mode, choice, light) !== modelId || api.status === 'error') startModel();
+        if (modelForMode(mode, choice) !== modelId || api.status === 'error') startModel();
     }
 
     function onWorker(w, msg) {
@@ -265,11 +254,6 @@ export function createHamNoise(deps = {}) {
             if (api.status === 'ready') enqueue(msg.samples);
         } else if (msg.type === 'stats') {
             setState({ load: msg.load, paused: !!msg.paused });
-            if (choice === 'auto' && !light && msg.load > LOAD_FALLBACK) {
-                light = true;
-                api.fellBack = true;
-                startModel();
-            }
         } else if (msg.type === 'error') {
             fail(msg.message);
         }
@@ -290,10 +274,6 @@ export function createHamNoise(deps = {}) {
     function stop() {
         stopWorker();
         rate = 0;
-        // Leaving the engine forgets the fallback: next time, on a quieter
-        // page or after a reload, the full model gets another chance.
-        light = false;
-        api.fellBack = false;
         setState({ status: 'off', error: null, load: 0, paused: false, latencyMs: 0, underruns: 0 });
     }
 

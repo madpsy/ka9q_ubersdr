@@ -178,7 +178,7 @@ function HamNoiseControls({ nr, setNr }) {
                     onChange={(e) => setNr({ hnModel: e.target.value })}
                     aria-label="HamNoise model"
                 >
-                    <option value="auto" title="The full CW model in CW, the full voice model otherwise">Auto</option>
+                    <option value="auto" title="The light CW model in CW, the light voice model otherwise — next to no CPU on any device">Auto</option>
                     <option value="voice" title="The full voice model — the best on SSB, about a sixth of a core">Voice</option>
                     <option value="voice-light" title="The light voice model — next to no CPU, but it takes some of the speech down with the noise">Voice (light)</option>
                     <option value="cw" title="The full CW model — the lowest floor, about an eighth of a core">CW</option>
@@ -208,12 +208,6 @@ function HamNoiseControls({ nr, setNr }) {
                 </div>
             )}
             {status && <div className="note note--tight">{status}</div>}
-            {hn.fellBack && (
-                <div className="note note--warn note--tight">
-                    This device could not keep up with the full model, so Auto switched to the
-                    light one. Choose a model by name to override.
-                </div>
-            )}
             {hn.status === 'ready' && hn.load > LOAD_WARN && (
                 <div className="note note--warn note--tight">
                     This device is only just keeping up with the {which} model. If the audio

@@ -29,12 +29,15 @@
 // Four models, upstream's ids (denoise_web.c), two to a file. The light ones
 // are HamNoise's first design: one GRU of 64 units over a 256-point frame, in
 // hops of 144 samples (15 ms). The full ones are its "v2": a band-split RNN,
-// far larger, in hops of 96 (10 ms). Measured on real off-air audio (the
-// numbers are in the commit that added this): the full models are clearly the
-// better denoisers — voice light takes the speech down with the noise, CW full
-// leaves a far lower floor than CW light — and cost a sixth of a core or so
-// where the light ones cost next to nothing. Upstream's own app offers CW light
-// and voice full only.
+// far larger, in hops of 96 (10 ms). Measured on 30 s of real off-air audio
+// (December 2026): the full models are clearly the better denoisers — on 20 m
+// SSB voice full left the speech at its level with the floor 38 dB down, where
+// voice light took the speech down 16 dB with the noise; on 20 m CW, CW full
+// left a floor of -79 dBFS to CW light's -56. But in a share of one core, per
+// stream: light 0.3-0.8% on a Mac or a Ryzen and 4% on a Raspberry Pi 4; full
+// 13-18% on a Mac, 40-70% on a busy Ryzen, and 270-370% on a Pi 4, which
+// cannot run them at all. Upstream's own app offers CW light and voice full
+// only; Auto here runs the light pair (modelForMode).
 export const MODEL_CW_LIGHT = 0;
 export const MODEL_VOICE_LIGHT = 1;
 export const MODEL_VOICE = 2;
@@ -320,14 +323,14 @@ export async function instantiateHamNoise(bytes) {
 }
 
 /**
- * Which model to run: the one chosen, or under 'auto' the full model for the
- * mode — CW's in CW, voice's otherwise — or its light one where `light` says
- * the device cannot keep up with the full (client.js).
+ * Which model to run: the one chosen, or under 'auto' the light model for the
+ * mode — CW's in CW, voice's otherwise. Auto is light so that choosing
+ * HamNoise costs next to nothing on any device; the full models, better but a
+ * sixth of a core and more (beyond a Raspberry Pi 4 altogether), are there to
+ * be chosen by name.
  */
-export function modelForMode(mode, choice = 'auto', light = false) {
+export function modelForMode(mode, choice = 'auto') {
     if (Object.prototype.hasOwnProperty.call(MODEL_IDS, choice)) return MODEL_IDS[choice];
     const m = String(mode || '').toLowerCase();
-    const cw = m === 'cwu' || m === 'cwl' || m === 'cw';
-    if (light) return cw ? MODEL_CW_LIGHT : MODEL_VOICE_LIGHT;
-    return cw ? MODEL_CW : MODEL_VOICE;
+    return m === 'cwu' || m === 'cwl' || m === 'cw' ? MODEL_CW_LIGHT : MODEL_VOICE_LIGHT;
 }

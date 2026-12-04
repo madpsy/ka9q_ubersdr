@@ -15,10 +15,18 @@
 import React, { useEffect, useState } from '../react.js';
 import { useRadio } from '../radio/RadioContext.jsx';
 import { describeOthr } from '../lib/othr/processor.js';
+import { isIQ } from '../radio/constants.js';
+import { demodSettings, onDemodSettings, saveDemodSettings } from '../lib/iqDemod.js';
 
 export default function OthrTag() {
-    const { noise, player, actions } = useRadio();
-    const on = !!(noise.othr && noise.othr.enabled);
+    const { noise, player, actions, tuning } = useRadio();
+    // Two switches, one per kind of stream: the Noise panel's for demodulated
+    // audio, the IQ Demodulator panel's in an IQ mode. The tag follows the one
+    // that applies, and a click turns that one off.
+    const iq = isIQ(tuning.mode);
+    const [, bump] = useState(0);
+    useEffect(() => onDemodSettings(() => bump((n) => n + 1)), []);
+    const on = iq ? demodSettings().othr.enabled : !!(noise.othr && noise.othr.enabled);
     const [found, setFound] = useState(null);
     // The browser closes an open tooltip whenever its text changes, and this
     // one's does twice a second. While the pointer is on the tag the text it
@@ -49,7 +57,9 @@ export default function OthrTag() {
             onMouseLeave={release}
             onFocus={hold}
             onBlur={release}
-            onClick={() => actions.setNoise({ othr: { enabled: false } })}
+            onClick={() => (iq
+                ? saveDemodSettings({ othr: { ...demodSettings().othr, enabled: false } })
+                : actions.setNoise({ othr: { enabled: false } }))}
         >
             OTHR
         </button>

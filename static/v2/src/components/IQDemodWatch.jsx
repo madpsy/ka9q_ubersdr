@@ -31,7 +31,7 @@ import { getIQDemod, setIQSpan } from '../lib/iqDemod.js';
 import { usePlaybackHold } from '../lib/playbackHold.js';
 
 export default function IQDemodWatch() {
-    const { running, tuning, audio, player, iqPrompt, noise } = useRadio();
+    const { running, tuning, audio, player, iqPrompt } = useRadio();
     const demod = getIQDemod(player);
     const iq = isIQ(tuning.mode);
 
@@ -49,12 +49,8 @@ export default function IQDemodWatch() {
         if (def) setIQSpan(def.high - def.low);
     }, [iq, tuning.mode]);
 
-    // The OTH radar canceller's settings, which in IQ are this engine's to run
-    // (see IQDemod.setOthr); and a retune lets go of whatever it had.
-    const othr = noise && noise.othr;
-    useEffect(() => {
-        demod.setOthr(iq ? othr : null);
-    }, [demod, iq, othr && othr.enabled, othr && othr.quality]);
+    // A retune lets go of whatever radar the engine's canceller had hold of
+    // (IQDemod._cancelRadar): it belongs to the old frequency.
     useEffect(() => { demod.resetOthr(); }, [demod, tuning.frequency]);
 
     // Silent too while a recording is being played back (lib/playbackHold.js).

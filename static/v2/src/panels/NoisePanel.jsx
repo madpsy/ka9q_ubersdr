@@ -461,24 +461,17 @@ export default function NoisePanel({ minimal }) {
     // says which, and vanishing-then-appearing would read as a glitch.
     const serverAbsent = Array.isArray(dsp.schemas) && dsp.schemas.length === 0;
 
-    // The radar canceller's box. In its own variable because it is the one
-    // stage on this panel that also runs in IQ, where the rest is bypassed:
-    // there it works on the quadrature pair, ahead of the IQ demodulator (see
-    // IQDemod.setOthr), and sees the whole width of every radar in the band.
-    //
-    // The hint is the finding — a rate while a radar is locked, "listening"
-    // while there is none — because the switch being on changes nothing you
-    // can hear until there is one.
+    // The radar canceller's box. The hint is the finding — a rate while a
+    // radar is locked, "listening" while there is none — because the switch
+    // being on changes nothing you can hear until there is one.
     const iq = isIQ(tuning.mode);
     const othrStage = (
         <div className="noise-stage">
             <Field
                 label="OTH radar"
                 hint={!othr.enabled ? 'off'
-                    : othrFound ? (othrFound.count > 1 ? `${othrFound.count} radars` : `${othrFound.rate} Hz`)
-                        + (iq ? '' : ` · −${othrStatus.reductionDb.toFixed(0)} dB`)
+                    : othrFound ? `${othrFound.rate} Hz · −${othrStatus.reductionDb.toFixed(0)} dB`
                     : othrStatus && !othrStatus.supported ? 'not at this rate'
-                    : iq && !othrStatus ? 'waiting for the demodulator'
                     : 'listening'}
                 inline
             >
@@ -497,35 +490,29 @@ export default function NoisePanel({ minimal }) {
                             onChange={(e) => setOthr({ quality: e.target.value })}
                             aria-label="OTH radar canceller quality"
                         >
-                            <option value="best" title="Two passes: the most radar out, about half a second of delay">Best ({iq ? '0.61' : '0.54'} s delay)</option>
-                            <option value="fast" title="One pass: a few tenths of a dB less, half the delay">Fast ({iq ? '0.34' : '0.28'} s delay)</option>
+                            <option value="best" title="Two passes: the most radar out, about half a second of delay">Best (0.54 s delay)</option>
+                            <option value="fast" title="One pass: a few tenths of a dB less, half the delay">Fast (0.28 s delay)</option>
                         </select>
                     </Field>
-                    {/* Not in IQ: the level drop this undoes is an AGC's, and
-                        the pair has not met one yet. */}
-                    {!iq && (
-                        <Field label="Restore level" hint={othrStatus && othrStatus.makeupDb >= 0.5 ? `+${othrStatus.makeupDb.toFixed(0)} dB` : ''} inline>
-                            <Switch
-                                checked={othr.makeup !== false}
-                                onChange={(on) => setOthr({ makeup: on })}
-                                title="The receiver's AGC turned everything down for the radar; with it gone, bring the level back up"
-                            />
-                        </Field>
-                    )}
+                    <Field label="Restore level" hint={othrStatus && othrStatus.makeupDb >= 0.5 ? `+${othrStatus.makeupDb.toFixed(0)} dB` : ''} inline>
+                        <Switch
+                            checked={othr.makeup !== false}
+                            onChange={(on) => setOthr({ makeup: on })}
+                            title="The receiver's AGC turned everything down for the radar; with it gone, bring the level back up"
+                        />
+                    </Field>
                     {/* By hand, on top of that or instead of it: the same
                         plain gain, over the same range, as NR's. */}
-                    {!iq && (
-                        <Field
-                            label="Makeup gain"
-                            hint={`${(othr.makeupDb || 0) >= 0 ? '+' : ''}${othr.makeupDb || 0} dB`}
-                        >
-                            <Slider
-                                value={othr.makeupDb || 0}
-                                {...NR_RANGES.makeupDb}
-                                onChange={(v) => setOthr({ makeupDb: v })}
-                            />
-                        </Field>
-                    )}
+                    <Field
+                        label="Makeup gain"
+                        hint={`${(othr.makeupDb || 0) >= 0 ? '+' : ''}${othr.makeupDb || 0} dB`}
+                    >
+                        <Slider
+                            value={othr.makeupDb || 0}
+                            {...NR_RANGES.makeupDb}
+                            onChange={(v) => setOthr({ makeupDb: v })}
+                        />
+                    </Field>
                     {othrStatus && !othrStatus.supported ? (
                         <div className="note note--warn note--tight">
                             The canceller works on 8–24 kHz audio, and this mode's is {Math.round(player.sampleRate / 1000)} kHz.
@@ -535,9 +522,7 @@ export default function NoisePanel({ minimal }) {
                         <div className="note note--tight">
                             {othrFound
                                 ? othrFound.lines.map((l) => <div key={l}>{l}</div>)
-                                : iq
-                                    ? 'In IQ this runs on the quadrature pair, ahead of the IQ demodulator, and finds every radar in the band. Only what the demodulator plays is changed: recordings and the bridge get the stream as sent.'
-                                    : 'No radar in the passband. Nothing is changed until one is found; the audio is only delayed.'}
+                                : 'No radar in the passband. Nothing is changed until one is found; the audio is only delayed.'}
                         </div>
                     )}
                 </>
@@ -553,15 +538,13 @@ export default function NoisePanel({ minimal }) {
     // on the way out, which is worth saying where they are.
     if (iq) {
         return (
-            <div className="stack">
-                <Empty>
-                    Noise reduction and the blanker are not available in IQ
-                    mode — they are bypassed, so the quadrature pair reaches
-                    the recorder and the bridge exactly as the receiver sent
-                    it. Your settings are kept.
-                </Empty>
-                {othrStage}
-            </div>
+            <Empty>
+                Not available in IQ mode — noise reduction, the radar canceller
+                and the blanker are bypassed, so the quadrature pair reaches the
+                recorder and the bridge exactly as the receiver sent it. Your
+                settings are kept. The IQ Demodulator panel has a radar
+                canceller of its own, for what it plays.
+            </Empty>
         );
     }
 

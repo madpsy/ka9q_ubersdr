@@ -85,8 +85,9 @@ import {
     TRACK_MAX, TRACK_MIN, VFO_LABELS, addVfo, collapseVfos, demodMode, expandActiveVfo, getIQDemod, iqHalfSpan, offsetLimits, onDemodSettings,
     planForVfo, removeVfo, selectVfo, signalMeter, tapsFor, toggleVfo, updateVfo, vfoPassband, workingRate, modeMax, modeWidths,
     audioBandOf, clampLowCut, SSB_MIN_SPAN,
-    vfoWidth,
+    vfoWidth, demodSettings, saveDemodSettings,
 } from '../lib/iqDemod.js';
+import { describeOthr } from '../lib/othr/processor.js';
 
 // How often the level meters are redrawn while running. Twelve a second, which
 // is the rate the Signal panel's meters are sampled at and as fast as a bar is
@@ -1592,6 +1593,70 @@ function VfoRow({
 }
 
 /**
+ * The OTH radar canceller, for what this panel plays (lib/othr/).
+ *
+ * One switch for the stream rather than one per demodulator: it runs once, on
+ * the quadrature pair, ahead of all of them, and takes out every radar in the
+ * band — so every demodulator hears the band without it, wherever in the
+ * stream it is listening. Here rather than in the Noise panel because that
+ * panel is the demodulated audio's, and is bypassed in IQ.
+ *
+ * The hint is the finding: a rate (or a count) while there is a radar,
+ * "listening" while there is none, because being on changes nothing you can
+ * hear until there is one.
+ */
+function IQRadar({ player, minimal, hearing }) {
+    const othr = demodSettings().othr;
+    const set = (patch) => saveDemodSettings({ othr: { ...demodSettings().othr, ...patch } });
+    const [status, setStatus] = useState(null);
+    useEffect(() => {
+        if (!othr.enabled) { setStatus(null); return undefined; }
+        const tick = () => setStatus(player.othrStatus());
+        tick();
+        const t = setInterval(tick, 500);
+        return () => clearInterval(t);
+    }, [othr.enabled, player]);
+    const found = describeOthr(status);
+    return (
+        <div className="noise-stage">
+            <Field
+                label="OTH radar NR"
+                hint={!othr.enabled ? 'off'
+                    : found ? (found.count > 1 ? `${found.count} radars` : `${found.rate} Hz`)
+                    : hearing ? 'listening' : 'starts with the demodulator'}
+                inline
+            >
+                <Switch
+                    checked={othr.enabled}
+                    onChange={(on) => set({ enabled: on })}
+                    title="Cancel over-the-horizon radar in the stream, ahead of the demodulators — the 25, 40 or 50 Hz buzz across 10-20 kHz of a band"
+                />
+            </Field>
+            {!minimal && othr.enabled && (
+                <>
+                    <Field label="Quality" inline>
+                        <select
+                            className="select"
+                            value={othr.quality}
+                            onChange={(e) => set({ quality: e.target.value })}
+                            aria-label="OTH radar canceller quality"
+                        >
+                            <option value="best" title="Two passes: the most radar out, about 0.6 s of delay">Best (0.61 s delay)</option>
+                            <option value="fast" title="One pass: a few tenths of a dB less, about half the delay">Fast (0.34 s delay)</option>
+                        </select>
+                    </Field>
+                    <div className="note note--tight">
+                        {found
+                            ? found.lines.map((l) => <div key={l}>{l}</div>)
+                            : 'Finds every radar in the stream and takes it out of what the demodulators hear. Recordings and the bridge get the stream as sent.'}
+                    </div>
+                </>
+            )}
+        </div>
+    );
+}
+
+/**
  * `minimal` keeps what you operate — the picture, the rows, and for the open one
  * where it is listening, how wide and where the squelch is — and drops what you
  * set once: the gain and the AGC. See the registry's `minimal`.
@@ -1768,6 +1833,8 @@ export default function IQPanel({ minimal }) {
                     onChoose={(id) => { if (id !== tuning.mode) actions.setMode(id); }}
                 />
             )}
+
+            <IQRadar player={player} minimal={minimal} hearing={hearing} />
 
             <div className="iq-vfos">
                 {vfos.map((vfo, i) => {

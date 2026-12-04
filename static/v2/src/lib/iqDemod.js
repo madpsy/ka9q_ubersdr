@@ -1126,9 +1126,16 @@ function sanitise(raw) {
     } else {
         list = [sanitiseVfo(null)];
     }
+    // The OTH radar canceller (lib/othr/), which in IQ is this panel's and
+    // nothing to do with the Noise panel's switch: that one is for demodulated
+    // audio, and like the rest of that panel it is out of the path in IQ. One
+    // setting for the stream, not one per demodulator — it runs once, ahead of
+    // all of them.
+    const o = src.othr && typeof src.othr === 'object' ? src.othr : {};
     return {
         vfos: list,
         active: clamp(Math.round(Number(src.active) || 0), 0, list.length - 1),
+        othr: { enabled: o.enabled === true, quality: o.quality === 'fast' ? 'fast' : 'best' },
     };
 }
 
@@ -1375,7 +1382,7 @@ export class IQDemod extends Emitter {
         this.chains = [];
         this.voices = [];
         this.active = false;
-        // The OTH radar canceller, when the Noise panel has it on: see setOthr.
+        // The OTH radar canceller, when the panel has it on: see _cancelRadar.
         this._othrQuality = null;
         this._othr = null;
         // Whether the stream arriving really is a quadrature pair.
@@ -1486,22 +1493,6 @@ export class IQDemod extends Emitter {
         this.emit('change');
     }
 
-    /**
-     * The OTH radar canceller's settings (the Noise panel's, lib/othr/): null
-     * or `enabled: false` for off. In IQ the canceller runs here, on the
-     * quadrature pair ahead of the demodulators, rather than in the player's
-     * audio stage — which is out of the graph in IQ, and which could only see
-     * one passband's worth of a radar this sees all of. Only what the
-     * demodulators hear is changed: the recorder and the bridge get the pair
-     * as the receiver sent it, as they always have.
-     */
-    setOthr(spec) {
-        const quality = spec && spec.enabled ? (spec.quality === 'fast' ? 'fast' : 'best') : null;
-        if (quality === this._othrQuality) return;
-        this._othrQuality = quality;
-        this._dropOthr();
-    }
-
     /** A retune: any radar locked belongs to the old frequency. */
     resetOthr() {
         if (this._othr && this._othr.p) this._othr.p.reset();
@@ -1512,8 +1503,20 @@ export class IQDemod extends Emitter {
         this._othr = null;
     }
 
+    /**
+     * The OTH radar canceller, when the panel has it on (settings.othr). It
+     * runs here, on the quadrature pair ahead of every demodulator, and sees
+     * the whole width of every radar in the stream. Only what the
+     * demodulators hear is changed: the recorder and the bridge get the pair
+     * as the receiver sent it, as they always have.
+     */
     _cancelRadar(planes, frames, rate) {
-        const quality = this._othrQuality;
+        const set = this._settings.othr;
+        const quality = set && set.enabled ? set.quality : null;
+        if (quality !== this._othrQuality) {
+            this._othrQuality = quality;
+            this._dropOthr();
+        }
         if (!quality) return planes;
         let o = this._othr;
         if (!o || o.rate !== rate) {
@@ -1535,7 +1538,6 @@ export class IQDemod extends Emitter {
             o.p.processIQ(planes[0].subarray(0, frames), planes[1].subarray(0, frames), outI, outQ);
         } catch (e) {
             this._dropOthr();
-            this._othrQuality = null;
             return planes;
         }
         return [outI, outQ];

@@ -68,6 +68,7 @@ import { Agc, DcBlock, Deemphasis } from './dsp/conditioning.js';
 import { PowerDetector, SquelchGate } from './dsp/squelch.js';
 import { SpectrumRing } from './dsp/scope.js';
 import { claimIQ, releaseIQ } from './iqExclusive.js';
+import { OthrProcessor } from './othr/processor.js';
 import { MIN_BLOCK_SEC } from '../radio/constants.js';
 import {
     ECSS_LOW_EDGE, ECSS_TRANSITION, EcssTracker, LockMute, SIDEBANDS, TRACK_DEFAULT, TRACK_MAX, TRACK_MIN,
@@ -1374,6 +1375,9 @@ export class IQDemod extends Emitter {
         this.chains = [];
         this.voices = [];
         this.active = false;
+        // The OTH radar canceller, when the Noise panel has it on: see setOthr.
+        this._othrQuality = null;
+        this._othr = null;
         // Whether the stream arriving really is a quadrature pair.
         //
         // Separate from `active` because the two genuinely differ for a few
@@ -1482,9 +1486,65 @@ export class IQDemod extends Emitter {
         this.emit('change');
     }
 
+    /**
+     * The OTH radar canceller's settings (the Noise panel's, lib/othr/): null
+     * or `enabled: false` for off. In IQ the canceller runs here, on the
+     * quadrature pair ahead of the demodulators, rather than in the player's
+     * audio stage — which is out of the graph in IQ, and which could only see
+     * one passband's worth of a radar this sees all of. Only what the
+     * demodulators hear is changed: the recorder and the bridge get the pair
+     * as the receiver sent it, as they always have.
+     */
+    setOthr(spec) {
+        const quality = spec && spec.enabled ? (spec.quality === 'fast' ? 'fast' : 'best') : null;
+        if (quality === this._othrQuality) return;
+        this._othrQuality = quality;
+        this._dropOthr();
+    }
+
+    /** A retune: any radar locked belongs to the old frequency. */
+    resetOthr() {
+        if (this._othr && this._othr.p) this._othr.p.reset();
+    }
+
+    _dropOthr() {
+        if (this._othr && this.player.othrIq === this._othr.p) this.player.othrIq = null;
+        this._othr = null;
+    }
+
+    _cancelRadar(planes, frames, rate) {
+        const quality = this._othrQuality;
+        if (!quality) return planes;
+        let o = this._othr;
+        if (!o || o.rate !== rate) {
+            // A new stream rate is a new processor. It loads in a few
+            // milliseconds; until it has, the pair goes through as it is.
+            this._dropOthr();
+            o = this._othr = { rate, p: null, i: new Float32Array(0), q: new Float32Array(0) };
+            OthrProcessor.create(rate, { iq: true, quality }).then((p) => {
+                if (this._othr !== o) return;
+                o.p = p;
+                this.player.othrIq = p;
+            }).catch(() => { /* the pair keeps going through untouched */ });
+        }
+        if (!o.p) return planes;
+        if (o.i.length < frames) { o.i = new Float32Array(frames); o.q = new Float32Array(frames); }
+        const outI = o.i.length === frames ? o.i : o.i.subarray(0, frames);
+        const outQ = o.q.length === frames ? o.q : o.q.subarray(0, frames);
+        try {
+            o.p.processIQ(planes[0].subarray(0, frames), planes[1].subarray(0, frames), outI, outQ);
+        } catch (e) {
+            this._dropOthr();
+            this._othrQuality = null;
+            return planes;
+        }
+        return [outI, outQ];
+    }
+
     stop() {
         if (!this.active) return;
         this.active = false;
+        this._dropOthr();
         releaseIQ(this);
         if (this._untap) this._untap();
         this._untap = null;
@@ -1732,6 +1792,10 @@ export class IQDemod extends Emitter {
         const rate = sampleRate > 0 ? sampleRate : this.rate || 12000;
         const vfos = this._settings.vfos;
         this._sync();
+
+        // The OTH radar canceller, if it is on: once for the pair, ahead of
+        // every demodulator, so each hears the band without the radar.
+        planes = this._cancelRadar(planes, frames, rate);
 
         for (let i = 0; i < vfos.length; i++) {
             this._playOne(i, vfos[i], planes, frames, rate, ctx);

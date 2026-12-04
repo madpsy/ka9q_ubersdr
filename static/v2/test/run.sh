@@ -20,6 +20,8 @@ if node --no-experimental-global-navigator -e '' 2>/dev/null; then
 fi
 
 mkdir -p .build
+# The OTH radar canceller's module is fetched, not committed (../fetch-othr.sh).
+../fetch-othr.sh --if-missing
 esbuild ../src/radio/spectrum-connection.js --bundle --format=cjs --platform=node \
     --outfile=.build/spectrum.cjs --log-level=warning
 esbuild ../src/radio/audio-connection.js --bundle --format=cjs --platform=node \
@@ -50,6 +52,8 @@ esbuild spectrumv2.entry.js --bundle --format=cjs --platform=node \
     --outfile=.build/spectrumv2.cjs --log-level=warning
 esbuild bandspectrumv2.entry.js --bundle --format=cjs --platform=node \
     --outfile=.build/bandspectrumv2.cjs --log-level=warning
+esbuild othr.entry.js --bundle --format=cjs --platform=node \
+    --outfile=.build/othr.cjs --log-level=warning
 esbuild ../src/lib/dsp.js --bundle --format=cjs --platform=node \
     --outfile=.build/dsp.cjs --log-level=warning
 esbuild ../src/display/uiConfig.js --bundle --format=cjs --platform=node \
@@ -828,3 +832,4 @@ node measurepanel.test.js
 node timeshift.test.js
 node timeshiftpanel.test.js
 node statspanel.test.js
+node othr.test.js

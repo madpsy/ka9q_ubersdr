@@ -23,6 +23,7 @@ import { localBookmarks as localBookmarkStore, onLocalBookmarksChanged } from '.
 import { FILTER_DEFAULTS } from './audio-filters.js';
 import { NB_DEFAULTS } from '../lib/noiseBlanker.js';
 import { NR_DEFAULTS } from '../lib/nr.js';
+import { OTHR_DEFAULTS } from '../lib/othr/processor.js';
 import { getRmNoise, rmCredentials, rmModeSupported } from '../lib/rmnoise.js';
 import { getHamNoise } from '../lib/hamnoise/client.js';
 import {
@@ -325,6 +326,8 @@ export function RadioProvider({ children }) {
     const [noise, setNoiseState] = useState(() => ({
         nb: { ...NB_DEFAULTS, ...((saved.noise || {}).nb || {}) },
         nr: { ...NR_DEFAULTS, ...((saved.noise || {}).nr || {}) },
+        // The OTH radar canceller, a third stage between the two.
+        othr: { ...OTHR_DEFAULTS, ...((saved.noise || {}).othr || {}) },
     }));
 
     // Mutable, high-rate values. Never a dependency of a render.
@@ -1557,6 +1560,7 @@ export function RadioProvider({ children }) {
                     const next = {
                         nb: { ...n.nb, ...(patch.nb || {}) },
                         nr: { ...n.nr, ...(patch.nr || {}) },
+                        othr: { ...n.othr, ...(patch.othr || {}) },
                     };
                     player.setNoise(next);
                     return next;

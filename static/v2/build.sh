@@ -37,6 +37,11 @@ done
 
 mkdir -p dist
 
+# The OTH radar canceller's WebAssembly module is built elsewhere and fetched
+# here — fetch-othr.sh says where and why. It lands in src/, since the main
+# bundle imports it.
+./fetch-othr.sh
+
 # JSX is compiled to React.createElement calls against the imported binding in
 # src/react.js; nothing is resolved from node_modules.
 COMMON=(

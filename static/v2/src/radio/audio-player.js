@@ -11,6 +11,7 @@ import { NR2Processor } from '../lib/nr2.js';
 import { getRmNoise } from '../lib/rmnoise.js';
 import { getHamNoise } from '../lib/hamnoise/client.js';
 import { NoiseBlanker } from '../lib/noiseBlanker.js';
+import { OthrProcessor } from '../lib/othr/processor.js';
 import { Emitter } from './emitter.js';
 import { MIN_BLOCK_SEC } from './constants.js';
 
@@ -136,6 +137,11 @@ export class AudioPlayer extends Emitter {
         this.noiseSpec = null;
         this.nb = null;             // [left, right] NoiseBlanker instances
         this.nbNode = null;         // their ScriptProcessor
+        this.othr = null;           // the OTH radar canceller (lib/othr/), once loaded
+        this.othrNode = null;       // its ScriptProcessor
+        this.othrQuality = '';
+        this.othrMakeup = null;     // plain gain after it
+        this.othrIq = null;         // the IQ demodulator's canceller, while it runs one
         // Whether head→…→filterHead has been joined up in the *current*
         // context. See _applyNoise.
         this._noiseWired = false;
@@ -457,6 +463,9 @@ export class AudioPlayer extends Emitter {
         this.filterHead = null;
         this.nb = null;
         this.nbNode = null;
+        this.othr = null;
+        this.othrNode = null;
+        this.othrMakeup = null;
         this.nr = null;
         this.nrNode = null;
         this.nrMakeup = null;
@@ -884,6 +893,21 @@ export class AudioPlayer extends Emitter {
     /** The NR noise profile is per-frequency; the radio calls this on retune. */
     resetNoiseLearning() {
         if (this.nr) for (const n of this.nr) n.resetLearning();
+        // A radar locked on the old frequency is not the one on the new.
+        if (this.othr) this.othr.reset();
+    }
+
+    /**
+     * What the OTH radar canceller is doing, or null when it is off or still
+     * loading — lib/othr/processor.js's status(). The tag and the Noise panel
+     * poll this.
+     */
+    othrStatus() {
+        // In an IQ mode the stage above is out of the graph, and the canceller
+        // that runs is the IQ demodulator's (lib/iqDemod.js), which leaves its
+        // processor here while it has one.
+        const p = this.othr || this.othrIq;
+        return p ? p.status() : null;
     }
 
     /** The stream's rate changed under the network denoiser — see its own note. */
@@ -896,6 +920,8 @@ export class AudioPlayer extends Emitter {
         const nbOn = !!(spec.nb && spec.nb.enabled);
         const nrOn = !!(spec.nr && spec.nr.enabled);
         const nrType = spec.nr && ['lsa', 'nr2', 'rmn'].includes(spec.nr.type) ? spec.nr.type : 'hn';
+        const othrOn = !!(spec.othr && spec.othr.enabled);
+        const othrQuality = spec.othr && spec.othr.quality === 'fast' ? 'fast' : 'best';
 
         // Same stages, same engine, *and already wired into this context*:
         // retune the instances in place. Sliders move often, and rebuilding a
@@ -910,7 +936,8 @@ export class AudioPlayer extends Emitter {
         // up silent and stayed silent until something toggled a stage and
         // forced the rebuild that does the wiring.
         if (this._noiseWired && !!this.nbNode === nbOn && !!this.nrNode === nrOn
-            && (!nrOn || this.nrType === nrType)) {
+            && (!nrOn || this.nrType === nrType)
+            && !!this.othrNode === othrOn && (!othrOn || this.othrQuality === othrQuality)) {
             this._tuneNoise(spec);
             return;
         }
@@ -924,11 +951,14 @@ export class AudioPlayer extends Emitter {
         }
 
         try { this.head.disconnect(); } catch (e) { /* not connected yet */ }
-        for (const n of [this.nbNode, this.nrNode, this.nrMakeup]) {
+        for (const n of [this.nbNode, this.othrNode, this.othrMakeup, this.nrNode, this.nrMakeup]) {
             if (n) try { n.disconnect(); } catch (e) { /* ignore */ }
         }
         this.nb = null;
         this.nbNode = null;
+        this.othr = null;
+        this.othrNode = null;
+        this.othrMakeup = null;
         this.nr = null;
         this.nrNode = null;
         this.nrMakeup = null;
@@ -960,6 +990,50 @@ export class AudioPlayer extends Emitter {
             node = proc;
             this.nb = nbs;
             this.nbNode = proc;
+        }
+
+        if (othrOn) {
+            // The OTH radar canceller (lib/othr/), after the blanker and before
+            // NR, and the order matters both ways. A click is broadband and
+            // does not repeat, so it is noise in the canceller's template: it
+            // goes first. And NR must not see the radar: a buzz at 40 Hz is
+            // neither the steady noise a spectral estimator models nor the
+            // speech a neural one keeps, and what either does to it is worse
+            // than the radar. Take it out first and they get the band they
+            // were built for.
+            //
+            // Mono, as HamNoise is: channel 0 goes, and what comes back is
+            // written to both. The module loads asynchronously (a few
+            // milliseconds; it is in the bundle), and the input plays until it
+            // has.
+            const proc = this.ctx.createScriptProcessor(1024, 2, 2);
+            const slot = { p: null };
+            proc.onaudioprocess = (e) => {
+                const inL = e.inputBuffer.getChannelData(0);
+                const outL = e.outputBuffer.getChannelData(0);
+                const outR = e.outputBuffer.getChannelData(1);
+                let done = false;
+                if (slot.p) {
+                    try { slot.p.process(inL, outL); done = true; } catch (err) { slot.p = null; }
+                }
+                if (!done) outL.set(inL);
+                outR.set(outL);
+            };
+            OthrProcessor.create(this.ctx.sampleRate, { quality: othrQuality }).then((p) => {
+                if (this.othrNode !== proc) return; // rebuilt while it loaded
+                slot.p = p;
+                this.othr = p;
+                this._tuneNoise(this.iq ? {} : (this.noiseSpec || {}));
+            }).catch(() => { /* the input keeps playing */ });
+            node.connect(proc);
+            // A plain gain after it, set by hand, as NR has: "Restore level"
+            // undoes what the AGC did, and this is for whoever wants more or
+            // less than that.
+            this.othrMakeup = this.ctx.createGain();
+            proc.connect(this.othrMakeup);
+            node = this.othrMakeup;
+            this.othrNode = proc;
+            this.othrQuality = othrQuality;
         }
 
         if (nrOn) {
@@ -1061,6 +1135,10 @@ export class AudioPlayer extends Emitter {
             for (const b of this.nb) {
                 b.setParameters({ thresholdDb: spec.nb.thresholdDb, widthMs: spec.nb.widthMs });
             }
+        }
+        if (this.othr && spec.othr) this.othr.setMakeup(spec.othr.makeup !== false);
+        if (this.othrMakeup && spec.othr) {
+            this.othrMakeup.gain.value = Math.pow(10, (Number(spec.othr.makeupDb) || 0) / 20);
         }
         // No instances for the network engine — its settings are an account and
         // a model number, and they live on the bridge. HamNoise's live in its

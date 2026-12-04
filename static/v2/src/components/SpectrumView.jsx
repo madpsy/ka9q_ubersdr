@@ -32,6 +32,7 @@ import {
 } from '../lib/wheelStep.js';
 import MarkerBar from './MarkerBar.jsx';
 import AudioClassTag from './AudioClassTag.jsx';
+import OthrTag from './OthrTag.jsx';
 import SpectrumMenu from './SpectrumMenu.jsx';
 import AddBookmark from './AddBookmark.jsx';
 import {
@@ -444,6 +445,9 @@ function ClientNoiseTags() {
     return (
         <>
             <NbTag />
+            {/* Between the two, as the stage is: a radar the canceller has
+                found, not merely the stage being on. */}
+            <OthrTag />
             {noise.nr.enabled && (
                 <button
                     type="button"

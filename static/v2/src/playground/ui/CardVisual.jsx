@@ -630,6 +630,20 @@ function SimpleVisual({ pg, node, origin, rate, large = false, grow = 0, onParam
                         : `${reading.pulses} ${reading.pulses === 1 ? 'pulse' : 'pulses'} · ${(reading.cut * 100).toFixed(1)}% cut · ${reading.reductionDb.toFixed(1)} dB`}
                 </div>
             );
+        case 'othr':
+            // What it has found: a rate, or how many; the card's tooltip has
+            // each radar's rate, width and place in the stream.
+            return (
+                <div className="pg-vis__state" title={reading && reading.lines && reading.lines.length ? reading.lines.join('\n') : undefined}>
+                    {!reading ? '—' : !reading.on ? 'Off'
+                        : reading.loading ? 'Loading…'
+                        : reading.supported === false ? 'Not at this rate'
+                        : !reading.radars.length ? 'Listening'
+                        : reading.radars.length === 1 ? `Radar · ${reading.radars[0].rateHz.toFixed(1)} Hz`
+                            + (reading.radars[0].widthHz > 0 ? ` · ${(reading.radars[0].widthHz / 1000).toFixed(0)} kHz wide` : '')
+                        : `${reading.radars.length} radars · ${reading.radars.map((r) => r.rateHz.toFixed(0)).join(', ')} Hz`}
+                </div>
+            );
         case 'nr2':
             return <Nr2State pg={pg} id={node.id} reading={reading} />;
         case 'compressor':

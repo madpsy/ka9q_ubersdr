@@ -1135,7 +1135,9 @@ function sanitise(raw) {
     return {
         vfos: list,
         active: clamp(Math.round(Number(src.active) || 0), 0, list.length - 1),
-        othr: { enabled: o.enabled === true, quality: o.quality === 'fast' ? 'fast' : 'best' },
+        // `show`: which stream the panel's picture is of while it runs — what
+        // the demodulators are given ('post', the radar gone) or what arrived.
+        othr: { enabled: o.enabled === true, quality: o.quality === 'fast' ? 'fast' : 'best', show: o.show === 'pre' ? 'pre' : 'post' },
     };
 }
 
@@ -1385,6 +1387,10 @@ export class IQDemod extends Emitter {
         // The OTH radar canceller, when the panel has it on: see _cancelRadar.
         this._othrQuality = null;
         this._othr = null;
+        // Whether the pair is going through the canceller right now, and who
+        // wants to see it afterwards.
+        this.cleaning = false;
+        this._cleanTaps = new Set();
         // Whether the stream arriving really is a quadrature pair.
         //
         // Separate from `active` because the two genuinely differ for a few
@@ -1493,12 +1499,25 @@ export class IQDemod extends Emitter {
         this.emit('change');
     }
 
+    /**
+     * The quadrature pair after the radar canceller, as the demodulators are
+     * given it: `fn(planes, frames, sampleRate)` for every packet while
+     * `cleaning` is true, and nothing while it is not (the canceller off, still
+     * loading, or no demodulator running). It is later than what arrived by the
+     * canceller's delay. Returns the way to stop.
+     */
+    onCleaned(fn) {
+        this._cleanTaps.add(fn);
+        return () => this._cleanTaps.delete(fn);
+    }
+
     /** A retune: any radar locked belongs to the old frequency. */
     resetOthr() {
         if (this._othr && this._othr.p) this._othr.p.reset();
     }
 
     _dropOthr() {
+        if (this.cleaning) { this.cleaning = false; this.emit('change'); }
         if (this._othr && this.player.othrIq === this._othr.p) this.player.othrIq = null;
         this._othr = null;
     }
@@ -1797,7 +1816,20 @@ export class IQDemod extends Emitter {
 
         // The OTH radar canceller, if it is on: once for the pair, ahead of
         // every demodulator, so each hears the band without the radar.
+        const arrived = planes;
         planes = this._cancelRadar(planes, frames, rate);
+        // The pair as the demodulators get it, for the panel's picture (see
+        // onCleaned). `cleaning` is whether there is such a thing just now.
+        const cleaning = planes !== arrived;
+        if (cleaning) {
+            for (const fn of Array.from(this._cleanTaps)) {
+                try { fn(planes, frames, rate); } catch (e) { /* not ours to fix */ }
+            }
+        }
+        if (cleaning !== this.cleaning) {
+            this.cleaning = cleaning;
+            this.emit('change');
+        }
 
         for (let i = 0; i < vfos.length; i++) {
             this._playOne(i, vfos[i], planes, frames, rate, ctx);

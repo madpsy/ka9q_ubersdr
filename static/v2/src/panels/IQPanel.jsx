@@ -541,7 +541,7 @@ function vfoColours() {
  * order somebody actually does this in, and a picture that only appeared after
  * Start would be a picture that arrived too late to be used.
  */
-function useIQFrames(player, live, iq, maxFps) {
+function useIQFrames(player, live, iq, maxFps, demod, post) {
     const ref = useRef(null);
     if (!ref.current) {
         ref.current = {
@@ -554,6 +554,12 @@ function useIQFrames(player, live, iq, maxFps) {
         };
     }
     const src = ref.current;
+    // Which stream the picture is of: what arrived, or — while the radar
+    // canceller is running and the panel asks for it — what the demodulators
+    // are given, with the radar out. A ref, so flipping it does not tear the
+    // loop down; the two taps below each look at it per packet.
+    const wantPost = useRef(post);
+    wantPost.current = post;
 
     useEffect(() => {
         if (!live || !iq) {
@@ -561,12 +567,17 @@ function useIQFrames(player, live, iq, maxFps) {
             return undefined;
         }
 
-        const untap = player.onAudio((planes, frames, sampleRate) => {
+        const cleaned = () => wantPost.current && demod.cleaning;
+        const untapRaw = player.onAudio((planes, frames, sampleRate) => {
             // A mono stream is not a quadrature pair, and reading one as though
             // it were would draw a plausible picture of nothing.
-            if (planes.length < 2) return;
+            if (planes.length < 2 || cleaned()) return;
             src.spec.push(planes[0], planes[1], frames, sampleRate);
         });
+        const untapCleaned = demod.onCleaned((planes, frames, sampleRate) => {
+            if (cleaned()) src.spec.push(planes[0], planes[1], frames, sampleRate);
+        });
+        const untap = () => { untapRaw(); untapCleaned(); };
 
         let raf = 0;
         let timer = 0;
@@ -590,7 +601,7 @@ function useIQFrames(player, live, iq, maxFps) {
             cancelAnimationFrame(raf);
             clearTimeout(timer);
         };
-    }, [player, live, iq, maxFps, src]);
+    }, [player, live, iq, maxFps, src, demod]);
 
     return src;
 }
@@ -1605,6 +1616,11 @@ function VfoRow({
  * "listening" while there is none, because being on changes nothing you can
  * hear until there is one.
  */
+const PICTURE_OPTIONS = [
+    { value: 'post', label: 'After', title: 'The stream as the demodulators get it, with the radar taken out' },
+    { value: 'pre', label: 'Before', title: 'The stream as it arrived, radar and all' },
+];
+
 function IQRadar({ player, minimal, hearing }) {
     const othr = demodSettings().othr;
     const set = (patch) => saveDemodSettings({ othr: { ...demodSettings().othr, ...patch } });
@@ -1645,6 +1661,18 @@ function IQRadar({ player, minimal, hearing }) {
                             <option value="fast" title="One pass: a few tenths of a dB less, about half the delay">Fast (0.34 s delay)</option>
                         </select>
                     </Field>
+                    {/* Which stream the picture above is of. After, by default:
+                        it is what the demodulators are listening to. Before is
+                        for seeing what was there, and for seeing the difference. */}
+                    <Field label="Picture shows" inline>
+                        <Segmented
+                            options={PICTURE_OPTIONS}
+                            value={othr.show}
+                            onChange={(show) => set({ show })}
+                            size="sm"
+                            columns={PICTURE_OPTIONS.length}
+                        />
+                    </Field>
                     <div className="note note--tight">
                         {found
                             ? found.lines.map((l) => <div key={l}>{l}</div>)
@@ -1679,7 +1707,7 @@ export default function IQPanel({ minimal }) {
     const live = running && audioState === 'open';
     // One transform for whichever picture is on screen — the full scope, or a
     // strip in every row. See useIQFrames.
-    const source = useIQFrames(player, live, iq, maxFps);
+    const source = useIQFrames(player, live, iq, maxFps, demod, demodSettings().othr.show !== 'pre');
 
     // The engine is not React state, so a change on it has to be turned into a
     // render by hand — the recorder panel does the same over the same kind of

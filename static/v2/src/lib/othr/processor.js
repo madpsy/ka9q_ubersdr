@@ -234,8 +234,13 @@ export function describeOthr(st) {
         + `The canceller adds ${Math.round(st.latencyMs)} ms of delay. Click to switch it off.`;
     if (st.iq && st.radars && st.radars.length) {
         // In IQ: each radar, with its place in the band and its width.
-        const lines = st.radars.map((r) => `${rateText(r.rateHz)} sweeps a second, ${kHz(r.widthHz)} wide, `
-            + (Math.abs(r.centreHz) < 50 ? 'on the dial' : `${kHz(r.centreHz)} ${r.centreHz > 0 ? 'above' : 'below'} the dial`)
+        // No width: the stream (12 kHz IQ, say) is narrower than the radar,
+        // which fills it, so there is neither a width nor a place to give.
+        const lines = st.radars.map((r) => `${rateText(r.rateHz)} sweeps a second, `
+            + (r.widthHz > 0
+                ? `${kHz(r.widthHz)} wide, `
+                    + (Math.abs(r.centreHz) < 50 ? 'on the dial' : `${kHz(r.centreHz)} ${r.centreHz > 0 ? 'above' : 'below'} the dial`)
+                : 'filling the stream')
             + `: ${radarName(r.rateHz, r.widthHz)}.`);
         const n = st.radars.length;
         return {

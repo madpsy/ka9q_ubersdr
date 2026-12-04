@@ -49,7 +49,7 @@ export const WATCHED_TYPES = new Set([
     'meter', 'level-detector', 'squelch', 'carrier-tracker', 'control-scale', 'control-shape', 'integrator', 'control-plot', 'clock', 'pulse-classifier', 'timecode', 'dsc-decoder', 'hell', 'wefax', 'fax-raster', 'sstv', 'sstv-raster', 'beacon-monitor', 'scheduler', 'frequency-list', 'status', 'iq-in', 'iq-player', 'data-tx', 'demodulator',
     'costas-loop', 'morse-decoder', 'uart', 'sitor-decoder', 'fsk-detector', 'ook-detector',
     'rtty-decoder', 'psk31-decoder', 'cw-decoder', 'navtex-decoder', 'olivia-decoder', 'mfsk-decoder', 'dominoex-decoder', 'thor-decoder',
-    'mfsk-detector', 'olivia-fec', 'noise-blanker', 'nr2', 'compressor', 'morse-encoder',
+    'mfsk-detector', 'olivia-fec', 'noise-blanker', 'nr2', 'othr', 'compressor', 'morse-encoder',
     ...INSTRUMENTS,
 ]);
 

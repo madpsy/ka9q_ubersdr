@@ -25,6 +25,7 @@ import {
 import { AgcBlock, CompressorBlock, DcBlockerBlock, DeemphasisBlock, LevelDetectorBlock, SquelchBlock } from './levels.js';
 import { GraphicEqBlock, ParametricEqBlock } from './eq.js';
 import { LsaBlock, NoiseBlankerBlock, Nr2Block } from './noise.js';
+import { OthrBlock } from './othr.js';
 import {
     AddBlock, ClipBlock, ThresholdBlock, ComplexMultiplyBlock, ConjugateBlock, GainBlock, ImagPartBlock, MultiplyBlock, RealPartBlock, ToComplexBlock,
 } from './math.js';
@@ -70,7 +71,7 @@ export const BLOCKS = [
     ShiftBlock, ToAudioBlock, DecimateBlock, ResampleBlock, DelayBlock,
     LowpassBlock, ComplexHighpassBlock, ComplexBandpassBlock,
     AudioLowpassBlock, AudioHighpassBlock, AudioBandpassBlock, AudioBandstopBlock, BiquadBlock, NotchBlock,
-    NoiseBlankerBlock, LsaBlock, Nr2Block,
+    NoiseBlankerBlock, LsaBlock, Nr2Block, OthrBlock,
     PowerBlock, EnvelopeBlock, DiscriminatorBlock, CarrierTrackerBlock,
     DcBlockerBlock, DeemphasisBlock, AgcBlock, CompressorBlock, GraphicEqBlock, ParametricEqBlock, AudioResampleBlock, AudioDelayBlock,
     LevelDetectorBlock, SquelchBlock,

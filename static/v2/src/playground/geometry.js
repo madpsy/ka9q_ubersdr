@@ -206,6 +206,7 @@ function ownVisualHeight(type, params) {
         case 'olivia-fec':
         case 'noise-blanker':
         case 'nr2':
+        case 'othr':
             return 18;
         case 'compressor':
             // How much it is taking: a bar, and the limiter's line under it.

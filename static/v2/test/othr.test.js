@@ -259,4 +259,61 @@ t('IQ: the width tells a Foghorn from the Cyprus radar when it can', () => {
     assert.ok(/Kontayner/.test(O.radarName(40, 13800)));
 });
 
+t('the playground block: a copy until loaded and when off, then the radar is out of the stream', async () => {
+    const fs = 48000, n = 8 * fs;
+    assert.strictEqual(O.BLOCK_BY_TYPE.othr, O.OthrBlock);
+    const def = O.OthrBlock;
+    assert.ok(def.label && def.category === 'Filters' && def.summary);
+    assert.strictEqual(def.inputs[0].kind, O.COMPLEX);
+    assert.strictEqual(def.outputs[0].kind, O.COMPLEX);
+
+    const clean = { re: new Float32Array(n), im: new Float32Array(n) };
+    const x = O.makeBuffer(O.COMPLEX, n);
+    for (let k = 0; k < n; k++) {
+        clean.re[k] = 0.02 * rnd(); clean.im[k] = 0.02 * rnd();
+        const tt = k / fs, u = (tt % 0.025) / 0.025;
+        const ph = 2 * Math.PI * (-5000 * tt - 6000 * u * 0.025 + 0.5 * 12000 * u * u * 0.025);
+        x.re[k] = clean.re[k] + 0.07 * Math.cos(ph); x.im[k] = clean.im[k] + 0.07 * Math.sin(ph);
+    }
+    const slice = (b, from, m) => ({ re: b.re.subarray(from, from + m), im: b.im.subarray(from, from + m) });
+
+    const inst = def.create();
+    inst.configure(O.sanitizeParams(def, {}), fs);
+    // Not loaded yet: the input, untouched, and no delay claimed.
+    const early = O.makeBuffer(O.COMPLEX, 1024);
+    assert.strictEqual(inst.process([slice(x, 0, 1024)], [early], 1024), 1024);
+    assert.deepStrictEqual(Array.from(early.re), Array.from(x.re.subarray(0, 1024)));
+    assert.strictEqual(inst.latency(), 0);
+    assert.deepStrictEqual(inst.read(), { on: true, loading: true });
+
+    await inst.ready();
+    const lat = inst.latency();
+    assert.ok(lat > 0.4 * fs && lat < 0.8 * fs, `latency ${lat}`);
+    const out = O.makeBuffer(O.COMPLEX, n + lat + 2048);
+    const zero = O.makeBuffer(O.COMPLEX, 1024);
+    for (let pos = 0; pos < n + lat; pos += 1024) {
+        const o = O.makeBuffer(O.COMPLEX, 1024);
+        inst.process([pos + 1024 <= n ? slice(x, pos, 1024) : zero], [o], 1024);
+        out.re.set(o.re, pos); out.im.set(o.im, pos);
+    }
+    const r = inst.read();
+    assert.strictEqual(r.radars.length, 1, JSON.stringify(r));
+    assert.ok(Math.abs(r.radars[0].rateHz - 40) < 0.03 && Math.abs(r.radars[0].centreHz + 5000) < 1500, JSON.stringify(r.radars));
+    assert.ok(/below the dial/.test(r.lines[0]) && /Kontayner/.test(r.lines[0]), r.lines[0]);
+    let before = 0, after = 0;
+    for (let k = 4 * fs; k < 7 * fs; k++) {
+        before += (x.re[k] - clean.re[k]) ** 2 + (x.im[k] - clean.im[k]) ** 2;
+        after += (out.re[k + lat] - clean.re[k]) ** 2 + (out.im[k + lat] - clean.im[k]) ** 2;
+    }
+    assert.ok(db(before / after) > 20, `radar down ${db(before / after).toFixed(1)} dB`);
+
+    // Off: a straight copy, and it says it does not delay.
+    inst.configure(O.sanitizeParams(def, { on: false }), fs);
+    const off = O.makeBuffer(O.COMPLEX, 1024);
+    inst.process([slice(x, 0, 1024)], [off], 1024);
+    assert.deepStrictEqual(Array.from(off.im), Array.from(x.im.subarray(0, 1024)));
+    assert.strictEqual(inst.latency(), 0);
+    assert.deepStrictEqual(inst.read(), { on: false });
+});
+
 chain.then(() => console.log(`\n${pass} passed`));

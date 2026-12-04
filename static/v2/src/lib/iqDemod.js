@@ -1392,9 +1392,7 @@ export class IQDemod extends Emitter {
         this.cleaning = false;
         this._cleanTaps = new Set();
         this._retuneAt = null;
-        this._retuneCap = null;
-        this._lastCap = null;
-        this._lastCapAt = 0;
+        this._retuneSeq = 0;
         // Whether the stream arriving really is a quadrature pair.
         //
         // Separate from `active` because the two genuinely differ for a few
@@ -1518,16 +1516,12 @@ export class IQDemod extends Emitter {
     /**
      * A retune: any radar locked belongs to the old frequency. Not let go of
      * now, though — the packets still arriving are the old frequency's for a
-     * moment — but when the first one captured after this instant comes in
-     * (see _onAudio). The same rule as AudioPlayer.noteRetune, for the same
-     * reason.
+     * moment — but when the first of the new frequency's comes in (see
+     * _onAudio). The same rule as AudioPlayer.noteRetune, for the same reason.
      */
     resetOthr() {
         this._retuneAt = performance.now();
-        // In the server's clock, from the stream's own stamps: the end of the
-        // last packet, how long ago it came in, and 150 ms for the round trip
-        // and the receiver's own retune.
-        this._retuneCap = this._lastCap == null ? null : this._lastCap + (this._retuneAt - this._lastCapAt) + 150;
+        this._retuneSeq = this.player.retunedSeq || 0;
     }
 
     _dropOthr() {
@@ -1830,18 +1824,20 @@ export class IQDemod extends Emitter {
 
         // The OTH radar canceller, if it is on: once for the pair, ahead of
         // every demodulator, so each hears the band without the radar.
-        // A retune's reset, on the first packet captured after it; a stream
-        // that does not say when it was captured gets a third of a second.
+        // A retune's reset: on the first packet of the new frequency, which is
+        // the first one captured late enough after the server acknowledged the
+        // retune (AudioPlayer.noteRetuned); or after a second and a half with
+        // no acknowledgement, from a server that sends none.
         if (this._retuneAt != null) {
-            const since = performance.now() - this._retuneAt;
-            if (captureMs != null && this._retuneCap != null ? (captureMs >= this._retuneCap || since > 5000) : since > 300) {
+            const acked = (this.player.retunedSeq || 0) !== this._retuneSeq;
+            const cap = this.player.retunedCap;
+            const isNew = acked
+                ? cap == null || captureMs == null || captureMs >= cap
+                : performance.now() - this._retuneAt > 1500;
+            if (isNew) {
                 this._retuneAt = null;
                 if (this._othr && this._othr.p) this._othr.p.reset();
             }
-        }
-        if (captureMs != null) {
-            this._lastCap = captureMs + 1000 * frames / rate;
-            this._lastCapAt = performance.now();
         }
         const arrived = planes;
         planes = this._cancelRadar(planes, frames, rate);

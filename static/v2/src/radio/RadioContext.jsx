@@ -24,6 +24,11 @@ import { FILTER_DEFAULTS } from './audio-filters.js';
 import { NB_DEFAULTS } from '../lib/noiseBlanker.js';
 import { NR_DEFAULTS } from '../lib/nr.js';
 import { OTHR_DEFAULTS } from '../lib/othr/processor.js';
+
+// After the server acknowledges a retune, how much more audio (by capture time)
+// may still be the old frequency's: what the receiver had sent before it acted
+// on the command, and its filter turning over.
+const RETUNED_GRACE_MS = 80;
 import { getRmNoise, rmCredentials, rmModeSupported } from '../lib/rmnoise.js';
 import { getHamNoise } from '../lib/hamnoise/client.js';
 import {
@@ -558,13 +563,33 @@ export function RadioProvider({ children }) {
         };
 
         offs.push(audioConn.on('state', setAudioState));
+        // The capture time (the server's clock) of the latest audio received,
+        // in the order it came off the socket — for telling which audio is the
+        // new frequency's after a retune. See the 'message' handler below.
+        let lastCap = null;
         offs.push(audioConn.on('opus', ({ data, sampleRate, channels, captureMs }) => {
+            if (captureMs != null) lastCap = captureMs;
             player.pushOpus(data, sampleRate, channels, captureMs);
         }));
         offs.push(audioConn.on('pcm', ({ planes, sampleRate, channels, captureMs }) => {
+            if (captureMs != null) lastCap = captureMs + (sampleRate > 0 && planes[0] ? 1000 * planes[0].length / sampleRate : 0);
             // `channels` is the count the *header* declared, which is not the
             // same question as how many planes came back — see _noteStream.
             player.pushPCM(planes, sampleRate, channels, captureMs);
+        }));
+        // The server answers a tune with a status message once it has applied
+        // it, on this same socket and so in line with the audio: what arrives
+        // after it is the new frequency's, give or take the few packets the
+        // receiver had already sent on their way. That is the moment the OTH
+        // radar canceller is waiting for — see AudioPlayer.noteRetune. Only an
+        // answer that names where the dial now is counts: one for an earlier
+        // step of a dial still being turned is not the end of the turn.
+        offs.push(audioConn.on('message', (msg) => {
+            if (!msg || msg.type !== 'status' || msg.frequency == null) return;
+            const now = tuningRef.current;
+            if (Math.round(now.frequency) !== Math.round(msg.frequency)) return;
+            if (msg.mode && now.mode && msg.mode !== now.mode) return;
+            player.noteRetuned(lastCap == null ? null : lastCap + RETUNED_GRACE_MS);
         }));
         offs.push(audioConn.on('quality', ({ basebandPower, noisePower }) => {
             // Taken in every mode, IQ included. radiod measures an IQ channel

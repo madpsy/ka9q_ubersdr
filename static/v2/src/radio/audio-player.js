@@ -13,10 +13,6 @@ import { getHamNoise } from '../lib/hamnoise/client.js';
 import { NoiseBlanker } from '../lib/noiseBlanker.js';
 import { OthrProcessor } from '../lib/othr/processor.js';
 
-// How long after a retune is asked for the audio captured can still be the old
-// frequency's: the trip to the server and back, and the receiver changing
-// channel.
-const RETUNE_MARGIN_MS = 150;
 import { Emitter } from './emitter.js';
 import { MIN_BLOCK_SEC } from './constants.js';
 
@@ -148,10 +144,9 @@ export class AudioPlayer extends Emitter {
         this.othrMakeup = null;     // plain gain after it
         this.othrIq = null;         // the IQ demodulator's canceller, while it runs one
         this._retuneAt = null;      // performance.now() of a retune whose audio has not arrived yet
-        this._retuneFallback = null;
-        this._retuneCap = null;     // the capture time (server's clock) a packet must reach to be the new frequency's
-        this._lastCap = null;       // capture time at the end of the last packet, and when it came in
-        this._lastCapAt = 0;
+        this._retuneCap = undefined; // the capture time (server's clock) a packet must reach to be the new frequency's
+        this.retunedSeq = 0;        // acknowledgements seen, and the last one's capture time: lib/iqDemod.js reads these
+        this.retunedCap = null;
         this._othrResetAt = null;   // context time at which the canceller starts again
         // Whether head→…→filterHead has been joined up in the *current*
         // context. See _applyNoise.
@@ -913,25 +908,32 @@ export class AudioPlayer extends Emitter {
      * arriving for a moment, is the old frequency's, and letting go of its
      * radar this instant plays half a second of it bare.
      *
-     * So this only notes the moment. `_schedule` sees each packet with the
-     * time it was captured, and the first one captured after the change is
-     * the new frequency's: the reset is set for the instant *that* one plays,
-     * and the canceller's stage does it then (see _applyNoise). The canceller
-     * itself goes on cleaning what is already inside it (ubersdr_othr,
-     * core_reset), so nothing of the old radar is left to hear.
+     * So this only notes that a change is on its way. The server answers a
+     * retune with a status message once it has applied it (noteRetuned), and
+     * the audio after that answer is the new frequency's: the reset is set for
+     * the instant the first such packet plays, and the canceller's stage does
+     * it then (see _applyNoise). The canceller itself goes on cleaning what is
+     * already inside it (ubersdr_othr, core_reset), so nothing of the old
+     * radar is left to hear.
      */
     noteRetune() {
         this._retuneAt = performance.now();
-        // Where the receiver's clock has got to, as near as the stream says:
-        // the end of the last packet, plus how long ago that packet came in.
-        // Capture times are the server's clock, so they are compared only with
-        // each other, never with this page's.
-        this._retuneCap = this._lastCap == null ? null
-            : this._lastCap + (this._retuneAt - this._lastCapAt) + RETUNE_MARGIN_MS;
-        const ctx = this.ctx;
-        // For a stream that does not say when it was captured: everything
-        // queued now is old, and a little more for the round trip.
-        this._retuneFallback = ctx ? Math.max(this.nextPlayTime || 0, ctx.currentTime) + 0.25 : null;
+        this._retuneCap = undefined; // not acknowledged yet
+    }
+
+    /**
+     * The server has applied the retune: its status message has arrived, and
+     * that message travels in line with the audio. `cap` is the capture time
+     * (the server's clock) a packet must reach to count as the new
+     * frequency's — the end of the last packet received before the
+     * acknowledgement, and a few packets' grace for what the receiver had
+     * already sent on its way — or null if the stream carries no capture
+     * times, when the next packet to arrive is taken to be it.
+     */
+    noteRetuned(cap) {
+        this.retunedSeq = (this.retunedSeq || 0) + 1;
+        this.retunedCap = cap;
+        if (this._retuneAt != null) this._retuneCap = cap;
     }
 
     /**
@@ -1406,23 +1408,19 @@ export class AudioPlayer extends Emitter {
         }
 
         const startAt = this.nextPlayTime;
-        // The first block captured after a retune (see noteRetune): the
-        // canceller starts again when this one plays. The margin is the trip to
-        // the server and the receiver's own retune; erring late only means a
-        // few milliseconds of the new frequency meet the old lock, which
-        // matches nothing in it and so takes nothing out.
+        // The first block of the new frequency after a retune (see noteRetune
+        // and noteRetuned): the canceller starts again when this one plays.
         if (this._retuneAt != null) {
-            const isNew = captureMs != null && this._retuneCap != null
-                ? captureMs >= this._retuneCap
-                : this._retuneFallback == null || startAt >= this._retuneFallback;
-            if (isNew || performance.now() - this._retuneAt > 5000) {
+            // Acknowledged: this packet is the new frequency's if it was
+            // captured late enough. Not acknowledged after a second and a
+            // half: a server that sends no status, so go by the clock.
+            const isNew = this._retuneCap !== undefined
+                ? this._retuneCap == null || captureMs == null || captureMs >= this._retuneCap
+                : performance.now() - this._retuneAt > 1500;
+            if (isNew) {
                 this._othrResetAt = startAt;
                 this._retuneAt = null;
             }
-        }
-        if (captureMs != null) {
-            this._lastCap = captureMs + 1000 * frames / sampleRate;
-            this._lastCapAt = performance.now();
         }
         // The block's own duration is the stream's, since the buffer is built
         // at the stream rate whatever the context runs at.

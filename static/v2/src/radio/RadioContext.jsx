@@ -955,6 +955,9 @@ export function RadioProvider({ children }) {
     // carrying it across a retune subtracts the old channel's noise from the
     // new one. v1 resets it on every frequency change, and so does this.
     useEffect(() => { player.resetNoiseLearning(); }, [tuning.frequency]);
+    // The radar canceller starts again on a new frequency or mode, once that
+    // frequency's audio reaches it — see AudioPlayer.noteRetune.
+    useEffect(() => { player.noteRetune(); }, [tuning.frequency, tuning.mode]);
 
     // An I/Q stream is not audio, and the client DSP has to come out of circuit
     // before any of it arrives — see AudioPlayer.setIQ for what that means and

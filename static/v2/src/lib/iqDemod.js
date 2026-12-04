@@ -1391,6 +1391,10 @@ export class IQDemod extends Emitter {
         // wants to see it afterwards.
         this.cleaning = false;
         this._cleanTaps = new Set();
+        this._retuneAt = null;
+        this._retuneCap = null;
+        this._lastCap = null;
+        this._lastCapAt = 0;
         // Whether the stream arriving really is a quadrature pair.
         //
         // Separate from `active` because the two genuinely differ for a few
@@ -1492,8 +1496,8 @@ export class IQDemod extends Emitter {
         if (inherited && !this.restoreMode) this.restoreMode = inherited;
         this.active = true;
         for (const c of this.chains) c.reset();
-        this._untap = this.player.onAudio((planes, frames, sampleRate) => {
-            this._onAudio(planes, frames, sampleRate);
+        this._untap = this.player.onAudio((planes, frames, sampleRate, captureMs) => {
+            this._onAudio(planes, frames, sampleRate, captureMs);
         });
         this._applyDuck();
         this.emit('change');
@@ -1511,9 +1515,19 @@ export class IQDemod extends Emitter {
         return () => this._cleanTaps.delete(fn);
     }
 
-    /** A retune: any radar locked belongs to the old frequency. */
+    /**
+     * A retune: any radar locked belongs to the old frequency. Not let go of
+     * now, though — the packets still arriving are the old frequency's for a
+     * moment — but when the first one captured after this instant comes in
+     * (see _onAudio). The same rule as AudioPlayer.noteRetune, for the same
+     * reason.
+     */
     resetOthr() {
-        if (this._othr && this._othr.p) this._othr.p.reset();
+        this._retuneAt = performance.now();
+        // In the server's clock, from the stream's own stamps: the end of the
+        // last packet, how long ago it came in, and 150 ms for the round trip
+        // and the receiver's own retune.
+        this._retuneCap = this._lastCap == null ? null : this._lastCap + (this._retuneAt - this._lastCapAt) + 150;
     }
 
     _dropOthr() {
@@ -1790,7 +1804,7 @@ export class IQDemod extends Emitter {
         return v;
     }
 
-    _onAudio(planes, frames, sampleRate) {
+    _onAudio(planes, frames, sampleRate, captureMs = null) {
         if (!this.active || !this._quad || !frames) return;
         // Not a quadrature pair. The mode changing out from under a collapsed
         // panel is what IQDemodWatch is for, but a stream that is not IQ must
@@ -1816,6 +1830,19 @@ export class IQDemod extends Emitter {
 
         // The OTH radar canceller, if it is on: once for the pair, ahead of
         // every demodulator, so each hears the band without the radar.
+        // A retune's reset, on the first packet captured after it; a stream
+        // that does not say when it was captured gets a third of a second.
+        if (this._retuneAt != null) {
+            const since = performance.now() - this._retuneAt;
+            if (captureMs != null && this._retuneCap != null ? (captureMs >= this._retuneCap || since > 5000) : since > 300) {
+                this._retuneAt = null;
+                if (this._othr && this._othr.p) this._othr.p.reset();
+            }
+        }
+        if (captureMs != null) {
+            this._lastCap = captureMs + 1000 * frames / rate;
+            this._lastCapAt = performance.now();
+        }
         const arrived = planes;
         planes = this._cancelRadar(planes, frames, rate);
         // The pair as the demodulators get it, for the panel's picture (see

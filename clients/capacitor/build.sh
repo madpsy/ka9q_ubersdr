@@ -836,7 +836,9 @@ if [[ "$SKIP_UI" -eq 0 ]]; then
 
     # audioclass/ is the audio classifier's model and signal references (static/v2/
     # audioclass/README.md): fetched by the page, so it has to be beside it.
-    cp -r "$V2/dist" "$V2/fonts" "$V2/vendor" "$V2/audioclass" www/v2/
+    # hamnoise/ is the same for the HamNoise engine's models (static/v2/hamnoise/
+    # README.md): without it, choosing the engine in an app is a 404.
+    cp -r "$V2/dist" "$V2/fonts" "$V2/vendor" "$V2/audioclass" "$V2/hamnoise" www/v2/
 
     printf '%s (%s)\n' \
         "$(git -C "$V2" rev-parse --short HEAD 2>/dev/null || echo unknown)" \

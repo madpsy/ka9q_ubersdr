@@ -172,4 +172,45 @@ export class Agc {
         this.env = env;
         this.referredGain = gain;
     }
+
+    /**
+     * One programme heard in several channels — the mono and two binaural ears
+     * — levelled by one gain, as a stereo receiver's linked AGC is: two gains
+     * would each ride their own ear and walk the image about. The follower
+     * takes the loudest channel at each sample, so no ear is driven past the
+     * level the AGC is holding. `ref` as processReferred, or null for the
+     * audio alone as process. Every buffer is levelled in place.
+     */
+    processLinked(bufs, ref, frames, rate, apply = true) {
+        const atk = 1 - Math.exp(-1 / (rate * this.attackSec));
+        const dec = 1 - Math.exp(-1 / (rate * this.decaySec));
+        const smooth = 1 - Math.exp(-1 / (rate * this.referredSmoothSec));
+        const { target, maxGain, carrierLevel } = this;
+        const nb = bufs.length;
+        let env = this.env;
+        let gain = this.referredGain;
+        for (let k = 0; k < frames; k++) {
+            let mag = 0;
+            for (let b = 0; b < nb; b++) {
+                const v = bufs[b][k];
+                const m = v < 0 ? -v : v;
+                if (m > mag) mag = m;
+            }
+            env += (mag > env ? atk : dec) * (mag - env);
+            if (!apply) continue;
+            let g;
+            if (ref) {
+                const want = ref[k] > 0
+                    ? Math.min(maxGain, carrierLevel / ref[k])
+                    : (env > 0 ? Math.min(maxGain, target / env) : 0);
+                gain += smooth * (want - gain);
+                g = gain;
+            } else {
+                g = env > 0 ? Math.min(maxGain, target / env) : 0;
+            }
+            for (let b = 0; b < nb; b++) bufs[b][k] *= g;
+        }
+        this.env = env;
+        if (ref) this.referredGain = gain;
+    }
 }

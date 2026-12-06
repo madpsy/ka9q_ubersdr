@@ -36,12 +36,30 @@
 // Synchronous AM is the same tracker with a simpler ending: one filter
 // straddling the recovered carrier, and the in-phase part of what comes out,
 // which is the whole double-sideband programme with the carrier as DC for the
-// chain's DC block to take off. That is ECSS's Both with the two sidebands
-// always weighted equally — the same 3 dB on a clean channel, none of the
-// per-frequency defence against fading or interference — for a tenth of the
-// latency, a third of the cost, and the bass the sideband filters' low edge
-// cuts. Unlocked, it is envelope AM, as a SAM receiver's fallback always is,
-// crossfaded so a lock gained or lost is not a click.
+// chain's DC block to take off. On a clean channel that is ECSS's Both with the
+// sidebands weighted equally — the same 3 dB — for a fraction of the latency
+// and cost, and with the bass the sideband filters' low edge cuts.
+//
+// It is not blind to interference, though. The filtered signal's quadrature
+// part is what the two sidebands disagree about, so a Hilbert transform of it
+// gives each sideband on its own at no extra delay (lib/dsp/sidebands.js), and
+// lib/sidebandJudge.js decides from the sidebands' statistics how to weight
+// them: equally while they agree, the cleaner one favoured — in two regions,
+// below and above where a neighbour's splatter starts — where they do not, and
+// a one-sided heterodyne notched out of its own sideband only. Unlocked, or
+// locked doubtfully, it eases to envelope AM (see LOCK_QUALITY_SEC), as a SAM
+// receiver's fallback always is.
+//
+// DSB is SAM's ending on a different loop — the carrier recovered from the
+// sidebands themselves — for a carrier that is not there to be tracked. See
+// the DSB constants below.
+//
+// ── Binaural ─────────────────────────────────────────────────────────────────
+//
+// SAM, DSB and ECSS on Both can hand the two sidebands back separately — the
+// lower for the left ear and the upper for the right. Something on one sideband
+// is then heard in one ear, and the listener's own hearing separates it from
+// the programme, which is in both.
 //
 // ── The signal path ──────────────────────────────────────────────────────────
 //
@@ -56,6 +74,8 @@
 // sideband filter hung off DC is a sideband filter hung off the carrier.
 
 import { fftInPlace, hannWindow } from './iqSpectrum.js';
+import { SidebandNotch, SidebandSplitter } from './dsp/sidebands.js';
+import { JUDGE_EVERY_SEC, JUDGE_WARMUP_SEC, SidebandJudge } from './sidebandJudge.js';
 
 // The two sideband filters' inner edge, in hertz above (or below) the carrier.
 //
@@ -108,7 +128,7 @@ export const ECSS_HOLD = 'hold';
 export const LOCK_MUTE_SEC = 0.03;
 
 /**
- * Silence while the tracker has no carrier. Before it locks, SAM and ECSS hear
+ * Silence while the tracker has no carrier. Before it locks, SAM, DSB and ECSS hear
  * whatever is at the offset as plain sideband, mistuned — the whistle and
  * garble of a search — which is worth hearing on a weak signal and not on
  * a broadcast. This is a gain per sample to multiply the audio by: rising
@@ -309,8 +329,64 @@ const COMBINE_SPREAD_BINS = 2;
 // SAM's filter, like AM's, has a skirt proportional to its width, up to 400 Hz;
 // this keeps the whole skirt inside the stream wherever the carrier is found.
 const SAM_EDGE_GUARD = 200;
-// The changeover between envelope and synchronous detection.
-const SAM_FADE_SEC = 0.03;
+
+// ── SAM's safety net ─────────────────────────────────────────────────────────
+//
+// SAM's output is the programme times the cosine of the phase error, so a lock
+// that is only nearly a lock — two co-channel transmitters a few hertz apart, a
+// carrier buried in a neighbour — makes it worse than an envelope detector, not
+// better. So the share of the synchronous detector is not "locked or not" but
+// how good the lock is: the mean of cos 2φ, weighted by the carrier's strength
+// against its own recent average so a fade (where φ is mostly noise, and the
+// loop is coasting anyway) does not count against it. Under LOCK_QUALITY_FLOOR
+// it is envelope AM; over FLOOR + SPAN it is all synchronous; between, a blend.
+// Rising faster than it falls, so a good lock is used promptly and a doubtful
+// moment does not snatch it away.
+const LOCK_QUALITY_SEC = 0.3;
+const LOCK_REF_SEC = 0.5;
+const LOCK_QUALITY_FLOOR = 0.35;
+const LOCK_QUALITY_SPAN = 0.35;
+const BLEND_UP_SEC = 0.15;
+const BLEND_DOWN_SEC = 0.3;
+
+// ── DSB ──────────────────────────────────────────────────────────────────────
+//
+// Double sideband with the carrier recovered from the sidebands, for a carrier
+// that has faded, been reduced, notched out by the path, or was never sent.
+//
+// If z = m(t)·e^{jφ} with m real — which is what double sideband is, carrier or
+// no carrier — then z² = m²·e^{2jφ}, and m² has a mean whatever the programme
+// is. So the spectrum of z² has a line at twice the carrier's offset (found the
+// way SEARCH finds a carrier, at half the frequency), and the angle of z²,
+// averaged, is 2φ: a squaring loop, equivalent to a Costas loop, steered by the
+// sidebands themselves with no self-noise from the modulation — the programme
+// moves z²'s magnitude, never its angle. Its half-cycle ambiguity is an
+// inverted programme, which is not a thing anyone can hear.
+//
+// The loop is slower than SAM's: its phase comes from sidebands that selective
+// fading makes disagree a little all the time, and a slow loop averages that
+// where a fast one would follow it.
+const DSB_ARM_MAX_HZ = 3000;
+const DSB_SQUARE_LP_HZ = 50;
+const DSB_BN_ACQUIRE = 20;
+const DSB_BN_LOCKED = 5;
+const DSB_PULL_SEC = 0.5;
+const DSB_LOCK_ON = 0.6;
+const DSB_LOCK_OFF = 0.3;
+const DSB_LOSS_SEC = 2;
+const DSB_ACQUIRE_TIMEOUT_SEC = 2;
+// Spectra of z² averaged before a line is believed: noise's own z² is a spread
+// continuum whose peak-to-median tail shrinks with averaging; a line does not.
+const DSB_SEARCH_AVERAGES = 3;
+const DSB_SEARCH_THRESHOLD_DB = 10;
+
+// ── binaural ─────────────────────────────────────────────────────────────────
+//
+// ECSS on Both, heard binaurally: the lower sideband in the left ear and the
+// upper in the right, each as it is — the per-bin combiner's job is done by the
+// listener's two ears. Unlocked, both ears hear the one sideband ECSS falls
+// back to, centred; this is how quickly the image opens and closes.
+const EAR_FADE_SEC = 0.03;
 
 // ── the level ────────────────────────────────────────────────────────────────
 //
@@ -318,10 +394,17 @@ const SAM_FADE_SEC = 0.03;
 // the programme, so it is what the gain is set from: steady volume through
 // loud passages and quiet ones, no pumping, and no noise wound up in the
 // pauses. Averaged slowly enough that the bass the carrier low-pass lets
-// through does not modulate it, fast enough to follow a flat fade. Frozen
-// while the carrier alone has faded, which is exactly when it stops being a
-// measure of the signal.
+// through does not modulate it. Frozen while the carrier alone has faded,
+// which is exactly when it stops being a measure of the signal.
+//
+// And, as any receiver's AGC is, quick to act on a signal getting stronger and
+// slow on one getting weaker: a carrier coming up is followed in CARRIER_LEVEL_SEC,
+// so the audio is never over-driven, but one going down — a flat fade, the
+// whole signal sinking for a second — over CARRIER_LEVEL_FALL_SEC, so the
+// noise is not wound up to programme level in every dip and the programme is
+// heard to fade, as it really did, rather than the band to roar.
 const CARRIER_LEVEL_SEC = 0.15;
+const CARRIER_LEVEL_FALL_SEC = 1.5;
 // And how far back the level is wound when a fade is declared. The fade
 // detector takes a couple of tens of milliseconds to be sure, and by then the
 // level has begun to follow the carrier down; this is the value it had before.
@@ -615,6 +698,19 @@ export class EcssTracker {
         this.sidePl = new Float64Array(SIDE_FFT_SIZE / 2);
         this.sideCr = new Float64Array(SIDE_FFT_SIZE / 2);
         this.sideCi = new Float64Array(SIDE_FFT_SIZE / 2);
+        // SAM's and DSB's back end, what decides how it weights, and the two
+        // one-sided notches — [lower, upper] — every tracked mode gets but
+        // ECSS on Both, whose combiner does that job itself.
+        this.splitter = new SidebandSplitter();
+        this.judge = new SidebandJudge();
+        this.notches = [new SidebandNotch(), new SidebandNotch()];
+        // Per-sample arrays handed from the loop to the splitter.
+        this.blkI = new Float64Array(0);
+        this.blkQ = new Float64Array(0);
+        this.blkE = new Float64Array(0);
+        this.blkB = new Float64Array(0);
+        this.dsbPow = null; // DSB's search: z² spectra being averaged
+        this.dsbLooks = 0;
         this.reset();
     }
 
@@ -622,15 +718,53 @@ export class EcssTracker {
      * How late the audio comes out, in samples at the tracker's rate: half the
      * sideband filter's length, the longer of the two since Auto can switch
      * between them — and in Both, the combiner's transform on top of that. SAM
-     * is its one straddling filter. Read by the playground; nothing here uses
-     * it.
+     * and DSB are their one straddling filter, and the sideband splitter's
+     * Hilbert transform after it. Read by the playground; nothing here uses it.
      */
     get latencySamples() {
         if (!this.plan) return 0;
         const half = (f) => Math.max(0, (f.n - 1) / 2);
-        if (this.plan.kind === 'sam') return half(this.dsb);
+        if (this.plan.kind === 'sam' || this.plan.kind === 'dsb') return half(this.dsb) + this.splitter.latency;
         const side = Math.max(half(this.usb), half(this.lsb));
         return this.plan.sideband === 'both' ? side + this.combiner.N : side;
+    }
+
+    /**
+     * Whether the audio is worth hearing, for "mute until locked". ECSS: while
+     * locked. SAM and DSB: from the first lock on this carrier, since what they
+     * play while it is doubtful — SAM's envelope, DSB's last good carrier — is
+     * the station, not the whistle of a search; muting it every time a lock
+     * wavered would chop a station that is perfectly listenable.
+     */
+    get audible() {
+        if (this.locked) return true;
+        const k = this.plan && this.plan.kind;
+        return (k === 'sam' || k === 'dsb') && this.committed;
+    }
+
+    /** SAM and DSB's lock quality, 0..1 — the readout's figure. */
+    get quality() {
+        return this.lqDen > 0 ? clamp(this.lqNum / this.lqDen, 0, 1) : 0;
+    }
+
+    /**
+     * What the sideband judge has decided, for the panel: SAM and DSB's
+     * weighting, and the notches of every tracked mode. Upper sideband's share
+     * below and above the split; notch frequencies from the carrier, 0 for none.
+     */
+    get sidebands() {
+        const s = this.splitter.state;
+        const k = this.plan && this.plan.kind;
+        const weighted = k === 'sam' || k === 'dsb';
+        return {
+            weighted,
+            upperLow: weighted ? this.judge.aLo : 0.5,
+            upperHigh: weighted ? this.judge.aHi : 0.5,
+            splitHz: weighted ? s.splitHz : 0,
+            // Signed, from the carrier: the lower one negative.
+            notchLower: this.notches[0].target ? this.notches[0].hz : 0,
+            notchUpper: this.notches[1].target ? this.notches[1].hz : 0,
+        };
     }
 
     /** Forget the carrier. Starting is not resuming. */
@@ -678,11 +812,32 @@ export class EcssTracker {
         this.levelAt = 0;
         this.side = 'usb';
         this.sideMix = 0; // 0 all USB, 1 all LSB
+        this.earMix = 0; // ECSS Both's binaural image: 0 centred, 1 apart
+        // The lock quality: weighted cos 2φ, and the carrier reference that
+        // weights it.
+        this.lqNum = 0;
+        this.lqDen = 0;
+        this.ampRef = 0;
+        // DSB's loop: the band-limiting arm, and the low-passed z².
+        this.a1i = 0; this.a1q = 0; this.a2i = 0; this.a2q = 0;
+        this.q1r = 0; this.q1i = 0; this.q2r = 0; this.q2i = 0;
+        this.qRef = 0;
+        this.dsbLooks = 0;
+        if (this.dsbPow) this.dsbPow.fill(0);
+        this.splitter.reset();
+        for (const n of this.notches) n.reset();
         this._resetSideStats();
     }
 
     _resetSideStats() {
         if (this.combiner) this.combiner.resetStats();
+        // A verdict never outlives the evidence it was taken on.
+        if (this.judge) {
+            this.judge.reset();
+            this.judgeAge = 0;
+            this.splitter.weights(0.5, 0.5, 0);
+            for (const n of this.notches) n.set(0, this.rate || 12000);
+        }
         this.sideFill = 0;
         this.sideAge = 0;
         this.sideDwell = 0;
@@ -746,6 +901,10 @@ export class EcssTracker {
                 this.smooth2 -= d;
             }
             for (const r of this.rejects) r.hz -= plan.centreHz - this.centreHz;
+            // DSB's search averages spectra taken at one oscillator frequency;
+            // those taken before the move are of somewhere else.
+            this.dsbLooks = 0;
+            if (this.dsbPow) this.dsbPow.fill(0);
         }
         this.rate = rate;
         this.centreHz = plan.centreHz;
@@ -759,7 +918,10 @@ export class EcssTracker {
             this.searchQ = new Float32Array(n);
             this.searchWin = hannWindow(n);
             this.searchFill = 0;
+            this.dsbPow = new Float64Array(n);
+            this.dsbLooks = 0;
         }
+        this.splitter.configure(rate);
         if (rateChanged) this.reset();
         if (plan.sideband === 'usb' || plan.sideband === 'lsb') this.side = plan.sideband;
         const limit = (TWO_PI * this._range()) / rate;
@@ -799,7 +961,7 @@ export class EcssTracker {
         };
         this.usb.fit(room(1), rate, this.design);
         this.lsb.fit(room(-1), rate, this.design);
-        if (this.plan.kind === 'sam') {
+        if (this.plan.kind === 'sam' || this.plan.kind === 'dsb') {
             // Both sides at once, so the room is the nearer edge's.
             const free = 2 * (rate / 2 - SAM_EDGE_GUARD - Math.abs(at));
             const w = Math.min(this.plan.widthHz, free);
@@ -825,8 +987,13 @@ export class EcssTracker {
      * Run a block. Writes audio into `out`, the passband power into `pow`, and
      * into `ref` the carrier's amplitude for the AGC to level against — zero
      * where there is no carrier to trust — all `frames` long.
+     *
+     * `ears`, when given ({ L, R }, each `frames` long), also gets the two
+     * sidebands apart for binaural listening: in SAM, DSB and ECSS on Both. The
+     * other modes leave it alone — their binaural is made from the finished
+     * mono (lib/dsp/quadrature.js).
      */
-    process(planeI, planeQ, frames, out, pow, ref) {
+    process(planeI, planeQ, frames, out, pow, ref, ears = null) {
         const rate = this.rate;
         this._fit();
         const w0 = (TWO_PI * (this.centreHz - (this.baseHz || 0))) / rate;
@@ -849,13 +1016,16 @@ export class EcssTracker {
         const lossConfirm = Math.round(rate * LOSS_CONFIRM_SEC);
         const fadeGiveUp = Math.round(rate * FADE_GIVE_UP_SEC);
 
-        const sam = this.plan.kind === 'sam';
-        const auto = !sam && this.plan.sideband === 'auto';
-        const both = !sam && this.plan.sideband === 'both';
+        const kind = this.plan.kind;
+        const sam = kind === 'sam';
+        const dsbMode = kind === 'dsb';
+        // SAM and DSB: one filter straddling the carrier, then the splitter.
+        const straddle = sam || dsbMode;
+        const auto = kind === 'ecss' && this.plan.sideband === 'auto';
+        const both = kind === 'ecss' && this.plan.sideband === 'both';
         const D = this.dsb;
-        const syncA = coeff(rate, SAM_FADE_SEC);
-        let syncMix = this.syncMix;
         const levelA = coeff(rate, CARRIER_LEVEL_SEC);
+        const levelFallA = coeff(rate, CARRIER_LEVEL_FALL_SEC);
         let level = this.level;
         const rewind = Math.max(1, Math.round(rate * CARRIER_LEVEL_REWIND_SEC));
         if (!this.levelHistory || this.levelHistory.length !== rewind) {
@@ -872,6 +1042,50 @@ export class EcssTracker {
         const n = U.n;
         let uPh = U.phase;
         let lPh = L.phase;
+
+        // The lock quality and SAM's blend.
+        const lqA = coeff(rate, LOCK_QUALITY_SEC);
+        const refA = coeff(rate, LOCK_REF_SEC);
+        const upA = coeff(rate, BLEND_UP_SEC);
+        const downA = coeff(rate, BLEND_DOWN_SEC);
+        let { lqNum, lqDen, ampRef, syncMix, earMix } = this;
+        const earA = coeff(rate, EAR_FADE_SEC);
+
+        // DSB's loop.
+        const armA = coeff(rate, 1 / (TWO_PI * Math.min(DSB_ARM_MAX_HZ, Math.max(300, D.widthHz / 2))));
+        const sqA = coeff(rate, 1 / (TWO_PI * DSB_SQUARE_LP_HZ));
+        const dAcq = loopGains(DSB_BN_ACQUIRE, rate);
+        const dTrk = loopGains(DSB_BN_LOCKED, rate);
+        const dPull = Math.round(rate * DSB_PULL_SEC);
+        const dLoss = Math.round(rate * DSB_LOSS_SEC);
+        const dTimeout = Math.round(rate * DSB_ACQUIRE_TIMEOUT_SEC);
+        let { a1i, a1q, a2i, a2q, q1r, q1i, q2r, q2i, qRef } = this;
+
+        // The notches, ahead of every filter.
+        const [nLo, nUp] = this.notches;
+
+        // What the loop hands the splitter, a sample at a time.
+        if (this.blkI.length < frames) {
+            this.blkI = new Float64Array(frames);
+            this.blkQ = new Float64Array(frames);
+            this.blkE = new Float64Array(frames);
+            this.blkB = new Float64Array(frames);
+        }
+        const blkI = this.blkI; const blkQ = this.blkQ;
+        const blkE = this.blkE; const blkB = this.blkB;
+        const earL = ears && ears.L;
+        const earR = ears && ears.R;
+        // The splitter runs over the block after the loop, in pieces: up to
+        // each sample where the judge may move its weights, so where a block
+        // is cut makes no difference to what comes out.
+        let seg = 0;
+        const split = (to) => {
+            if (to <= seg) return;
+            const sub = (a) => (a ? a.subarray(seg, to) : null);
+            this.splitter.process(sub(blkI), sub(blkQ), sam ? sub(blkE) : null, sam ? sub(blkB) : null,
+                to - seg, out.subarray(seg, to), sub(earL), sub(earR));
+            seg = to;
+        };
 
         let { phase, freq, c1i, c1q, c2i, c2q, lockRe, lockMag, fast, slow } = this;
         let { drift, k1i, k1q, k2i, k2q, z2r, z2i, zp } = this;
@@ -901,59 +1115,104 @@ export class EcssTracker {
             const di = xi * pc + xq * ps;
             const dq = xq * pc - xi * ps;
 
-            // 2 — the carrier, and the loop.
-            c1i += lpA * (di - c1i);
-            c1q += lpA * (dq - c1q);
-            c2i += lpA * (c1i - c2i);
-            c2q += lpA * (c1q - c2q);
-            const cp = c2i * c2i + c2q * c2q;
-            fast += fastA * (cp - fast);
-            slow += slowA * (cp - slow);
-            const fade = this.state !== ECSS_SEARCH && fast < FADE_RATIO * slow;
-
-            // The Costas arm: the programme, lightly low-passed, and the
-            // running average of its square.
-            k1i += kA * (di - k1i);
-            k1q += kA * (dq - k1q);
-            k2i += kA * (k1i - k2i);
-            k2q += kA * (k1q - k2q);
-            z2r += zA * (k2i * k2i - k2q * k2q - z2r);
-            z2i += zA * (2 * k2i * k2q - z2i);
-            zp += zA * (k2i * k2i + k2q * k2q - zp);
-
             let err = 0;
-            if (fade && (this.state === ECSS_LOCKED || this.state === ECSS_HOLD)) {
-                // Holding: carry on along the drift, and steer by the
-                // sidebands wherever they are saying something.
-                freq += drift;
-                const m = Math.hypot(z2r, z2i);
-                if (zp > 0 && m / zp > COSTAS_MIN_CONFIDENCE) {
-                    err = 0.5 * Math.atan2(z2i, z2r);
-                    freq += hold.ki * err;
-                    err *= hold.kp;
+            let fade = false;
+            let cp = 0;
+            if (!dsbMode) {
+                // 2 — the carrier, and the loop.
+                c1i += lpA * (di - c1i);
+                c1q += lpA * (dq - c1q);
+                c2i += lpA * (c1i - c2i);
+                c2q += lpA * (c1q - c2q);
+                cp = c2i * c2i + c2q * c2q;
+                fast += fastA * (cp - fast);
+                slow += slowA * (cp - slow);
+                fade = this.state !== ECSS_SEARCH && fast < FADE_RATIO * slow;
+
+                // The Costas arm: the programme, lightly low-passed, and the
+                // running average of its square.
+                k1i += kA * (di - k1i);
+                k1q += kA * (dq - k1q);
+                k2i += kA * (k1i - k2i);
+                k2q += kA * (k1q - k2q);
+                z2r += zA * (k2i * k2i - k2q * k2q - z2r);
+                z2i += zA * (2 * k2i * k2q - z2i);
+                zp += zA * (k2i * k2i + k2q * k2q - zp);
+
+                if (fade && (this.state === ECSS_LOCKED || this.state === ECSS_HOLD)) {
+                    // Holding: carry on along the drift, and steer by the
+                    // sidebands wherever they are saying something.
+                    freq += drift;
+                    const m = Math.hypot(z2r, z2i);
+                    if (zp > 0 && m / zp > COSTAS_MIN_CONFIDENCE) {
+                        err = 0.5 * Math.atan2(z2i, z2r);
+                        freq += hold.ki * err;
+                        err *= hold.kp;
+                    }
+                    if (freq > maxFreq) freq = maxFreq;
+                    else if (freq < -maxFreq) freq = -maxFreq;
+                } else if (this.state !== ECSS_SEARCH && !fade && cp > 0) {
+                    err = Math.atan2(c2q, c2i);
+                    // Trusted less once the carrier has collapsed. The fade
+                    // detector takes a couple of tens of milliseconds to be sure,
+                    // and a carrier falling into the programme's bass steers the
+                    // loop wherever that bass points in the meantime: 14 degrees
+                    // of it, measured, before the hold could take over. Only below
+                    // a tenth of the carrier's usual power, though — the ordinary
+                    // swings of multipath are the carrier, and damping the loop
+                    // through those cost Both a few tenths of a decibel.
+                    if (this.state === ECSS_LOCKED && cp < 0.1 * slow) err *= cp / (0.1 * slow);
+                    const g = this.state === ECSS_ACQUIRE ? acq : trk;
+                    freq += g.ki * err;
+                    if (freq > maxFreq) freq = maxFreq;
+                    else if (freq < -maxFreq) freq = -maxFreq;
+                    err *= g.kp;
+                    const mag = Math.sqrt(cp);
+                    lockRe += lockA * (c2i - lockRe);
+                    lockMag += lockA * (mag - lockMag);
+                    if (this.state === ECSS_LOCKED) level += (c2i > level ? levelA : levelFallA) * (c2i - level);
                 }
-                if (freq > maxFreq) freq = maxFreq;
-                else if (freq < -maxFreq) freq = -maxFreq;
-            } else if (this.state !== ECSS_SEARCH && !fade && cp > 0) {
-                err = Math.atan2(c2q, c2i);
-                // Trusted less once the carrier has collapsed. The fade
-                // detector takes a couple of tens of milliseconds to be sure,
-                // and a carrier falling into the programme's bass steers the
-                // loop wherever that bass points in the meantime: 14 degrees
-                // of it, measured, before the hold could take over. Only below
-                // a tenth of the carrier's usual power, though — the ordinary
-                // swings of multipath are the carrier, and damping the loop
-                // through those cost Both a few tenths of a decibel.
-                if (this.state === ECSS_LOCKED && cp < 0.1 * slow) err *= cp / (0.1 * slow);
-                const g = this.state === ECSS_ACQUIRE ? acq : trk;
-                freq += g.ki * err;
-                if (freq > maxFreq) freq = maxFreq;
-                else if (freq < -maxFreq) freq = -maxFreq;
-                err *= g.kp;
-                const mag = Math.sqrt(cp);
-                lockRe += lockA * (c2i - lockRe);
-                lockMag += lockA * (mag - lockMag);
-                if (this.state === ECSS_LOCKED) level += levelA * (c2i - level);
+                // The lock quality: cos 2φ, weighted by the carrier against
+                // its own recent strength, so a fade hardly counts.
+                if (this.state !== ECSS_SEARCH && cp > 0) {
+                    const amp = Math.sqrt(cp);
+                    ampRef = ampRef > 0 ? ampRef + refA * (amp - ampRef) : amp;
+                    const w = Math.min(1, amp / ampRef);
+                    const w2 = w * w;
+                    lqNum += lqA * (w2 * ((c2i * c2i - c2q * c2q) / cp) - lqNum);
+                    lqDen += lqA * (w2 - lqDen);
+                }
+            } else {
+                // 2 — DSB: the band-limited signal, squared, low-passed. Its
+                // angle is twice the carrier's phase error.
+                a1i += armA * (di - a1i);
+                a1q += armA * (dq - a1q);
+                a2i += armA * (a1i - a2i);
+                a2q += armA * (a1q - a2q);
+                const sr = a2i * a2i - a2q * a2q;
+                const si = 2 * a2i * a2q;
+                q1r += sqA * (sr - q1r);
+                q1i += sqA * (si - q1i);
+                q2r += sqA * (q1r - q2r);
+                q2i += sqA * (q1i - q2i);
+                if (this.state !== ECSS_SEARCH) {
+                    const amp = Math.hypot(q2r, q2i);
+                    if (amp > 0) {
+                        // The flywheel: the sidebands' strength against its own
+                        // recent average (already a power, so not squared). In a
+                        // fade, or a pause in the programme, the loop coasts.
+                        qRef = qRef > 0 ? qRef + refA * (amp - qRef) : amp;
+                        const w = Math.min(1, amp / qRef);
+                        const e = 0.5 * Math.atan2(q2i, q2r);
+                        const g = this.state === ECSS_ACQUIRE ? dAcq : dTrk;
+                        freq += g.ki * e * w;
+                        if (freq > maxFreq) freq = maxFreq;
+                        else if (freq < -maxFreq) freq = -maxFreq;
+                        err = g.kp * e * w;
+                        lqNum += lqA * (w * (q2r / amp) - lqNum);
+                        lqDen += lqA * (w - lqDen);
+                    }
+                }
             }
             // The oldest entry is the level `rewind` samples ago.
             const past = history[levelAt];
@@ -964,7 +1223,54 @@ export class EcssTracker {
             phase += w0 + freq + err;
 
             // 3 — the state machine, sample by sample so its timings are exact.
-            if (this.state === ECSS_SEARCH) {
+            const lq = lqDen > 0 ? lqNum / lqDen : 0;
+            if (dsbMode) {
+                if (this.state === ECSS_SEARCH) {
+                    // The band-limited signal squared, for a line at twice the
+                    // carrier's offset.
+                    this.searchI[this.searchFill] = a2i * a2i - a2q * a2q;
+                    this.searchQ[this.searchFill] = 2 * a2i * a2q;
+                    if (++this.searchFill === this.searchN) {
+                        this.searchFill = 0;
+                        this.freq = freq;
+                        const hit = this._lookSquared(range, this.clock + k);
+                        if (hit != null) {
+                            this.candidate = hit;
+                            freq = (TWO_PI * hit) / rate;
+                            this.state = ECSS_ACQUIRE;
+                            timer = 0;
+                            acqAge = 0;
+                            lqNum = 0; lqDen = 0; qRef = 0;
+                            // The squared signal's average starts from here,
+                            // not from wherever it had drifted while searching.
+                            q1r = 0; q1i = 0; q2r = 0; q2i = 0;
+                        }
+                    }
+                } else if (this.state === ECSS_ACQUIRE && ++acqAge > dTimeout) {
+                    this.rejects.push({ hz: this.candidate, until: this.clock + k + rate * REJECT_SEC });
+                    lose(false);
+                } else if (Math.abs(freq) >= maxFreq) {
+                    if (this.state === ECSS_ACQUIRE) {
+                        this.rejects.push({ hz: this.candidate, until: this.clock + k + rate * REJECT_SEC });
+                    }
+                    if (Math.abs(commit) > commitMax) {
+                        commit = 0;
+                        this.committed = false;
+                    }
+                    lose(false);
+                } else if (this.state === ECSS_ACQUIRE) {
+                    if (acqAge > dPull && lq > DSB_LOCK_ON) {
+                        this.state = ECSS_LOCKED;
+                        timer = 0;
+                        this._resetSideStats();
+                    }
+                } else {
+                    timer = lq < DSB_LOCK_OFF ? timer + 1 : 0;
+                    // Back to the search, still demodulating at the last good
+                    // carrier: the audio carries on, coherent, meanwhile.
+                    if (timer >= dLoss) lose(true);
+                }
+            } else if (this.state === ECSS_SEARCH) {
                 this.searchI[this.searchFill] = di;
                 this.searchQ[this.searchFill] = dq;
                 if (++this.searchFill === this.searchN) {
@@ -980,6 +1286,7 @@ export class EcssTracker {
                         acqAge = 0;
                         lockRe = 0;
                         lockMag = 0;
+                        lqNum = 0; lqDen = 0; ampRef = 0;
                         // The carrier estimate starts from the carrier, not from
                         // whatever the low-pass had drifted to while searching.
                         c1i = 0; c1q = 0; c2i = 0; c2q = 0;
@@ -1047,6 +1354,11 @@ export class EcssTracker {
                 audioPhase += w0 + commit;
             }
 
+            // The heterodyne notches, on one side of the carrier each, ahead of
+            // every filter — so the envelope fallback is rid of them too.
+            if (nLo.active) { nLo.step(ai, aq); ai = nLo.or; aq = nLo.oi; }
+            if (nUp.active) { nUp.step(ai, aq); ai = nUp.or; aq = nUp.oi; }
+
             // 4 — the two sidebands. Each is rotated so its centre sits at DC,
             // low-passed, and rotated back by the phase the sample went in with.
             // Both delay lines are always fed, so either can be switched to
@@ -1065,15 +1377,15 @@ export class EcssTracker {
             uQ[pos] = uq; uQ[pos + n] = uq;
             // LSB: a · e^(+jθ) in, · e^(-jθ) out.
             const li = ai * lc - aq * ls;
-            const lq = aq * lc + ai * ls;
+            const lq2 = aq * lc + ai * ls;
             lI[pos] = li; lI[pos + n] = li;
-            lQ[pos] = lq; lQ[pos + n] = lq;
+            lQ[pos] = lq2; lQ[pos + n] = lq2;
             pos = pos + 1 === n ? 0 : pos + 1;
 
             let yU = 0; let pU = 0;
             let yL = 0; let pL = 0;
             let uaI = 0; let laI = 0;
-            if (!sam && (both || sideMix < 1)) {
+            if (!straddle && (both || sideMix < 1)) {
                 let fi = 0; let fq = 0;
                 for (let t = 0; t < n; t++) {
                     const h = uT[t];
@@ -1087,7 +1399,7 @@ export class EcssTracker {
                 uaI = fi * os + fq * oc;
                 pU = fi * fi + fq * fq;
             }
-            if (!sam && (both || sideMix > 0)) {
+            if (!straddle && (both || sideMix > 0)) {
                 let fi = 0; let fq = 0;
                 for (let t = 0; t < n; t++) {
                     const h = lT[t];
@@ -1103,8 +1415,9 @@ export class EcssTracker {
             }
 
             const locked = this.state === ECSS_LOCKED || this.state === ECSS_HOLD;
-            if (sam) {
-                // One filter straddling the carrier, at DC once locked.
+            if (straddle) {
+                // One filter straddling the carrier, at DC once locked. What
+                // comes out goes to the splitter after the loop.
                 const dn = D.n;
                 const dI = D.bufI; const dQ = D.bufQ; const dT = D.taps;
                 let dp = D.pos;
@@ -1118,12 +1431,20 @@ export class EcssTracker {
                     fi += h * dI[dp + t];
                     fq += h * dQ[dp + t];
                 }
-                const envelope = Math.sqrt(fi * fi + fq * fq);
-                syncMix += syncA * ((locked ? 1 : 0) - syncMix);
-                // Locked, the in-phase part is the carrier plus the programme
-                // from both sidebands; the envelope is the same thing, less
-                // well, so the two can be crossfaded without a step.
-                out[k] = syncMix * fi + (1 - syncMix) * envelope;
+                blkI[k] = fi;
+                blkQ[k] = fq;
+                if (sam) {
+                    // Locked, the in-phase part is the carrier plus the
+                    // programme from both sidebands; the envelope is the same
+                    // thing, less well, so the two can be blended without a
+                    // step — by how good the lock is.
+                    blkE[k] = Math.sqrt(fi * fi + fq * fq);
+                    const target = locked
+                        ? clamp((lq - LOCK_QUALITY_FLOOR) / LOCK_QUALITY_SPAN, 0, 1)
+                        : 0;
+                    syncMix += (target > syncMix ? upA : downA) * (target - syncMix);
+                    blkB[k] = syncMix;
+                }
                 pow[k] = fi * fi + fq * fq;
             } else if (both) {
                 // The lower sideband conjugated, so its programme is at
@@ -1131,6 +1452,14 @@ export class EcssTracker {
                 out[k] = combiner.push(yU, uaI, yL, -laI, rate, locked, this.side);
                 // Both sidebands are the passband, as the whole of both is in AM.
                 pow[k] = pU + pL + cp;
+                if (earL) {
+                    // Binaural: each ear its own sideband, as it is. Unlocked,
+                    // the one ECSS falls back to, in both.
+                    earMix += earA * ((locked ? 1 : 0) - earMix);
+                    const ys = this.side === 'lsb' ? yL : yU;
+                    earL[k] = ys + earMix * (yL - ys);
+                    earR[k] = ys + earMix * (yU - ys);
+                }
             } else {
                 const target = this.side === 'lsb' ? 1 : 0;
                 sideMix += sideA * (target - sideMix);
@@ -1144,20 +1473,25 @@ export class EcssTracker {
             }
             // SAM hears both sidebands in phase, so twice one sideband's
             // amplitude for the same carrier: referred as twice the carrier,
-            // it comes out at the same loudness as ECSS.
-            ref[k] = locked && level > 0 ? (sam ? 2 * level : level) : 0;
+            // it comes out at the same loudness as ECSS. DSB has no carrier to
+            // refer to, and is levelled on its audio.
+            ref[k] = dsbMode ? 0 : locked && level > 0 ? (sam ? 2 * level : level) : 0;
 
             // 5 — the sideband statistics, only while there is a carrier for
-            // "the same on both sides" to be measured against.
-            if (auto && this.state === ECSS_LOCKED) {
+            // "the same on both sides" to be measured against. On the signal
+            // as it arrived: nothing done with them can confirm itself.
+            if (this.state === ECSS_LOCKED) {
                 this.sideI[this.sideFill] = di;
                 this.sideQ[this.sideFill] = dq;
                 if (++this.sideFill === SIDE_FFT_SIZE) {
                     this.sideFill = 0;
-                    this._sideLook();
+                    if (straddle) split(k + 1);
+                    this._sideLook(auto);
                 }
             }
         }
+
+        if (straddle) split(frames);
 
         U.pos = pos;
         L.pos = pos;
@@ -1209,6 +1543,19 @@ export class EcssTracker {
         this.acqAge = acqAge;
         this.sideMix = sideMix;
         this.syncMix = syncMix;
+        this.earMix = earMix;
+        this.lqNum = lqNum;
+        this.lqDen = lqDen;
+        this.ampRef = ampRef;
+        this.a1i = a1i; this.a1q = a1q; this.a2i = a2i; this.a2q = a2q;
+        this.q1r = q1r; this.q1i = q1i; this.q2r = q2r; this.q2i = q2i;
+        this.qRef = qRef;
+        // Recursive state: a non-finite value here would be for ever.
+        if (!Number.isFinite(this.phase) || !Number.isFinite(freq) || !Number.isFinite(level)
+            || !Number.isFinite(lqNum) || !Number.isFinite(q2r) || !Number.isFinite(syncMix)) {
+            this.reset();
+            return;
+        }
         this.level = level;
         this.levelAt = levelAt;
     }
@@ -1281,8 +1628,80 @@ export class EcssTracker {
         return Math.abs(hz) <= range + bin / 2 ? hz : null;
     }
 
-    /** One block of sideband statistics, and the decision they feed. */
-    _sideLook() {
+    /**
+     * DSB's look for a carrier: the band-limited signal squared, whose
+     * spectrum has a line at twice the carrier's offset wherever the two
+     * sidebands mirror each other — carrier or none. DSB_SEARCH_AVERAGES
+     * spectra are averaged first. Returns the carrier's offset from the
+     * offset in hertz, or null.
+     */
+    _lookSquared(range, now) {
+        const N = this.searchN;
+        if (!this.dsbPow || this.dsbPow.length !== N) {
+            this.dsbPow = new Float64Array(N);
+            this.dsbLooks = 0;
+        }
+        const re = new Float64Array(N);
+        const im = new Float64Array(N);
+        const win = this.searchWin;
+        for (let i = 0; i < N; i++) {
+            re[i] = this.searchI[i] * win[i];
+            im[i] = this.searchQ[i] * win[i];
+        }
+        fftInPlace(re, im);
+        const P = this.dsbPow;
+        for (let j = 0; j < N; j++) P[j] += re[j] * re[j] + im[j] * im[j];
+        if (++this.dsbLooks < DSB_SEARCH_AVERAGES) return null;
+        this.dsbLooks = 0;
+
+        // Bins of the squared spectrum: a carrier `c` Hz from the offset,
+        // looked at from an oscillator at `here`, is a line at 2·(c − here).
+        const bin = this.rate / N;
+        const here = this.carrierHz;
+        const nyq = N / 2;
+        const powAt = (k) => P[((k % N) + N) % N];
+        const lo = Math.ceil((2 * (-range - here)) / bin);
+        const hi = Math.floor((2 * (range - here)) / bin);
+        const noiseHalf = Math.max(SEARCH_NOISE_HZ, range * 4) / bin;
+        const nlo = Math.max(-nyq + 1, Math.round(-noiseHalf - (2 * here) / bin));
+        const nhi = Math.min(nyq - 1, Math.round(noiseHalf - (2 * here) / bin));
+        let found = null;
+        if (hi >= lo) {
+            const rejected = this.rejects
+                .filter((r) => r.until > now)
+                .map((r) => (2 * (r.hz - here)) / bin);
+            let best = -1;
+            let bestK = 0;
+            for (let k = Math.max(lo, -nyq + 2); k <= Math.min(hi, nyq - 2); k++) {
+                if (rejected.some((r) => Math.abs(r - k) <= 2 * REJECT_BINS)) continue;
+                const p = powAt(k);
+                if (p <= powAt(k - 1) || p <= powAt(k + 1)) continue;
+                if (p > best) { best = p; bestK = k; }
+            }
+            const around = [];
+            for (let k = nlo; k <= nhi; k++) around.push(powAt(k));
+            const floor = median(around);
+            if (best > 0 && best >= floor * 10 ** (DSB_SEARCH_THRESHOLD_DB / 10)) {
+                const a = Math.log(powAt(bestK - 1) + 1e-30);
+                const b = Math.log(best + 1e-30);
+                const c = Math.log(powAt(bestK + 1) + 1e-30);
+                const den = a - 2 * b + c;
+                const frac = den < 0 ? clamp((0.5 * (a - c)) / den, -0.5, 0.5) : 0;
+                // Half: the line is at twice the offset.
+                const hz = here + ((bestK + frac) * bin) / 2;
+                if (Math.abs(hz) <= range + bin / 4) found = hz;
+            }
+        }
+        P.fill(0);
+        return found;
+    }
+
+    /**
+     * One block of sideband statistics, and the decisions they feed: Auto's
+     * choice of sideband (`auto`), and for every tracked mode the judge's —
+     * SAM and DSB's weighting, and the heterodyne notches.
+     */
+    _sideLook(auto) {
         const N = SIDE_FFT_SIZE;
         const re = new Float64Array(N);
         const im = new Float64Array(N);
@@ -1295,6 +1714,17 @@ export class EcssTracker {
         const bin = this.rate / N;
         const blockSec = N / this.rate;
         const a = 1 - Math.exp(-blockSec / SIDE_AVERAGE_SEC);
+        // Every bin's averages: the judge reads from 150 Hz to the edge.
+        for (let k = 1; k < N / 2; k++) {
+            const ur = re[k]; const ui = im[k];
+            const lr = re[N - k]; const li = im[N - k];
+            this.sidePu[k] += a * (ur * ur + ui * ui - this.sidePu[k]);
+            this.sidePl[k] += a * (lr * lr + li * li - this.sidePl[k]);
+            // U · L: |Z(f)|² for a clean AM signal whatever the loop's residual
+            // phase, and zero on average for anything the two do not share.
+            this.sideCr[k] += a * (ur * lr - ui * li - this.sideCr[k]);
+            this.sideCi[k] += a * (ur * li + ui * lr - this.sideCi[k]);
+        }
         const k0 = Math.max(1, Math.ceil((ECSS_LOW_EDGE + ECSS_TRANSITION) / bin));
         // Over the width both sidebands actually have, so a side trimmed at
         // the stream's edge is not read as having lost its top to a fade.
@@ -1304,14 +1734,6 @@ export class EcssTracker {
         let exL = 0;
         let common = 0;
         for (let k = k0; k <= k1; k++) {
-            const ur = re[k]; const ui = im[k];
-            const lr = re[N - k]; const li = im[N - k];
-            this.sidePu[k] += a * (ur * ur + ui * ui - this.sidePu[k]);
-            this.sidePl[k] += a * (lr * lr + li * li - this.sidePl[k]);
-            // U · L: |Z(f)|² for a clean AM signal whatever the loop's residual
-            // phase, and zero on average for anything the two do not share.
-            this.sideCr[k] += a * (ur * lr - ui * li - this.sideCr[k]);
-            this.sideCi[k] += a * (ur * li + ui * lr - this.sideCi[k]);
             const c = Math.hypot(this.sideCr[k], this.sideCi[k]);
             common += c;
             exU += Math.max(0, this.sidePu[k] - c);
@@ -1321,6 +1743,8 @@ export class EcssTracker {
         this.excessL = exL;
         this.sideAge += blockSec;
         this.sideDwell += blockSec;
+        this._judgeLook(blockSec, bin);
+        if (!auto) return;
         if (this.sideAge < SIDE_WARMUP_SEC || this.sideDwell < SIDE_MIN_DWELL_SEC) return;
 
         const mine = this.side === 'usb' ? exU : exL;
@@ -1330,5 +1754,24 @@ export class EcssTracker {
             this.side = this.side === 'usb' ? 'lsb' : 'usb';
             this.sideDwell = 0;
         }
+    }
+
+    /** The judge's turn, every JUDGE_EVERY_SEC once there is enough to go on. */
+    _judgeLook(blockSec, binHz) {
+        this.judgeAge += blockSec;
+        if (this.sideAge < JUDGE_WARMUP_SEC || this.judgeAge < JUDGE_EVERY_SEC) return;
+        this.judgeAge = 0;
+        const kind = this.plan.kind;
+        const weighted = kind === 'sam' || kind === 'dsb';
+        // How far out the sidebands being heard reach.
+        const edge = weighted ? this.dsb.widthHz / 2 : this.plan.widthHz;
+        const v = this.judge.decide(this.sidePu, this.sidePl, this.sideCr, this.sideCi, binHz, edge);
+        if (weighted) this.splitter.weights(v.aLo, v.aHi, v.split);
+        // Not in Both: its combiner already takes anything on one side only
+        // from the other, cleanly, and a notch's residue — down, but not
+        // gone — is too small for it to tell from the programme.
+        const notching = kind !== 'ecss' || this.plan.sideband !== 'both';
+        this.notches[0].set(notching && v.notchLower ? -v.notchLower : 0, this.rate);
+        this.notches[1].set(notching && v.notchUpper ? v.notchUpper : 0, this.rate);
     }
 }

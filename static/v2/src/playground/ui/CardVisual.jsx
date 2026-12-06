@@ -565,12 +565,14 @@ function SimpleVisual({ pg, node, origin, rate, large = false, grow = 0, onParam
         case 'carrier-tracker': {
             const s = reading && reading.state;
             const words = { locked: 'Locked', hold: 'Holding', acquire: 'Locking', search: 'Searching' };
-            // Which it is, first: SAM and ECSS chains are the same blocks, and
-            // this is the one place they differ. Auto says which side it chose.
+            // Which it is, first: SAM, DSB and ECSS chains are the same blocks,
+            // and this is the one place they differ. Auto says which side it
+            // chose.
             const p = node.params;
             const side = { usb: 'USB', lsb: 'LSB', both: 'Both', auto: 'Auto' }[p.sideband] || p.sideband;
             const chosen = reading && reading.side ? String(reading.side).toUpperCase() : null;
             const how = p.mode === 'sam' ? 'SAM · both sidebands'
+                : p.mode === 'dsb' ? 'DSB · carrier from the sidebands'
                 : `ECSS · ${side}${p.sideband === 'auto' && chosen ? ` → ${chosen}` : ''}`;
             return (
                 <div className="pg-vis__tracker">

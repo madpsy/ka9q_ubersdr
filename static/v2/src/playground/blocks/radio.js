@@ -14,7 +14,7 @@ import { SIDEBANDS, TRACK_DEFAULT, TRACK_MAX, TRACK_MIN } from '../../lib/ecss.j
 export const DEMOD_MODE_OPTIONS = [
     { value: 'usb', label: 'USB' }, { value: 'lsb', label: 'LSB' },
     { value: 'cwu', label: 'CW-U' }, { value: 'cwl', label: 'CW-L' },
-    { value: 'am', label: 'AM' }, { value: 'sam', label: 'SAM' }, { value: 'ecss', label: 'ECSS' },
+    { value: 'am', label: 'AM' }, { value: 'sam', label: 'SAM' }, { value: 'dsb', label: 'DSB' }, { value: 'ecss', label: 'ECSS' },
     { value: 'nfm', label: 'NFM' },
 ];
 
@@ -67,11 +67,11 @@ export const DemodulatorBlock = {
             kind: 'choice', label: 'Sideband (ECSS)', default: 'both', showIf: modeIn('ecss'),
             options: SIDEBANDS.map((s) => ({ value: s, label: s === 'both' ? 'Both' : s === 'auto' ? 'Auto' : s.toUpperCase() })),
         },
-        trackHz: { kind: 'number', label: 'Tracking range', unit: 'Hz', default: TRACK_DEFAULT, min: TRACK_MIN, max: TRACK_MAX, step: 10, showIf: modeIn('sam', 'ecss') },
+        trackHz: { kind: 'number', label: 'Tracking range', unit: 'Hz', default: TRACK_DEFAULT, min: TRACK_MIN, max: TRACK_MAX, step: 10, showIf: modeIn('sam', 'dsb', 'ecss') },
         agc: { kind: 'bool', label: 'AGC', default: true },
         gain: { kind: 'number', label: 'Gain', unit: '×', default: 1, min: 0, max: 4, step: 0.05, live: true },
         squelchDb: { kind: 'number', label: 'Squelch', unit: 'dBFS', default: -60, min: -60, max: 0, step: 1, live: true },
-        lockMute: { kind: 'bool', label: 'Mute until locked (SAM/ECSS)', default: true, showIf: modeIn('sam', 'ecss') },
+        lockMute: { kind: 'bool', label: 'Mute until locked (SAM/DSB/ECSS)', default: true, showIf: modeIn('sam', 'dsb', 'ecss') },
     },
     rate: (inRate, p) => workingRate(inRate, demodPlan(p, inRate)),
     // Never more out than in: a decimating chain puts out fewer.
@@ -98,7 +98,7 @@ export const DemodulatorBlock = {
                 // input rate, the chain's own after it at D times fewer.
                 const D = chain.D || 1;
                 const front = D > 1 && chain.front.n ? (chain.front.n - 1) / 2 : 0;
-                const own = chain.ecss && (chain.plan.kind === 'ecss' || chain.plan.kind === 'sam')
+                const own = chain.ecss && (chain.plan.kind === 'ecss' || chain.plan.kind === 'sam' || chain.plan.kind === 'dsb')
                     ? chain.ecss.latencySamples
                     : Math.max(0, (chain.fir.n - 1) / 2);
                 return front + own * D;

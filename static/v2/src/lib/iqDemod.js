@@ -39,10 +39,28 @@
 // it, and how far to translate what comes out — and planFor() is the whole of
 // the difference between them. See there for the derivation of each.
 //
-// SAM and ECSS are the exception, because their oscillator is not a setting: it
-// is steered onto the carrier by a phase-locked loop. They share a front end in
-// lib/ecss.js, which hands audio and passband power back to the same squelch,
-// DC block and AGC every other mode ends in.
+// SAM, DSB and ECSS are the exception, because their oscillator is not a
+// setting: it is steered onto the carrier by a phase-locked loop — or, in DSB,
+// onto the carrier the sidebands imply. They share a front end in lib/ecss.js,
+// which hands audio and passband power back to the same squelch, DC block and
+// AGC every other mode ends in.
+//
+// ── Binaural ─────────────────────────────────────────────────────────────────
+//
+// A demodulator can be heard binaurally — the pan control's B — in two ways,
+// each from the modes it suits (binauralOf):
+//
+//   sidebands   SAM, DSB and ECSS on Both: the lower sideband in the left ear
+//               and the upper in the right, straight from the tracker. What is
+//               on one sideband only is heard in one ear; the programme, on
+//               both, is in the middle. The two ears averaged are the mono.
+//   quadrature  USB, LSB, CW and ECSS on one sideband: the finished audio as an
+//               I/Q pair, 90° apart (lib/dsp/quadrature.js), so each tone is
+//               placed by its pitch and the noise is spread round it.
+//
+// The two ears share every stage after the demodulator — one DC block each,
+// one AGC between them, one squelch, one gain — so nothing can pull the image
+// off centre, and B on and off is crossfaded.
 //
 // The cost is small enough not to need a worklet: 12 000 complex samples a
 // second through a few hundred taps is a handful of megaflops, and it runs in
@@ -67,6 +85,7 @@ import { Discriminator, complexPower, envelope } from './dsp/detectors.js';
 import { Agc, DcBlock, Deemphasis } from './dsp/conditioning.js';
 import { PowerDetector, SquelchGate } from './dsp/squelch.js';
 import { SpectrumRing } from './dsp/scope.js';
+import { QuadraturePair } from './dsp/quadrature.js';
 import { claimIQ, releaseIQ } from './iqExclusive.js';
 import { OthrProcessor } from './othr/processor.js';
 import { MIN_BLOCK_SEC } from '../radio/constants.js';
@@ -171,10 +190,10 @@ export const DEMOD_MODES = [
         max: 2000,
         fallback: 500,
     },
-    // AM, SAM and ECSS share one scale: the width of a sideband, which is the
-    // audio width and the figure a broadcast is described by. AM and SAM keep a
+    // AM, SAM, DSB and ECSS share one scale: the width of a sideband, which is the
+    // audio width and the figure a broadcast is described by. AM, SAM and DSB keep a
     // total underneath — their filter straddles the carrier — so `sides: 2`
-    // says the panel shows half of it. Same buttons, same slider, in all three.
+    // says the panel shows half of it. Same buttons, same slider, in all four.
     {
         id: 'am',
         label: 'AM',
@@ -193,6 +212,18 @@ export const DEMOD_MODES = [
         id: 'sam',
         label: 'SAM',
         summary: 'Synchronous AM — both sidebands, detected against the tracked carrier.',
+        widths: SIDE_WIDTHS.map((w) => w * 2),
+        min: SIDE_MIN * 2,
+        max: SIDE_MAX * 2,
+        wideWidths: SIDE_WIDE.map((w) => w * 2),
+        wideMax: SIDE_WIDE_MAX * 2,
+        fallback: SIDE_FALLBACK * 2,
+        sides: 2,
+    },
+    {
+        id: 'dsb',
+        label: 'DSB',
+        summary: 'Double sideband with the carrier recovered from the sidebands — for a carrier that is faded, reduced or absent.',
         widths: SIDE_WIDTHS.map((w) => w * 2),
         min: SIDE_MIN * 2,
         max: SIDE_MAX * 2,
@@ -245,8 +276,30 @@ export const PITCH_MAX = 1200;
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
-/** Whether a plan runs through the carrier tracker: SAM and ECSS. */
-const isTracked = (plan) => !!plan && (plan.kind === 'ecss' || plan.kind === 'sam');
+/** Whether a plan runs through the carrier tracker: SAM, DSB and ECSS. */
+const isTracked = (plan) => !!plan && (plan.kind === 'ecss' || plan.kind === 'sam' || plan.kind === 'dsb');
+
+/**
+ * How a plan can be heard binaurally: 'sidebands' (the two sidebands, one to
+ * each ear — SAM, DSB, ECSS on Both), 'quadrature' (the audio as an I/Q pair —
+ * USB, LSB, CW, ECSS on one sideband), or null where neither means anything:
+ * AM's envelope has no sidebands to tell apart, and FM's audio is not a
+ * sideband's.
+ */
+export function binauralOf(plan) {
+    if (!plan) return null;
+    switch (plan.kind) {
+        case 'sam':
+        case 'dsb':
+            return 'sidebands';
+        case 'ecss':
+            return plan.sideband === 'both' ? 'sidebands' : 'quadrature';
+        case 'ssb':
+            return 'quadrature';
+        default:
+            return null;
+    }
+}
 
 /** A tracking window the tracker will accept, for a stored or typed figure. */
 export function clampTrack(hz) {
@@ -397,6 +450,8 @@ export function clampOffset(modeId, offsetHz, widthHz, sideband) {
  *   SAM  c = off is the nominal carrier, as for ECSS below; the tracker's
  *        own filter straddles the carrier it finds, and the chain's DC block
  *        takes the carrier off what comes out.
+ *   DSB  As SAM, with the carrier found from the sidebands rather than
+ *        tracked: there may be none to take off.
  *   ECSS c = off is the *nominal carrier*, not a filter centre: the tracker in
  *        lib/ecss.js moves its own oscillator from there onto the carrier it
  *        finds, and hangs its sideband filters off that. The cutoff is carried
@@ -431,8 +486,9 @@ export function planFor({ mode, offsetHz, widthHz, pitchHz, sideband, trackHz, l
         case 'am':
             return { kind: 'am', centreHz: off, cutoffHz: half, shiftHz: 0 };
         case 'sam':
+        case 'dsb':
             return {
-                kind: 'sam',
+                kind: m.id,
                 centreHz: off,
                 widthHz: w,
                 cutoffHz: half,
@@ -571,7 +627,8 @@ export function reachOf(plan) {
     const pull = plan.trackHz ? plan.trackHz * 1.2 : 0;
     switch (plan.kind) {
         case 'ecss': return plan.widthHz + pull;
-        case 'sam': return plan.widthHz / 2 + pull;
+        case 'sam':
+        case 'dsb': return plan.widthHz / 2 + pull;
         default: return plan.cutoffHz;
     }
 }
@@ -606,6 +663,10 @@ export function workingRate(rateHz, plan) {
 // 23 Hz at the 24 kHz a wide stream is demodulated at — fine enough to see the
 // shape of a voice inside a 2.7 kHz filter, and 85 ms or less of history.
 export const AUDIO_FFT_SIZE = 1024;
+
+// Binaural in and out: the ears crossfaded from and to the mono over this long,
+// so pressing B is never a click.
+export const BINAURAL_FADE_SEC = 0.03;
 
 /**
  * The audio a demodulator's filter lets through, in Hz of audio — what its row's
@@ -648,7 +709,7 @@ export function audioBandOf(vfo) {
  *                                      └─► power ─► PowerDetector ─► SquelchGate ──────────────────────────┘
  *
  * where the mode step is Nco.mixReal (SSB and CW), envelope (AM) or the
- * Discriminator (NFM), and SAM and ECSS replace everything up to it with the
+ * Discriminator (NFM), and SAM, DSB and ECSS replace everything up to it with the
  * EcssTracker, which hands back the audio, the passband power and the carrier
  * level the Agc refers to. The buffers between stages are doubles: the stages
  * used to be one loop holding every intermediate in a double, and a
@@ -694,6 +755,27 @@ export class DemodChain {
         this.lockGain = new Float64Array(0);
         this.lockMuted = false;
 
+        // Binaural. The tracker's two sidebands (single precision, as its
+        // other outputs are), their own DC blocks, the quadrature pair, and
+        // the two ears as heard. `stereo` says whether the last block's
+        // output is the pair (outL/outR) or the mono alone.
+        this.ecssL = new Float32Array(0);
+        this.ecssRt = new Float32Array(0);
+        this.dcL = new DcBlock();
+        this.dcR = new DcBlock();
+        this.quad = new QuadraturePair();
+        this.quadSign = 1;
+        this.earL = new Float64Array(0);
+        this.earR = new Float64Array(0);
+        this.pre = new Float64Array(0);
+        this.outL = new Float32Array(0);
+        this.outR = new Float32Array(0);
+        this.stereo = false;
+        // How far into binaural the output is, 0..1, and whether the ears'
+        // own state is running (so a return to B starts from where they are).
+        this.binMix = 0;
+        this.earsWarm = false;
+
         // What the decimator keeps.
         this.dI = new Float32Array(0);
         this.dQ = new Float32Array(0);
@@ -737,8 +819,16 @@ export class DemodChain {
         const rate = inRate / D;
         const pass = frontPassFor(plan);
         // SAM and ECSS share the tracker, and moving between them keeps the
-        // carrier: it is the same carrier either way.
-        const entering = isTracked(plan) && !isTracked(this.plan);
+        // carrier: it is the same carrier either way. DSB finds its carrier
+        // another way, so moving into or out of it is a fresh search.
+        const isDsb = (p) => !!p && p.kind === 'dsb';
+        const entering = isTracked(plan) && (!isTracked(this.plan) || isDsb(plan) !== isDsb(this.plan));
+        // A change of how the mode is heard binaurally starts the ears afresh.
+        if (binauralOf(plan) !== binauralOf(this.plan)) {
+            this.earsWarm = false;
+            this.binMix = 0;
+            this.quad.reset();
+        }
         this.plan = plan;
         this.rate = rate;
         this.inRate = inRate;
@@ -809,6 +899,12 @@ export class DemodChain {
         this.gateOpen = true;
         if (this.ecss) this.ecss.reset();
         this.lockMute.reset();
+        this.dcL.reset();
+        this.dcR.reset();
+        this.quad.reset();
+        this.binMix = 0;
+        this.earsWarm = false;
+        this.stereo = false;
     }
 
     /**
@@ -818,15 +914,21 @@ export class DemodChain {
     get ecssStatus() {
         const e = this.ecss;
         if (!e || !isTracked(this.plan)) return null;
+        const kind = this.plan.kind;
+        const straddle = kind === 'sam' || kind === 'dsb';
         return {
             state: e.state,
             locked: e.locked,
             carrierHz: e.locked ? e.readoutHz : e.state === 'acquire' ? e.carrierHz : null,
-            // SAM has no sideband to report: it always hears both, equally.
-            side: this.plan.kind === 'sam' ? null
+            // SAM and DSB have no sideband to report: they hear both, weighted.
+            side: straddle ? null
                 : this.plan.sideband === 'both' ? 'both' : e.side,
             // Silent for want of a lock, so the readout can say why.
             muted: this.lockMuted,
+            // SAM and DSB: how good the lock is, 0..1.
+            quality: straddle ? e.quality : null,
+            // How the sidebands are being weighted and notched.
+            sidebands: e.sidebands,
         };
     }
 
@@ -846,6 +948,13 @@ export class DemodChain {
         this.ecssP = new Float32Array(frames);
         this.ecssR = new Float32Array(frames);
         this.lockGain = new Float64Array(frames);
+        this.ecssL = new Float32Array(frames);
+        this.ecssRt = new Float32Array(frames);
+        this.earL = new Float64Array(frames);
+        this.earR = new Float64Array(frames);
+        this.pre = new Float64Array(frames);
+        this.outL = new Float32Array(frames);
+        this.outR = new Float32Array(frames);
     }
 
     /**
@@ -854,9 +963,17 @@ export class DemodChain {
      * The returned array is reused between calls and is only valid until the
      * next one — the caller copies it into an AudioBuffer immediately, which is
      * the only thing that reads it.
+     *
+     * With `binaural` on, and a mode that has a binaural form (binauralOf),
+     * `stereo` is set after the call and `outL`/`outR` hold the two ears; the
+     * returned mono is still the demodulator's, for the meters and the audio
+     * spectrum.
      */
-    process(planeI, planeQ, frames, { agc = true, gain = 1, squelchDb = SQUELCH_OFF, lockMute = false } = {}) {
+    process(planeI, planeQ, frames, {
+        agc = true, gain = 1, squelchDb = SQUELCH_OFF, lockMute = false, binaural = false,
+    } = {}) {
         this.outFrames = 0;
+        this.stereo = false;
         if (!this.plan || !this.taps || !frames) return null;
         // On a wide stream, the front end first: everything below then reads
         // the decimated pair, at `rate`.
@@ -879,14 +996,29 @@ export class DemodChain {
         const y = this.y;
         const tracked = isTracked(this.plan);
 
+        // Binaural: how this mode does it, whether it is wanted, and whether
+        // the ears are needed this block — wanted, or still fading out.
+        const bin = binauralOf(this.plan);
+        const wantBin = binaural && bin !== null;
+        const earsOn = bin !== null && (wantBin || this.binMix > 0);
+        const sideEars = earsOn && bin === 'sidebands';
+        if (sideEars && !this.earsWarm) {
+            // The ears start from the mono's DC estimate — the carrier, which
+            // both sidebands carry as the mono does — so they do not open
+            // with a thump while their own blocks settle.
+            this.dcL.x = this.dc.x; this.dcL.y = this.dc.y;
+            this.dcR.x = this.dc.x; this.dcR.y = this.dc.y;
+        }
+
         // Up to the mode's own step: the audio into `y`, and the power in the
         // passband — the squelch's measurement — into `pow`.
         let pow = this.pow;
         if (tracked) {
             // The tracker runs its own front end — carrier tracking and the
             // sideband filters — and hands back audio, passband power and the
-            // carrier level per sample.
-            this.ecss.process(planeI, planeQ, frames, this.ecssY, this.ecssP, this.ecssR);
+            // carrier level per sample, and the sidebands apart when asked.
+            this.ecss.process(planeI, planeQ, frames, this.ecssY, this.ecssP, this.ecssR,
+                sideEars ? { L: this.ecssL, R: this.ecssRt } : null);
             for (let k = 0; k < frames; k++) y[k] = this.ecssY[k];
             pow = this.ecssP;
         } else {
@@ -912,33 +1044,89 @@ export class DemodChain {
 
         this.dc.process(y, frames, rate);
         if (kind === 'fm') this.deemphasis.process(y, frames, rate);
+        const earL = this.earL;
+        const earR = this.earR;
+        if (sideEars) {
+            for (let k = 0; k < frames; k++) {
+                earL[k] = this.ecssL[k];
+                earR[k] = this.ecssRt[k];
+            }
+            this.dcL.process(earL, frames, rate);
+            this.dcR.process(earR, frames, rate);
+        }
         // Against the carrier while there is one to trust, against the audio
-        // otherwise — see CARRIER_LEVEL_SEC in lib/ecss.js.
-        if (tracked) this.agc.processReferred(y, this.ecssR, frames, rate, agc);
+        // otherwise — see CARRIER_LEVEL_SEC in lib/ecss.js. The binaural ears
+        // share the mono's gain, sample for sample.
+        if (sideEars) this.agc.processLinked([y, earL, earR], tracked ? this.ecssR : null, frames, rate, agc);
+        else if (tracked) this.agc.processReferred(y, this.ecssR, frames, rate, agc);
         else this.agc.process(y, frames, rate, agc);
 
         // Measured before the gate and heard after it: the meter goes on saying
         // what the demodulator is producing while the squelch is holding it
         // back, which is what makes a threshold set by eye possible at all.
-        // And silent until locked, for SAM and ECSS when asked — after the
+        // And silent until locked, for SAM, DSB and ECSS when asked — after the
         // AGC, like the squelch, so the AGC has been levelling all along and
         // the lock does not arrive as a blast.
         const gg = this.gateGain;
         const out = this.out;
         const muting = tracked && lockMute;
-        if (muting) this.lockMute.process(this.ecss.locked, this.lockGain, frames, rate);
+        if (muting) this.lockMute.process(this.ecss.audible, this.lockGain, frames, rate);
         const lg = this.lockGain;
+        const pre = this.pre;
         let sumSq = 0;
         for (let k = 0; k < frames; k++) {
             let v = y[k] * gain;
             sumSq += v * v;
             v *= gg[k];
             if (muting) v *= lg[k];
+            pre[k] = v;
             out[k] = v > 1 ? 1 : (v < -1 ? -1 : v);
         }
-        this.lockMuted = muting && !this.ecss.locked;
+        this.lockMuted = muting && !this.ecss.audible;
         if (!muting) this.lockMute.reset();
         this.scope.push(out, frames);
+
+        // The quadrature pair runs whenever the mode has that form, heard or
+        // not, so B comes in on a filter that is already settled.
+        if (bin === 'quadrature') {
+            // Which ear leads: the right for a signal above the carrier. The
+            // sideband is the plan's; ECSS on Auto changes it as it plays, and
+            // the image follows the tracker's own crossfade.
+            const sign = kind === 'ecss' ? 1 - 2 * this.ecss.sideMix : (Math.sign(this.plan.shiftHz) || 1);
+            this.quad.process(pre, earL, earR, frames, this.quadSign, sign);
+            this.quadSign = sign;
+        }
+
+        if (earsOn) {
+            if (sideEars) {
+                // The same squelch, gain and lock mute as the mono.
+                for (let k = 0; k < frames; k++) {
+                    let g = gain * gg[k];
+                    if (muting) g *= lg[k];
+                    earL[k] *= g;
+                    earR[k] *= g;
+                }
+            }
+            const outL = this.outL;
+            const outR = this.outR;
+            // In and out over BINAURAL_FADE_SEC, from and to the mono.
+            const step = 1 / Math.max(1, Math.round(rate * BINAURAL_FADE_SEC));
+            let m = this.binMix;
+            for (let k = 0; k < frames; k++) {
+                m = wantBin ? Math.min(1, m + step) : Math.max(0, m - step);
+                const c = out[k];
+                const l = earL[k] > 1 ? 1 : (earL[k] < -1 ? -1 : earL[k]);
+                const r = earR[k] > 1 ? 1 : (earR[k] < -1 ? -1 : earR[k]);
+                outL[k] = c + m * (l - c);
+                outR[k] = c + m * (r - c);
+            }
+            this.binMix = m;
+            this.stereo = true;
+            this.earsWarm = sideEars;
+        } else {
+            this.binMix = 0;
+            this.earsWarm = false;
+        }
 
         this.level = Math.sqrt(sumSq / frames);
         const p = this.detector.level;
@@ -995,12 +1183,34 @@ export const VFO_LABELS = ['1', '2', '3', '4', '5', '6'];
  * in the same ear is not hearing two voices — it is hearing neither. Putting one
  * left and one right is what makes a pair of them usable, and it is what an
  * operator with two receivers has always done.
+ *
+ * The fourth is binaural: the demodulator in both ears, but not the same in
+ * each — see binauralOf. It is a pan because it is the same decision (where a
+ * demodulator sits between your ears) and because the two cannot be had at
+ * once: a stereo image panned to one side is that image folded into one ear.
+ * Offered only where the mode has a binaural form; elsewhere a stored B plays
+ * centred, and is still there when the mode changes back.
  */
 export const PANS = [
     { value: 'left', label: 'L', title: 'Left ear only' },
     { value: 'center', label: 'C', title: 'Both ears' },
     { value: 'right', label: 'R', title: 'Right ear only' },
+    { value: 'binaural', label: 'B', title: 'Binaural — headphones' },
 ];
+
+/** What B does in a mode, for its button's title. Null where it does nothing. */
+export function binauralTitle(plan) {
+    switch (binauralOf(plan)) {
+        case 'sidebands':
+            return 'Binaural: the lower sideband in the left ear, the upper in the right. '
+                + 'Interference on one sideband is heard to one side, the programme in the middle. Headphones.';
+        case 'quadrature':
+            return 'Binaural: the audio as an I/Q pair, 90° apart — each tone placed by its pitch, '
+                + 'the noise spread round it. Headphones.';
+        default:
+            return null;
+    }
+}
 
 const PAN_VALUES = PANS.map((p) => p.value);
 
@@ -1020,7 +1230,7 @@ export const VFO_DEFAULTS = {
     // so the mode works on arrival and neither has to be touched.
     sideband: 'both',
     trackHz: TRACK_DEFAULT,
-    // SAM and ECSS: silent until the tracker has a carrier, rather than the
+    // SAM, DSB and ECSS: silent until the tracker has a carrier, rather than the
     // whistle of a search. On, because those modes are for broadcasts, and
     // a broadcast is heard locked or not at all.
     lockMute: true,
@@ -1342,7 +1552,9 @@ const LEAD_IN_SEC = 0.02;
 // accumulates delay that never comes back.
 const MAX_QUEUE_SEC = 0.5;
 
-const PAN_POSITION = { left: -1, center: 0, right: 1 };
+// Binaural is centred: the two ears are already the image, and a panner fed a
+// stereo pair at anything but the centre folds one channel into the other.
+const PAN_POSITION = { left: -1, center: 0, right: 1, binaural: 0 };
 
 /**
  * The demodulators as a thing with a lifetime.
@@ -1600,6 +1812,7 @@ export class IQDemod extends Emitter {
             for (const v of this.voices) {
                 v.nextPlayTime = 0;
                 v.pendN = 0;
+                v.pendStereo = false;
             }
         }
         this._applyDuck();
@@ -1791,7 +2004,7 @@ export class IQDemod extends Emitter {
                 // Which output it is connected to; null until _route says.
                 sink: null,
                 // Audio waiting to make up one block — see _playOne.
-                pend: null, pendN: 0, pendRate: 0,
+                pend: null, pendR: null, pendN: 0, pendRate: 0, pendStereo: false,
             };
             this.voices[index] = v;
         }
@@ -1892,6 +2105,7 @@ export class IQDemod extends Emitter {
             gain: vfo.gain,
             squelchDb: vfo.squelchDb,
             lockMute: vfo.lockMute,
+            binaural: vfo.pan === 'binaural',
         });
         if (!audio) return;
 
@@ -1914,6 +2128,9 @@ export class IQDemod extends Emitter {
         // packets and for the same reason: IQ 192's 1.8 ms packets decimate to
         // 44 samples, and a source node per one of those per voice was most of
         // what wore the browser down. See MIN_BLOCK_SEC in audio-player.js.
+        //
+        // Both ears are kept, the mono written to each; a block made up of any
+        // binaural audio goes out as a stereo buffer, the rest as mono.
         const got = chain.outFrames;
         if (!got) return;
         const outRate = chain.rate;
@@ -1921,19 +2138,52 @@ export class IQDemod extends Emitter {
         if (voice.pendRate !== outRate) {
             voice.pendRate = outRate;
             voice.pendN = 0;
+            voice.pendStereo = false;
         }
         if (!voice.pend || voice.pend.length < want + got) {
-            const grown = new Float32Array((want + got) * 2);
-            if (voice.pend && voice.pendN) grown.set(voice.pend.subarray(0, voice.pendN));
-            voice.pend = grown;
+            const size = (want + got) * 2;
+            const grownL = new Float32Array(size);
+            const grownR = new Float32Array(size);
+            if (voice.pend && voice.pendN) {
+                grownL.set(voice.pend.subarray(0, voice.pendN));
+                grownR.set(voice.pendR.subarray(0, voice.pendN));
+            }
+            voice.pend = grownL;
+            voice.pendR = grownR;
         }
-        voice.pend.set(audio.subarray(0, got), voice.pendN);
+        if (chain.stereo) {
+            voice.pend.set(chain.outL.subarray(0, got), voice.pendN);
+            voice.pendR.set(chain.outR.subarray(0, got), voice.pendN);
+            voice.pendStereo = true;
+        } else {
+            voice.pend.set(audio.subarray(0, got), voice.pendN);
+            voice.pendR.set(audio.subarray(0, got), voice.pendN);
+        }
         voice.pendN += got;
         if (voice.pendN < want) return;
         const n = voice.pendN;
         voice.pendN = 0;
-        const buffer = ctx.createBuffer(1, n, outRate);
-        buffer.copyToChannel(voice.pend.subarray(0, n), 0);
+        let buffer;
+        if (voice.pendStereo && voice.panner) {
+            // A stereo pair through the panner at the centre is passed as it
+            // is, where a mono buffer is spread equal-power, −3 dB to each
+            // ear. Scaled to match, so the programme — the middle of the
+            // image — is as loud with B as without it.
+            buffer = ctx.createBuffer(2, n, outRate);
+            const l = voice.pend.subarray(0, n);
+            const r = voice.pendR.subarray(0, n);
+            for (let k = 0; k < n; k++) { l[k] *= Math.SQRT1_2; r[k] *= Math.SQRT1_2; }
+            buffer.copyToChannel(l, 0);
+            buffer.copyToChannel(r, 1);
+        } else if (voice.pendStereo) {
+            buffer = ctx.createBuffer(2, n, outRate);
+            buffer.copyToChannel(voice.pend.subarray(0, n), 0);
+            buffer.copyToChannel(voice.pendR.subarray(0, n), 1);
+        } else {
+            buffer = ctx.createBuffer(1, n, outRate);
+            buffer.copyToChannel(voice.pend.subarray(0, n), 0);
+        }
+        voice.pendStereo = false;
 
         if (voice.nextPlayTime < now) voice.nextPlayTime = now + LEAD_IN_SEC;
         else if (voice.nextPlayTime - now > MAX_QUEUE_SEC) return;

@@ -11,13 +11,13 @@
 //     is what says the blocks, the graph and the runtime are right before any
 //     interface exists.
 //
-// The shape, for every mode but SAM and ECSS:
+// The shape, for every mode but SAM, DSB and ECSS:
 //
 //   iq ─► [decimate] ─► shift ─► lowpass ─┬─► detector ─► dc ─► [deemph] ─► agc ─► gain ─┬─► meter
 //                                          │                                              └─► gate ×─► clip ─┬─► audio
 //                                          └─► power ─► level ─► squelch ─────────────────────────┘          └─► spectrum
 //
-// and SAM and ECSS replace shift, lowpass, detector and power with the carrier
+// and SAM, DSB and ECSS replace shift, lowpass, detector and power with the carrier
 // tracker, whose carrier output the AGC levels against.
 //
 // The decimator is there only where the chain has one — a stream wider than
@@ -58,7 +58,7 @@ export function graphForPlan(plan, rateHz, { agc = true, gain = 1, squelchDb = S
     const D = decimationFor(rate, plan);
     const front = adaptive || D > 1;
     const baseHz = front ? plan.centreHz : 0;
-    const tracked = plan.kind === 'sam' || plan.kind === 'ecss';
+    const tracked = plan.kind === 'sam' || plan.kind === 'dsb' || plan.kind === 'ecss';
 
     let at = add('iq', 'iq-in');
     col++;

@@ -108,6 +108,8 @@ esbuild iqdemod.entry.js --bundle --format=cjs --platform=node \
     --outfile=.build/iqdemod.cjs --log-level=warning
 esbuild dspequiv.entry.js --bundle --format=cjs --platform=node \
     --outfile=.build/dspequiv.cjs --log-level=warning
+esbuild sidebands.entry.js --bundle --format=cjs --platform=node \
+    --outfile=.build/sidebands.cjs --log-level=warning
 esbuild playground.entry.js --bundle --format=cjs --platform=node \
     --outfile=.build/playground.cjs --log-level=warning
 esbuild playgroundengine.entry.js --bundle --format=cjs --platform=node \
@@ -799,6 +801,7 @@ node ncdxf.test.js
 node clockpanel.test.js
 node iqdemod.test.js
 node dspequiv.test.js
+node sidebands.test.js
 node playground.test.js
 node playgroundfilters.test.js
 node playgroundviewers.test.js

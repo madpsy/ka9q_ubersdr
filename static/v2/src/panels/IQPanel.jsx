@@ -85,7 +85,7 @@ import {
     TRACK_MAX, TRACK_MIN, VFO_LABELS, addVfo, collapseVfos, demodMode, expandActiveVfo, getIQDemod, iqHalfSpan, offsetLimits, onDemodSettings,
     planForVfo, removeVfo, selectVfo, signalMeter, tapsFor, toggleVfo, updateVfo, vfoPassband, workingRate, modeMax, modeWidths,
     audioBandOf, clampLowCut, SSB_MIN_SPAN,
-    vfoWidth, demodSettings, saveDemodSettings,
+    vfoWidth, demodSettings, saveDemodSettings, binauralTitle,
 } from '../lib/iqDemod.js';
 import { describeOthr } from '../lib/othr/processor.js';
 
@@ -119,14 +119,54 @@ const SCOPE_H = 96;
 // at the row's font, each plus its gap.
 const FREQ_TAG_W = 88;
 const OFFSET_TAG_W = 62;
-// ...and the two a collapsed row will also give up: three segmented buttons,
+// ...and the two a collapsed row will also give up: four segmented buttons,
 // and a width like "2.7k" plus its gap.
-const PAN_TAG_W = 72;
+const PAN_TAG_W = 96;
 const BW_TAG_W = 34;
 
 const MODE_OPTIONS = DEMOD_MODES.map((m) => ({
     value: m.id, label: m.label, title: m.summary,
 }));
+
+/**
+ * The pan buttons for one demodulator, and which is lit. B only where the mode
+ * has a binaural form, titled with what it does in this one; a B kept from a
+ * mode that had one plays centred, and shows as C, until the mode has one
+ * again.
+ */
+export function panChoice(vfo) {
+    const title = binauralTitle(planForVfo(vfo));
+    const options = title
+        ? PANS.map((p) => (p.value === 'binaural' ? { ...p, title } : p))
+        : PANS.filter((p) => p.value !== 'binaural');
+    const value = vfo.pan === 'binaural' && !title ? 'center' : vfo.pan;
+    return { options, value };
+}
+
+/**
+ * How SAM and DSB are weighting the two sidebands, and what the notches are
+ * doing, in words. `sb` is the tracker's `sidebands` report; null where there
+ * is nothing to say.
+ */
+export function weightingReport(sb) {
+    if (!sb) return { weighting: null, notch: null };
+    const share = (a) => {
+        if (Math.abs(a - 0.5) < 0.05) return 'even';
+        return a > 0.5 ? `USB ${Math.round(a * 100)}%` : `LSB ${Math.round((1 - a) * 100)}%`;
+    };
+    let weighting = null;
+    if (sb.weighted) {
+        const lo = share(sb.upperLow);
+        weighting = sb.splitHz > 0
+            ? `${lo} · ${share(sb.upperHigh)} above ${(sb.splitHz / 1000).toFixed(1)}k`
+            : lo;
+        weighting = weighting[0].toUpperCase() + weighting.slice(1);
+    }
+    const parts = [];
+    if (sb.notchLower) parts.push(`LSB ${Math.round(-sb.notchLower)} Hz`);
+    if (sb.notchUpper) parts.push(`USB ${Math.round(sb.notchUpper)} Hz`);
+    return { weighting, notch: parts.length ? parts.join(' · ') : 'None' };
+}
 
 /** A width in the unit it reads best in: hertz below a kilohertz, kHz above. */
 function widthLabel(hz) {
@@ -1099,13 +1139,19 @@ export function holdReading(shown, hz, hysteresis = READING_HYSTERESIS_HZ) {
  * without either being touched. The window is the one set-once control and
  * goes in the minimal view with the gain.
  *
- * SAM shares the tracker and so the readouts and the window, but not the
- * sideband: it always hears both, equally.
+ * SAM and DSB share the tracker and so the readouts and the window, but not
+ * the sideband: they hear both, weighted by how clean each is. For them the
+ * lock quality and that weighting are shown too; for every tracked mode, any
+ * heterodyne being notched out.
  */
 function EcssControls({ vfo, ecss, dialHz, minimal, set }) {
     const report = ecssReport(ecss, vfo, dialHz);
     const shown = useRef(null);
     shown.current = holdReading(shown.current, report.carrier);
+    const straddle = vfo.mode === 'sam' || vfo.mode === 'dsb';
+    const both = vfo.mode === 'ecss' && vfo.sideband === 'both';
+    const locked = !!ecss && (ecss.state === 'locked' || ecss.state === 'hold');
+    const { weighting, notch } = weightingReport(locked ? ecss.sidebands : null);
     return (
         <>
             {vfo.mode === 'ecss' && (
@@ -1128,6 +1174,16 @@ function EcssControls({ vfo, ecss, dialHz, minimal, set }) {
                     label="Carrier at"
                     value={shown.current == null ? '—' : formatFreqExact(shown.current)}
                 />
+                {straddle && (
+                    <Readout
+                        label="Lock quality"
+                        value={locked && ecss.quality != null ? `${Math.round(ecss.quality * 100)}%` : '—'}
+                        tone={!locked || ecss.quality == null ? undefined
+                            : ecss.quality > 0.7 ? 'good' : ecss.quality > 0.35 ? 'ok' : 'weak'}
+                    />
+                )}
+                {straddle && <Readout label="Weighting" value={weighting || '—'} />}
+                {!both && <Readout label="Notch" value={notch || '—'} />}
             </div>
             <Switch
                 checked={vfo.lockMute}
@@ -1220,6 +1276,7 @@ function VfoRow({
 }) {
     const mode = demodMode(vfo.mode);
     const width = vfoWidth(vfo);
+    const pans = panChoice(vfo);
     const limits = offsetLimits(vfo.mode, width, vfo.sideband);
     const band = vfoPassband(vfo);
     const set = (patch) => updateVfo(index, patch);
@@ -1340,8 +1397,8 @@ function VfoRow({
                     <span className="iq-vfo__panbox" data-optional={open ? undefined : 'pan'}>
                         <Segmented
                             className="iq-vfo__pan"
-                            options={PANS}
-                            value={vfo.pan}
+                            options={pans.options}
+                            value={pans.value}
                             onChange={(pan) => set({ pan })}
                             size="sm"
                         />
@@ -1472,9 +1529,9 @@ function VfoRow({
                     </Field>
 
                     {/* The AM family is shown as the audio it carries — the
-                        width of a sideband — so AM, SAM and ECSS have the same
+                        width of a sideband — so AM, SAM, DSB and ECSS have the same
                         buttons and the same slider and a figure means the same
-                        thing in each. AM and SAM keep their total underneath
+                        thing in each. AM, SAM and DSB keep their total underneath
                         (see `sides` in DEMOD_MODES); the passband readout after
                         the dot is still where the filter actually sits. */}
                     <Field
@@ -1530,7 +1587,7 @@ function VfoRow({
                         </Field>
                     )}
 
-                    {(vfo.mode === 'ecss' || vfo.mode === 'sam') && (
+                    {(vfo.mode === 'ecss' || vfo.mode === 'sam' || vfo.mode === 'dsb') && (
                         <EcssControls vfo={vfo} ecss={ecss} dialHz={dialHz} minimal={minimal} set={set} />
                     )}
 

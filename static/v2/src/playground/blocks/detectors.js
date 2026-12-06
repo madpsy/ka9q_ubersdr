@@ -114,9 +114,10 @@ export const DiscriminatorBlock = {
 };
 
 /**
- * The SAM and ECSS carrier tracker (lib/ecss.js): finds the carrier near
+ * The SAM, DSB and ECSS carrier tracker (lib/ecss.js): finds the carrier near
  * `centreHz`, locks to it, and demodulates against it — both sidebands for SAM,
- * one or a weighted pair for ECSS.
+ * weighted by how clean each is; the same for DSB, with the carrier recovered
+ * from the sidebands; one or a weighted pair for ECSS.
  *
  * Four outputs, because the IQ Demod panel uses all four: the audio, the
  * power in its passband for a squelch, the carrier's level for an AGC to
@@ -126,7 +127,7 @@ export const DiscriminatorBlock = {
  */
 export const CarrierTrackerBlock = {
     type: 'carrier-tracker',
-    label: 'Carrier tracker (SAM/ECSS)',
+    label: 'Carrier tracker (SAM/DSB/ECSS)',
     category: 'Detectors',
     summary: 'Locks to an AM carrier and demodulates against it.',
     inputs: [{ name: 'in', kind: COMPLEX }],
@@ -141,7 +142,7 @@ export const CarrierTrackerBlock = {
             kind: 'choice',
             label: 'Mode',
             default: 'ecss',
-            options: [{ value: 'sam', label: 'SAM' }, { value: 'ecss', label: 'ECSS' }],
+            options: [{ value: 'sam', label: 'SAM' }, { value: 'dsb', label: 'DSB' }, { value: 'ecss', label: 'ECSS' }],
         },
         centreHz: { kind: 'number', label: 'Carrier near', unit: 'Hz', default: 0, min: -192000, max: 192000, step: 10, live: true },
         // Where the stream arriving here was mixed from, if a decimator ahead
@@ -156,7 +157,7 @@ export const CarrierTrackerBlock = {
             kind: 'choice',
             label: 'Sideband',
             default: 'both',
-            // SAM always hears both: the setting is ECSS's alone.
+            // SAM and DSB always hear both: the setting is ECSS's alone.
             showIf: (p) => p.mode === 'ecss',
             options: SIDEBANDS.map((s) => ({ value: s, label: s === 'both' ? 'Both' : s === 'auto' ? 'Auto' : s.toUpperCase() })),
         },
@@ -176,8 +177,9 @@ export const CarrierTrackerBlock = {
             configure(p, r) {
                 // Arriving in a mode is a fresh search, as it is in the panel —
                 // but SAM and ECSS are the same carrier, so moving between them
-                // keeps it.
-                if (kind === null) tracker.reset();
+                // keeps it. DSB finds its carrier another way: moving into or
+                // out of it is a fresh search.
+                if (kind === null || (kind === 'dsb') !== (p.mode === 'dsb')) tracker.reset();
                 kind = p.mode;
                 muting = p.lockMute;
                 rate = r;
@@ -199,6 +201,8 @@ export const CarrierTrackerBlock = {
                     locked: tracker.locked,
                     carrierHz: tracker.locked ? tracker.readoutHz : null,
                     side: tracker.side,
+                    quality: tracker.quality,
+                    sidebands: tracker.sidebands,
                 };
             },
             process(ins, outs, n) {
@@ -213,7 +217,7 @@ export const CarrierTrackerBlock = {
                     outs[1].re[k] = P[k];
                     outs[2].re[k] = R[k];
                 }
-                if (muting) mute.process(tracker.locked, outs[3].re, n, rate);
+                if (muting) mute.process(tracker.audible, outs[3].re, n, rate);
                 else {
                     mute.reset();
                     outs[3].re.fill(1, 0, n);

@@ -881,7 +881,14 @@ t('Both takes interference off one side as completely as Auto does', () => {
     for (const [name, sig] of Object.entries(cases)) {
         const usb = programmeOverRest(runEcss(ecssPlan({ sideband: 'usb' }), sig, 10).out, 6);
         const both = programmeOverRest(runEcss(ecssPlan({ sideband: 'both' }), sig, 10).out, 6);
-        assert.ok(usb < 0, `${name}: control — the upper sideband should be swamped (${usb.toFixed(1)} dB)`);
+        if (name === 'heterodyne') {
+            // A steady line on one side only is notched wherever it is heard —
+            // a notch locked onto it, so as deep as Both's combiner: the upper
+            // sideband alone, which it swamped, is as clear of it.
+            assert.ok(usb > 60, `${name}: the notch left the upper sideband at ${usb.toFixed(1)} dB`);
+        } else {
+            assert.ok(usb < 0, `${name}: control — the upper sideband should be swamped (${usb.toFixed(1)} dB)`);
+        }
         assert.ok(both > 60, `${name}: Both left the programme only ${both.toFixed(1)} dB above it`);
     }
 });
@@ -1269,7 +1276,7 @@ t('SAM and ECSS share the carrier: moving between them keeps the lock', () => {
 });
 
 t('the modes are in the order asked for, and the row can wrap', () => {
-    assert.deepStrictEqual(DEMOD_MODES.map((m) => m.id), ['lsb', 'usb', 'cwl', 'cwu', 'am', 'sam', 'ecss', 'nfm']);
+    assert.deepStrictEqual(DEMOD_MODES.map((m) => m.id), ['lsb', 'usb', 'cwl', 'cwu', 'am', 'sam', 'dsb', 'ecss', 'nfm']);
     fresh({ mode: 'sam' });
     reset();
     const { tree, cleanups } = render(IQPanel, {}, context());
@@ -1459,7 +1466,7 @@ t('one threshold means the same thing in every mode', () => {
     // *output* would be backwards. Read in the passband, every mode agrees.
     // ECSS's passband is the sideband, with the carrier at the offset outside
     // its filter, so its in-band signal is a tone up in the (default) USB.
-    const inBand = { usb: 1000, lsb: -1000, cwl: 0, cwu: 0, am: 0, sam: 0, nfm: 0, ecss: 1000 };
+    const inBand = { usb: 1000, lsb: -1000, cwl: 0, cwu: 0, am: 0, sam: 0, dsb: 0, nfm: 0, ecss: 1000 };
     for (const m of DEMOD_MODES) {
         const plan = planFor({ mode: m.id, offsetHz: 0, widthHz: m.fallback, pitchHz: 700 });
         const heard = withSquelch(plan, tone(inBand[m.id], 0.5), -20);

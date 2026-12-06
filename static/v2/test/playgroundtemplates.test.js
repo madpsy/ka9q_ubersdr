@@ -95,19 +95,19 @@ t('“Play an IQ file” needs no receiver; the others that listen do', () => {
 
 t('every IQ Demod mode has a template, drawn out in blocks, its decimator on Auto', () => {
     const modes = TEMPLATES.filter((x) => x.id.startsWith('mode-')).map((x) => x.id.slice(5));
-    assert.deepStrictEqual(modes.sort(), ['am', 'cwl', 'cwu', 'ecss', 'lsb', 'nfm', 'sam', 'usb']);
+    assert.deepStrictEqual(modes.sort(), ['am', 'cwl', 'cwu', 'dsb', 'ecss', 'lsb', 'nfm', 'sam', 'usb']);
     for (const id of modes) {
         const g = byId[`mode-${id}`].build();
         assert.ok(!g.nodes.some((n) => n.type === 'demodulator'), `${id} is one Demodulator block`);
         assert.ok(g.nodes.some((n) => n.type === 'iq-in') && g.nodes.some((n) => n.type === 'audio-out'), id);
-        assert.strictEqual(g.nodes.some((n) => n.type === 'carrier-tracker'), id === 'sam' || id === 'ecss', `${id}: carrier tracker`);
+        assert.strictEqual(g.nodes.some((n) => n.type === 'carrier-tracker'), id === 'sam' || id === 'dsb' || id === 'ecss', `${id}: carrier tracker`);
         for (const rate of [12000, 192000]) {
             const d = byId[`mode-${id}`].build(rate).nodes.find((n) => n.type === 'decimate');
             assert.ok(d && d.params.auto, `${id} built at ${rate} has no decimator on Auto`);
         }
-        // SAM and ECSS are told by wires what the decimator mixed from and
-        // where the stream's edges are.
-        if (id === 'sam' || id === 'ecss') {
+        // SAM, DSB and ECSS are told by wires what the decimator mixed from
+        // and where the stream's edges are.
+        if (id === 'sam' || id === 'dsb' || id === 'ecss') {
             for (const [out, param] of [['centre', 'baseHz'], ['middle', 'middleHz']]) {
                 assert.ok(g.wires.some((w) => w[0] === 'decimate' && w[1] === out && w[2] === 'tracker' && w[3] === controlPort(param)), `${id}: no ${out} wire`);
             }

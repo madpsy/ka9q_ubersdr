@@ -40,7 +40,7 @@
 import { CONTROL, MESSAGE, REAL, emitControl } from '../block.js';
 import { NCDXF_BANDS, NCDXF_BEACONS } from './beacons.js';
 
-const MODE_WORDS = new Set(['usb', 'lsb', 'am', 'sam', 'ecss', 'fm', 'nfm', 'cw', 'cwu', 'cwl', 'cw-u', 'cw-l', 'iq']);
+const MODE_WORDS = new Set(['usb', 'lsb', 'am', 'sam', 'dsb', 'ecss', 'fm', 'nfm', 'cw', 'cwu', 'cwl', 'cw-u', 'cw-l', 'iq']);
 
 /** The frequency in a schedule's word, in Hz, or null. */
 export function parseScheduleFrequency(word) {

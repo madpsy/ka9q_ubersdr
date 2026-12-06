@@ -62,8 +62,10 @@ function compare(where, a, b, outA, outB, wantSpectrum) {
         if (!same(a[key], b[key])) assert.fail(`${where}: ${key} ${b[key]} (new) vs ${a[key]} (reference)`);
     }
     // `muted` is newer than the reference — mute until locked, which these
-    // cases leave off — and says so: never true here.
-    const status = b.ecssStatus && (({ muted, ...rest }) => (assert.strictEqual(muted, false, `${where}: muted`), rest))(b.ecssStatus);
+    // cases leave off — and says so: never true here. `quality` and
+    // `sidebands` are newer too: readouts of the tracker, which both chains
+    // share, so there is nothing of the chain's in them to compare.
+    const status = b.ecssStatus && (({ muted, quality, sidebands, ...rest }) => (assert.strictEqual(muted, false, `${where}: muted`), rest))(b.ecssStatus);
     assert.deepStrictEqual(status, a.ecssStatus, `${where}: ecssStatus`);
     if (wantSpectrum) {
         const sa = a.audioSpectrum();

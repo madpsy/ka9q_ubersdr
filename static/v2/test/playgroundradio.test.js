@@ -24,6 +24,7 @@ const MODES = [
     { mode: 'cwu', offsetHz: 0, widthHz: 500, pitchHz: 600 },
     { mode: 'am', offsetHz: 2000, widthHz: 9000 },
     { mode: 'sam', offsetHz: 1950, widthHz: 9000 },
+    { mode: 'dsb', offsetHz: 1950, widthHz: 9000 },
     { mode: 'ecss', offsetHz: 2040, widthHz: 4500, sideband: 'auto' },
     { mode: 'nfm', offsetHz: -1500, widthHz: 6000 },
 ];
@@ -101,7 +102,7 @@ for (const [rate, m] of [[12000, MODES[0]], [48000, MODES[3]], [12000, MODES[5]]
             if (!same) assert.fail(`sample ${k}: ${after.out[k]} vs ${before.out[k]}`);
         }
         assert.ok(x.nodes.some((n) => n.type === 'decimate' && n.params.auto), 'no decimator on Auto');
-        if (m.mode === 'sam' || m.mode === 'ecss') {
+        if (m.mode === 'sam' || m.mode === 'dsb' || m.mode === 'ecss') {
             assert.ok(x.wires.some((w) => w[0] === 'd_decimate' && w[1] === 'middle' && w[2] === 'd_tracker'), 'the tracker is not told where the edges are');
         }
         // The passband level carries on to whatever read the block's.

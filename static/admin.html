@@ -20299,6 +20299,34 @@ const tooltipLine2 = timeStr;
         // told apart from an edit that leaves it where it already was.
         let currentRadiodSamprate = null;
 
+        // A Hermes-Lite 2 (hermeslite2's radiod driver) runs at its fixed 76.8 MHz ADC
+        // clock, 0-36 MHz; none of the RX888's rate choices or warnings apply to it.
+        const RATE_HL2 = 76800000;
+
+        // The driver radiod loads: the section [global] hardware names, its "device" key
+        // (defaulting to the section name), lower case. 'rx888' when the file says nothing.
+        // Mirrors radiodFrontend() on the server.
+        function radiodFrontendDevice(text) {
+            let section = '';
+            let hardware = 'rx888';
+            const devices = {};
+            for (const raw of String(text || '').split('\n')) {
+                const line = raw.trim();
+                if (!line || line.startsWith('#')) continue;
+                if (line.startsWith('[') && line.endsWith(']')) {
+                    section = line.slice(1, -1).trim();
+                    continue;
+                }
+                const eq = line.indexOf('=');
+                if (eq < 1) continue;
+                const key = line.slice(0, eq).trim().toLowerCase();
+                const val = line.slice(eq + 1).split('#')[0].trim();
+                if (section.toLowerCase() === 'global' && key === 'hardware' && val) hardware = val;
+                if (key === 'device' && val) devices[section] = val;
+            }
+            return String(devices[hardware] || hardware).toLowerCase();
+        }
+
         // Pull [rx888] samprate out of a radiod .conf. Section-aware on purpose: [global]
         // has a samprate too — the audio output rate — and mistaking one for the other
         // would be the whole bug this is here to prevent. Returns null when absent.
@@ -20661,13 +20689,14 @@ const tooltipLine2 = timeStr;
                 // one that counts — this pass exists so the operator is told before the
                 // request goes out, and so the thermal agreement is taken deliberately
                 // rather than by clicking through a 400.
-                const rate = readRx888Samprate(configContent);
+                const isHL2 = radiodFrontendDevice(configContent) === 'hl2';
+                const rate = isHL2 ? RATE_HL2 : readRx888Samprate(configContent);
                 if (rate === null) {
                     showAlert('This config has no [rx888] samprate line. It is required, and must be '
                         + '64800000 (0-30 MHz) or 129600000 (0-60 MHz).', 'error');
                     return;
                 }
-                if (rate !== RATE_HALF && rate !== RATE_FULL) {
+                if (!isHL2 && rate !== RATE_HALF && rate !== RATE_FULL) {
                     showAlert(`samprate ${rate.toLocaleString()} is not supported. It must be exactly `
                         + `${RATE_HALF.toLocaleString()} (64.8 MSPS, 0-30 MHz) or `
                         + `${RATE_FULL.toLocaleString()} (129.6 MSPS, 0-60 MHz) — only these two divide `
@@ -20679,7 +20708,7 @@ const tooltipLine2 = timeStr;
                 // change. Re-asking on every unrelated edit would train people to click
                 // through the one warning here that describes physical damage.
                 let thermalAck = false;
-                if (rate === RATE_FULL && currentRadiodSamprate !== RATE_FULL) {
+                if (!isHL2 && rate === RATE_FULL && currentRadiodSamprate !== RATE_FULL) {
                     if (!preAck && !confirmThermalRisk()) {
                         showAlert('Sample rate change cancelled — nothing was saved.', 'info');
                         return;
@@ -31022,13 +31051,13 @@ const tooltipLine2 = timeStr;
                                 <strong style="color: #856404;">Proposed Radiod Configuration Change:</strong>
                                 <div style="margin-top: 10px; padding: 10px; background: #fff; border-radius: 3px; font-family: monospace; font-size: 14px; border: 1px solid #dee2e6;">
                                     <span style="color: #999;">reference = ${existingReferenceStr}</span> → <strong style="color: #28a745;">reference = ${newReferenceStr}</strong>
-                                    <div style="margin-top: 6px; font-size: 12px; color: #999;">(${existingPPM} ppm → ${newPPM} ppm, relative to the nominal 27 MHz reference)</div>
+                                    <div style="margin-top: 6px; font-size: 12px; color: #999;">(${existingPPM} ppm → ${newPPM} ppm, relative to the nominal ${(NOMINAL_REFERENCE_HZ / 1e6).toFixed(1)} MHz reference)</div>
                                 </div>
                                 <div style="margin-top: 10px; font-size: 12px; color: #856404;">
                                     <em>(The correction is opposite in sign to the offset. A negative offset raises the reference frequency to speed the oscillator up.)</em>
                                 </div>
                                 <div style="margin-top: 15px; padding: 12px; background: #e3f2fd; border-radius: 5px; border: 1px solid #2196f3; font-size: 13px; color: #0d47a1;">
-                                    💡 <strong>Tip:</strong> If applying calibration makes your offset worse instead of better, set <code style="background: #fff; padding: 2px 6px; border-radius: 3px;">reference = 27000000</code> in your radiod config and restart. Your oscillator may already be well-calibrated.
+                                    💡 <strong>Tip:</strong> If applying calibration makes your offset worse instead of better, set <code style="background: #fff; padding: 2px 6px; border-radius: 3px;">reference = ${Math.round(NOMINAL_REFERENCE_HZ)}</code> in your radiod config and restart. Your oscillator may already be well-calibrated.
                                 </div>
                             </div>
                         </div>
@@ -31608,7 +31637,7 @@ const willMakeWorse = (calibrationData.existingCalibrate !== 0 &&
                     `Existing: ${calibrateToReference(calibrationData.existingCalibrate).toFixed(3)} Hz (${(calibrationData.existingCalibrate * 1e6).toFixed(3)} ppm)\n` +
                     `New: ${calibrateToReference(calibrationData.existingCalibrate + calculatedCalibrationValue).toFixed(3)} Hz (${((calibrationData.existingCalibrate + calculatedCalibrationValue) * 1e6).toFixed(3)} ppm)\n\n` +
                     `If your previous calibration made things worse, this will make it even worse.\n\n` +
-                    `Consider setting reference = 27000000 instead.\n\n` +
+                    `Consider setting reference = ${Math.round(NOMINAL_REFERENCE_HZ)} instead.\n\n` +
                     `Continue anyway?`
                 )) {
                     return;
@@ -31763,7 +31792,15 @@ const willMakeWorse = (calibrationData.existingCalibrate !== 0 &&
         // section. Any leftover "calibrate" line is inert and is left alone. The
         // regexes below are anchored at start-of-line so they match only an active
         // setting, never a commented-out one.
-        const NOMINAL_REFERENCE_HZ = 27e6;
+        //
+        // The nominal is the front end's: 27 MHz for the RX888's Si5351 reference, 38.4 MHz
+        // for a Hermes-Lite 2's crystal (its driver reads "reference" the same way). It is
+        // taken from the config each time one is parsed, which every calibration path does
+        // before converting.
+        let NOMINAL_REFERENCE_HZ = 27e6;
+        function nominalReferenceFor(configText) {
+            return radiodFrontendDevice(configText) === 'hl2' ? 38.4e6 : 27e6;
+        }
         // The old driver clamped |calibrate| >= 1e-4 (100 ppm) to zero as a typo
         // guard. Current radiod applies "reference" with no range check at all, so
         // the guard has to live here now.
@@ -31784,6 +31821,7 @@ const willMakeWorse = (calibrationData.existingCalibrate !== 0 &&
         // Read the configured reference frequency back as a fractional correction,
         // so callers keep dealing in the same units they always did.
         function parseCalibrateFromConfig(configText) {
+            NOMINAL_REFERENCE_HZ = nominalReferenceFor(configText);
             const match = configText.match(REFERENCE_VALUE_REGEX);
             if (!match || !match[2]) return 0;
             const hz = parseFloat(match[2].trim());

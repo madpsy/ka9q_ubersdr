@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"strings"
 	"sync"
 )
 
@@ -261,6 +262,11 @@ func samprateFromRadiodConf(path string) (int, error) {
 // the admin config editor checks what it is about to write before writing it.
 func samprateFromRadiodConfBytes(data []byte) (int, error) {
 	sections := parseRadiodConf(data)
+	// A Hermes-Lite 2's rate is fixed by its ADC clock, so a missing or different
+	// samprate key cannot make it anything else.
+	if _, device := radiodFrontend(sections); device == "hl2" {
+		return SamprateHL2, nil
+	}
 	// The section name is conventionally the device name, but "hardware = ..." in
 	// [global] is what actually chooses it, so follow that before guessing.
 	candidates := make([]string, 0, 3)
@@ -287,6 +293,31 @@ func samprateFromRadiodConfBytes(data []byte) (int, error) {
 		return rate, nil
 	}
 	return 0, fmt.Errorf("no front end samprate found")
+}
+
+// radiodFrontend returns the section [global] hardware names and the driver it loads:
+// the section's "device" key, which defaults to the section name, as radiod reads it.
+// The device is lower case; "rx888" when the file names no hardware.
+func radiodFrontend(sections map[string]map[string]string) (section, device string) {
+	section = "rx888"
+	if global, ok := sections["global"]; ok {
+		if hw := global["hardware"]; hw != "" {
+			section = hw
+		}
+	}
+	device = section
+	if s, ok := sections[section]; ok {
+		if d := s["device"]; d != "" {
+			device = d
+		}
+	}
+	return section, strings.ToLower(device)
+}
+
+// radiodDeviceFromConfBytes is radiodFrontend's driver for config content in hand.
+func radiodDeviceFromConfBytes(data []byte) string {
+	_, device := radiodFrontend(parseRadiodConf(data))
+	return device
 }
 
 // parseRadiodFrequency accepts the forms ka9q-radio's parse_frequency() does for a
@@ -521,6 +552,11 @@ const (
 	SamprateFull = 129_600_000 // 129.6 MHz — 0-60 MHz, needs thermal work first
 )
 
+// SamprateHL2 is a Hermes-Lite 2's rate (hermeslite2's radiod driver, "device = hl2"):
+// its 76.8 MHz ADC clock, fixed, 0-36 MHz. Not one of the RX888's choices, and no
+// thermal question: the HL2 runs at this rate always.
+const SamprateHL2 = 76_800_000
+
 // SamprateThermalWarning is what an operator has to agree to before the full rate is
 // accepted. Deliberately blunt: the failure it describes is physical and permanent, and
 // upstream ka9q-radio defaults to half speed *because* of it.
@@ -529,13 +565,26 @@ const SamprateThermalWarning = "Running the RX888 MkII at 129.6 MSPS makes it ru
 	"overheat and be permanently damaged. This is not a warning about performance: the hardware " +
 	"physically breaks. Only continue if this receiver's RX888 has been modified for it."
 
-// validateRadiodSamprate checks the [rx888] samprate in a radiod config about to be saved.
+// validateRadiodSamprate checks the front end's samprate in a radiod config about to be
+// saved: [rx888] must be one of the two rates above, an HL2 its fixed one.
 //
 // currentRate is what the server resolved at startup, and thermalAck is the operator's
 // explicit agreement to the warning above. Raising the rate without that agreement is
 // refused; leaving it already-raised is not, because the agreement was given when it was
 // set and asking again on every unrelated edit would train people to click through it.
 func validateRadiodSamprate(content []byte, currentRate int, thermalAck bool) error {
+	sections := parseRadiodConf(content)
+	if section, device := radiodFrontend(sections); device == "hl2" {
+		// The HL2's rate is its ADC clock: a samprate key may say so, or be left out.
+		if raw, ok := sections[section]["samprate"]; ok {
+			rate, err := parseRadiodFrequency(raw)
+			if err != nil || rate != SamprateHL2 {
+				return fmt.Errorf("[%s] samprate = %s: a Hermes-Lite 2 always runs at %d (76.8 MSPS, 0-36 MHz); "+
+					"set that or leave the key out", section, raw, SamprateHL2)
+			}
+		}
+		return nil
+	}
 	rate, err := samprateFromRadiodConfBytes(content)
 	if err != nil {
 		return fmt.Errorf("no [rx888] samprate found in this config — it is required, and must be %d (0-30 MHz) or %d (0-60 MHz)",

@@ -26,7 +26,8 @@
 #
 # Usage:
 #   generate_wisdom.sh                    generate wisdom for this receiver's rate
-#   generate_wisdom.sh --max-rate         generate for both supported rates
+#   generate_wisdom.sh --max-rate         generate for both supported RX888 rates
+#                                         (a Hermes-Lite 2 has one rate: no effect)
 #   generate_wisdom.sh --upload-only      upload the existing wisdom file
 #   generate_wisdom.sh --upload-only --fft-sizes=rof1620000,rof3240000
 #                                         ...declaring what it contains, for a file
@@ -142,6 +143,7 @@ cpu_name_for() {
 # ── Parse command line arguments ─────────────────────────────────────────────
 
 MAX_RATE=0
+IS_HL2=0
 UPLOAD_ONLY=0
 TRANSFORM_JSON=0
 FFT_SIZES_OVERRIDE=""
@@ -193,6 +195,12 @@ RATE_LOW=64800000       # 0-30 MHz
 RATE_HIGH=129600000     # 0-60 MHz
 FFT_LOW="rof1620000"    # 64.8 MSPS at the default blocktime/overlap
 FFT_HIGH="rof3240000"   # 129.6 MSPS at the default blocktime/overlap
+
+# A Hermes-Lite 2 (hermeslite2's radiod driver) runs at one rate, fixed by its ADC
+# clock: 0-36 MHz. None of the RX888 two-rate logic below applies to it, and the
+# server only accepts this rate for an HL2, so the rate itself identifies one.
+RATE_HL2=76800000
+FFT_HL2="rof1920000"    # 76.8 MSPS at the default blocktime/overlap
 
 # ── --transform-json: what does the installed wisdom actually cover? ──────────
 #
@@ -267,12 +275,13 @@ emit_transform_json() {
     # blocktime or overlap lands on names that are neither rof1620000 nor rof3240000.
     # Ask get-samprate.sh for this receiver's values and derive both names from them,
     # so the answer is about this machine rather than about the defaults.
-    local _blocktime="" _overlap=""
+    local _blocktime="" _overlap="" _samprate=""
     local _sr_info
     _sr_info=$("${SCRIPT_DIR}/get-samprate.sh" 2>/dev/null || true)
     if [ -n "$_sr_info" ]; then
         _blocktime=$(printf '%s' "$_sr_info" | sed -n 's/^blocktime=//p' | head -1)
         _overlap=$(printf '%s' "$_sr_info" | sed -n 's/^overlap=//p' | head -1)
+        _samprate=$(printf '%s' "$_sr_info" | sed -n 's/^samprate=//p' | head -1)
     fi
     # ka9q-radio's defaults, and the ones get-samprate.sh falls back to.
     _blocktime="${_blocktime:-0.02}"
@@ -293,8 +302,11 @@ emit_transform_json() {
         esac
     }
 
+    # The rates this receiver can run at: the RX888's two, or a Hermes-Lite 2's one.
+    local _rates="$RATE_LOW $RATE_HIGH"
+    [ "$_samprate" = "$RATE_HL2" ] && _rates="$RATE_HL2"
     local _rates_json="" _rate _name
-    for _rate in "$RATE_LOW" "$RATE_HIGH"; do
+    for _rate in $_rates; do
         _name=$(_fft_name_for "$_rate")
         [ -n "$_rates_json" ] && _rates_json="${_rates_json},"
         _rates_json="${_rates_json}{\"samprate\":${_rate},\"fft_name\":\"${_name}\",\"covered\":$(_covered_for "$_name")}"
@@ -367,7 +379,12 @@ if [ -n "$_SR_INFO" ]; then
     echo "  (read from $([ "${source:-}" = "api" ] && echo "the running server" || echo "the radiod config"))"
     echo "  blocktime ${blocktime}s, overlap ${overlap} -> radiod plans ${fft_name}"
 
-    if [ "$fft_name" = "$FFT_HIGH" ]; then
+    if [ "$samprate" = "$RATE_HL2" ]; then
+        # A Hermes-Lite 2: one fixed rate, so one transform, and nothing to offer.
+        IS_HL2=1
+        FFT_SIZES="$fft_name"
+        echo "  This is a Hermes-Lite 2: it has one sample rate, so ${fft_name} is all it needs."
+    elif [ "$fft_name" = "$FFT_HIGH" ]; then
         # At the high rate, generate for both — deliberately, and not symmetrically with
         # the low rate.
         #
@@ -447,8 +464,13 @@ fi
 
 # --max-rate forces both even at the low rate: for a receiver about to be raised to
 # 129.6, so the wisdom is ready before the change rather than hours after it. At the high
-# rate both are already included and this changes nothing.
-if [ $MAX_RATE -eq 1 ]; then
+# rate both are already included and this changes nothing. A Hermes-Lite 2 has no
+# other rate, so for one it changes nothing either: adding the RX888's transforms would
+# spend hours on wisdom radiod never uses.
+if [ $MAX_RATE -eq 1 ] && [ $IS_HL2 -eq 1 ]; then
+    echo
+    echo "--max-rate: a Hermes-Lite 2 has only one sample rate; generating ${FFT_SIZES} only."
+elif [ $MAX_RATE -eq 1 ]; then
     _added=0
     for _both in "$FFT_HIGH" "$FFT_LOW"; do
         case " $FFT_SIZES " in
@@ -468,10 +490,11 @@ fi
 # before generation actually starts.
 case " $FFT_SIZES " in
     *" $FFT_HIGH "*) FFT_COST_NOTE="${FFT_HIGH} alone may take SEVERAL HOURS." ;;
+    *" $FFT_HL2 "*)  FFT_COST_NOTE="${FFT_HL2} is larger than ${FFT_LOW} and may take hours." ;;
     *)               FFT_COST_NOTE="Expect this to take a while, but not hours." ;;
 esac
 case " $FFT_SIZES " in
-    *" $FFT_HIGH "*)
+    *" $FFT_HIGH "*|*" $FFT_HL2 "*)
         echo
         echo "WARNING: ${FFT_COST_NOTE}" ;;
 esac
@@ -497,7 +520,7 @@ done
 if [ $CATALOG_ELIGIBLE -eq 0 ]; then
     echo
     echo "NOTE: ${FFT_SIZES} is not a transform the community catalog carries"
-    echo "      (it holds ${FFT_LOW} and ${FFT_HIGH} only)."
+    echo "      (it holds ${FFT_LOW} and ${FFT_HIGH} only, the RX888's two rates)."
     echo "      Wisdom will be generated locally as normal, but nothing will be"
     echo "      downloaded or uploaded."
 fi

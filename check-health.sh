@@ -38,8 +38,20 @@ for d in /sys/bus/usb/devices/*; do
     fi
 done
 
+# A Hermes-Lite 2 front end (hermeslite2's radiod driver) is on Ethernet, not USB, and
+# runs at its fixed 76.8 MSPS, the one rate the server accepts for it. Ask the running
+# receiver which it is, so an HL2 receiver is not failed for having no RX888.
+hl2_frontend=0
+_hc_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -x "$_hc_dir/get-samprate.sh" ]] \
+   && [[ "$("$_hc_dir/get-samprate.sh" 2>/dev/null | sed -n 's/^samprate=//p')" == "76800000" ]]; then
+    hl2_frontend=1
+fi
+
 if (( rx888_found )); then
     ok "RX888 found (vendor: $RX888_VENDOR, product: $RX888_PRODUCT)"
+elif (( hl2_frontend )); then
+    ok "Hermes-Lite 2 front end (76.8 MSPS, on Ethernet): no RX888 needed"
 else
     fail "RX888 not found (expected vendor: $RX888_VENDOR, product: $RX888_PRODUCT)"
 fi

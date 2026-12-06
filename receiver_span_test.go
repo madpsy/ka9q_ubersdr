@@ -1589,3 +1589,33 @@ func TestSpectrumLaddersHaveNoPeakAboveTheCrossing(t *testing.T) {
 		}
 	}
 }
+
+func TestHL2FrontendRate(t *testing.T) {
+	conf := []byte("[global]\nhardware = hl2\nsamprate = 12000\n\n[hl2]\ndevice = hl2\naddress = 169.254.63.21\n")
+	rate, err := samprateFromRadiodConfBytes(conf)
+	if err != nil || rate != SamprateHL2 {
+		t.Fatalf("HL2 without a samprate key: got %d, %v; want %d", rate, err, SamprateHL2)
+	}
+	if got := receiverSpanFor(rate); got != 36_000_000 {
+		t.Fatalf("HL2 span: got %d, want 36000000", got)
+	}
+	if err := validateRadiodSamprate(conf, SamprateHalf, false); err != nil {
+		t.Fatalf("HL2 config refused: %v", err)
+	}
+	ok := []byte("[global]\nhardware = hf\n[hf]\ndevice = hl2\nsamprate = 76.8m\n")
+	if err := validateRadiodSamprate(ok, SamprateHL2, false); err != nil {
+		t.Fatalf("HL2 config with samprate 76.8m refused: %v", err)
+	}
+	bad := []byte("[global]\nhardware = hl2\n[hl2]\ndevice = hl2\nsamprate = 64800000\n")
+	if err := validateRadiodSamprate(bad, SamprateHL2, false); err == nil {
+		t.Fatal("HL2 config with samprate 64800000 accepted")
+	}
+	// an RX888 config is judged as before
+	rx := []byte("[global]\nhardware = rx888\n[rx888]\ndevice = rx888\nsamprate = 76800000\n")
+	if err := validateRadiodSamprate(rx, SamprateHalf, false); err == nil {
+		t.Fatal("RX888 at 76.8 MHz accepted")
+	}
+	if d := radiodDeviceFromConfBytes(rx); d != "rx888" {
+		t.Fatalf("device: got %q", d)
+	}
+}

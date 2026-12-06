@@ -34,7 +34,7 @@ type threadStat struct {
 type ThreadCPUStats struct {
 	Available      bool    `json:"available"`
 	NumLogicalCPUs int     `json:"num_logical_cpus"` // runtime.NumCPU()
-	ProcRx888Pct   float64 `json:"proc_rx888_pct"`   // sum of proc_rx888 threads
+	ProcRx888Pct   float64 `json:"proc_rx888_pct"`   // the front end's sample threads: proc_rx888, or proc_hl2 + hl2_rx
 	FftPct         float64 `json:"fft_pct"`          // sum of fft* threads
 	ChannelsPct    float64 `json:"channels_pct"`     // sum of threads matched to a channel SSRC (lin/spect/…)
 	OtherPct       float64 `json:"other_pct"`        // everything else (radio stat, radiod main, libusb_event, agc_rx888, …)
@@ -392,7 +392,7 @@ func (ah *AdminHandler) HandleRadiodChannels(w http.ResponseWriter, r *http.Requ
 
 			nameLower := strings.ToLower(name)
 			switch {
-			case nameLower == "proc_rx888":
+			case nameLower == "proc_rx888", nameLower == "proc_hl2", nameLower == "hl2_rx":
 				cpuStats.ProcRx888Pct += stat.cpuPct
 			case strings.HasPrefix(nameLower, "fft"):
 				cpuStats.FftPct += stat.cpuPct

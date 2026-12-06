@@ -501,15 +501,15 @@ esac
 
 # ── Is this a transform set the community catalog carries? ────────────────────
 #
-# The catalog stores wisdom for the two transforms the supported front end sample
-# rates produce, and nothing else. A receiver with a non-default blocktime or
-# overlap lands on a third name — the forward FFT length is
+# The catalog stores wisdom for the transforms the supported front end sample rates
+# produce, and nothing else: the RX888's two and the Hermes-Lite 2's one. A receiver
+# with a non-default blocktime or overlap lands on another name — the forward FFT length is
 # N = samprate x blocktime x overlap/(overlap-1) — and for those, local generation
 # works exactly as before but there is nothing to download and nothing to upload.
 #
 # Checked here, before any network call, so such a receiver is told once at the
 # start rather than getting an HTTP 400 after several hours of generation.
-CATALOG_FFT_SIZES="${FFT_LOW} ${FFT_HIGH}"
+CATALOG_FFT_SIZES="${FFT_LOW} ${FFT_HL2} ${FFT_HIGH}"
 CATALOG_ELIGIBLE=1
 for _sz in $FFT_SIZES; do
     case " $CATALOG_FFT_SIZES " in
@@ -520,7 +520,7 @@ done
 if [ $CATALOG_ELIGIBLE -eq 0 ]; then
     echo
     echo "NOTE: ${FFT_SIZES} is not a transform the community catalog carries"
-    echo "      (it holds ${FFT_LOW} and ${FFT_HIGH} only, the RX888's two rates)."
+    echo "      (it holds ${CATALOG_FFT_SIZES// /, } only)."
     echo "      Wisdom will be generated locally as normal, but nothing will be"
     echo "      downloaded or uploaded."
 fi

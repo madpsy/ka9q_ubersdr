@@ -84,6 +84,7 @@ IGNORE_PORTS=0
 IGNORE_AVX2=0
 FORCE_COMPOSE=0
 GENERATE_WISDOM=0
+HL2_IF=""
 for arg in "$@"; do
     case $arg in
         --ignore-rx888)
@@ -106,6 +107,10 @@ for arg in "$@"; do
             GENERATE_WISDOM=1
             shift
             ;;
+        --hl2=*)
+            HL2_IF="${arg#--hl2=}"
+            shift
+            ;;
         *)
             echo "Error: Unknown argument: $arg"
             echo "Valid arguments:"
@@ -114,20 +119,46 @@ for arg in "$@"; do
             echo "  --ignore-avx2       Skip AVX2 CPU extension check"
             echo "  --force-compose     Force overwrite of docker-compose.yml"
             echo "  --generate-wisdom   Generate FFTW wisdom file (slow)"
+            echo "  --hl2=INTERFACE     Use a Hermes-Lite 2 on its own network port INTERFACE"
+            echo "                      instead of an RX888"
             exit 1
             ;;
     esac
 done
 
 # Print active options
-if (( IGNORE_RX888 || IGNORE_PORTS || IGNORE_AVX2 || FORCE_COMPOSE || GENERATE_WISDOM )); then
+if (( IGNORE_RX888 || IGNORE_PORTS || IGNORE_AVX2 || FORCE_COMPOSE || GENERATE_WISDOM )) || [ -n "$HL2_IF" ]; then
     echo "=== Active Options ==="
     (( IGNORE_RX888 )) && echo "  Ignoring RX888 device check"
     (( IGNORE_PORTS )) && echo "  Ignoring port availability checks"
     (( IGNORE_AVX2 )) && echo "  Ignoring AVX2 CPU extension check"
     (( FORCE_COMPOSE )) && echo "  Forcing docker-compose.yml overwrite"
     (( GENERATE_WISDOM )) && echo "  Will generate FFTW wisdom file"
+    [ -n "$HL2_IF" ] && echo "  Hermes-Lite 2 on $HL2_IF instead of an RX888"
     echo
+fi
+
+# A Hermes-Lite 2 (--hl2=INTERFACE) streams nearly a gigabit a second, so it needs a
+# network port of its own. Refuse a port that carries this machine's own network:
+# setting it up for the radio would cut the machine off.
+if [ -n "$HL2_IF" ]; then
+    if [ ! -e "/sys/class/net/$HL2_IF" ] || [ "$HL2_IF" = lo ]; then
+        echo "Error: --hl2=$HL2_IF: there is no network interface $HL2_IF."
+        echo "Interfaces: $(ls /sys/class/net | grep -v '^lo$' | tr '\n' ' ')"
+        exit 1
+    fi
+    if ip -4 route show default | grep -qw "dev $HL2_IF"; then
+        echo "Error: --hl2=$HL2_IF: $HL2_IF carries this machine's default route. The radio needs"
+        echo "a port of its own (a second network port, or a USB gigabit adapter)."
+        exit 1
+    fi
+    # Link-local 169.254.x.y addresses are the radio link's own (this script sets 169.254.1.1).
+    HL2_IF_ADDR=$(ip -4 -o addr show dev "$HL2_IF" | awk '{print $4}' | grep -v '^169\.254\.' | head -1)
+    if [ -n "$HL2_IF_ADDR" ]; then
+        echo "Error: --hl2=$HL2_IF: $HL2_IF has a network address ($HL2_IF_ADDR)."
+        echo "The radio needs a port of its own, with nothing else on it."
+        exit 1
+    fi
 fi
 
 # Extract port mappings from docker-compose.yml
@@ -236,7 +267,11 @@ if [ ! -f "$INSTALLED_MARKER" ]; then
     fi
 
     # --- RX888 check (sysfs, no lsusb) ---
-    if (( IGNORE_RX888 )); then
+    if [ -n "$HL2_IF" ]; then
+        echo "RX888 device check skipped (Hermes-Lite 2 on $HL2_IF)"
+        rx_found=1
+        vendor_found=1
+    elif (( IGNORE_RX888 )); then
         echo "RX888 device check skipped (--ignore-rx888)"
         rx_found=1  # Pretend it was found
         vendor_found=1
@@ -807,6 +842,246 @@ fi
 #    sudo mv "$OLD_WISDOM_FILE" "$WISDOM_FILE"
 #    echo "FFTW Wisdom file migrated successfully."
 #fi
+
+# Hermes-Lite 2 front end (--hl2=INTERFACE). Sets up, once, everything that differs from
+# an RX888 install, all of which later updates (run without --hl2) keep:
+#   - the port gets a fixed link-local address, 169.254.1.1/16, and no DHCP;
+#   - its interrupt and NAPI thread go to the last CPU core, at real-time priority
+#     (hl2-nic-irq.service), so the 85,700 packets a second are never left in the ring;
+#   - the Docker macvlan network hl2-net on the port, where radiod gets 169.254.1.2;
+#   - the radio is found by broadcast and its gateware checked (the kiwi-offload
+#     gateware, which hl2tool flash --latest installs);
+#   - docker-compose.override.yml puts radiod on hl2-net and tells its container to
+#     seed the radiod config from the HL2 template (RADIOD_FRONTEND, HL2_ADDRESS).
+# The HL2 gives itself 169.254.x.y from its MAC when no DHCP server answers, so the
+# link needs no DHCP server, and should not have one.
+HL2_HOST_ADDR=169.254.1.1
+HL2_RADIOD_ADDR=169.254.1.2
+setup_hl2() {
+    local ifc=$HL2_IF ov="$ACTUAL_HOME/ubersdr/docker-compose.override.yml"
+    echo
+    echo "=== Hermes-Lite 2 on $ifc ==="
+
+    # The port's address. NetworkManager when it manages the port, else systemd-networkd.
+    if systemctl is-active --quiet NetworkManager && command -v nmcli >/dev/null && \
+       ! nmcli -t -f DEVICE,STATE device 2>/dev/null | grep -q "^$ifc:unmanaged"; then
+        if ! nmcli -t -f NAME connection show | grep -qx ubersdr-hl2; then
+            sudo nmcli connection add type ethernet ifname "$ifc" con-name ubersdr-hl2 \
+                ipv4.method manual ipv4.addresses "$HL2_HOST_ADDR/16" ipv4.never-default yes \
+                ipv6.method disabled connection.autoconnect yes connection.autoconnect-priority 100 >/dev/null
+        fi
+        sudo nmcli connection up ubersdr-hl2 >/dev/null || { echo "Error: NetworkManager could not bring up $ifc."; exit 1; }
+        echo "$ifc: $HL2_HOST_ADDR/16 (NetworkManager connection ubersdr-hl2)"
+    elif systemctl is-active --quiet systemd-networkd; then
+        # Sorts before netplan's 10-netplan-* files, so it wins over a catch-all DHCP match.
+        sudo mkdir -p /etc/systemd/network
+        sudo tee "/etc/systemd/network/05-ubersdr-hl2.network" >/dev/null <<EOF
+# The Hermes-Lite 2's port (install-hub.sh --hl2): no DHCP, a fixed link-local address.
+# radiod reaches the radio over the Docker macvlan network hl2-net ($HL2_RADIOD_ADDR);
+# this address is the host's own, for ~/ubersdr/hl2tool.
+[Match]
+Name=$ifc
+
+[Link]
+RequiredForOnline=no
+
+[Network]
+Address=$HL2_HOST_ADDR/16
+DHCP=no
+LinkLocalAddressing=no
+IPv6AcceptRA=no
+LLMNR=no
+MulticastDNS=no
+EOF
+        sudo networkctl reload
+        sudo networkctl reconfigure "$ifc" 2>/dev/null || true
+        echo "$ifc: $HL2_HOST_ADDR/16 (/etc/systemd/network/05-ubersdr-hl2.network)"
+    else
+        echo "Error: neither NetworkManager nor systemd-networkd manages $ifc, so its address"
+        echo "can't be set up. Give it $HL2_HOST_ADDR/16 with no DHCP, then re-run this script."
+        exit 1
+    fi
+    for _ in $(seq 1 20); do
+        ip -4 -o addr show dev "$ifc" | grep -q " $HL2_HOST_ADDR/" && break
+        sleep 1
+    done
+
+    # Interrupt and NAPI thread on the last core, real-time.
+    local core=$(( $(nproc --all) - 1 ))
+    sudo tee /usr/local/sbin/ubersdr-hl2-nic >/dev/null <<EOF
+#!/bin/sh
+# Installed by install-hub.sh --hl2. The HL2's port receives ~85,700 packets a second,
+# and a small NIC receive ring holds only a few milliseconds of them. Keep its interrupt
+# on core $core, and drain the ring in its own kernel thread (threaded NAPI) at real-time
+# priority on that core, so nothing else there can delay it long enough to lose packets.
+# Keep radiod's cpuset (docker-compose.yml) off core $core.
+DEV=$ifc
+CORE=$core
+for irq in \$(awk -F: "/\$DEV/ {gsub(/ /,\"\",\\\$1); print \\\$1}" /proc/interrupts); do
+    echo \$CORE > /proc/irq/\$irq/smp_affinity_list
+done
+echo 1 > /sys/class/net/\$DEV/threaded 2>/dev/null || true
+sleep 1
+for pid in \$(pgrep "^napi/\$DEV"); do
+    taskset -p -c \$CORE "\$pid" >/dev/null
+    chrt -f -p 50 "\$pid"
+done
+EOF
+    sudo chmod 755 /usr/local/sbin/ubersdr-hl2-nic
+    sudo tee /etc/systemd/system/ubersdr-hl2-nic.service >/dev/null <<EOF
+[Unit]
+Description=Hermes-Lite 2 port $ifc: interrupt and NAPI thread on core $core, real-time
+After=sys-subsystem-net-devices-$ifc.device network.target
+BindsTo=sys-subsystem-net-devices-$ifc.device
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/ubersdr-hl2-nic
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    sudo systemctl daemon-reload
+    sudo systemctl enable ubersdr-hl2-nic.service >/dev/null 2>&1
+    sudo systemctl restart ubersdr-hl2-nic.service || echo "Warning: ubersdr-hl2-nic.service failed; see: systemctl status ubersdr-hl2-nic"
+    echo "$ifc: interrupt and NAPI thread on core $core (ubersdr-hl2-nic.service)"
+    if grep -A12 '^  ka9q-radio:' "$ACTUAL_HOME/ubersdr/docker-compose.yml" 2>/dev/null | \
+       grep -E '^\s+cpuset:' | grep -Eq "[\"', ]$core([\"', -]|$)"; then
+        echo "Warning: radiod's cpuset in docker-compose.yml includes core $core, where $ifc's"
+        echo "interrupt is handled. Move radiod off it, or packets will be lost when it is busy."
+    fi
+
+    # The macvlan network radiod uses to reach the radio.
+    if sudo docker network inspect hl2-net >/dev/null 2>&1; then
+        local parent
+        parent=$(sudo docker network inspect hl2-net --format '{{index .Options "parent"}}')
+        if [ "$parent" != "$ifc" ]; then
+            echo "Error: the Docker network hl2-net already exists on $parent, not $ifc."
+            exit 1
+        fi
+    else
+        sudo docker network create -d macvlan --subnet 169.254.0.0/16 --ip-range 169.254.1.0/24 \
+            --gateway "$HL2_HOST_ADDR" -o parent="$ifc" hl2-net >/dev/null
+    fi
+    echo "Docker network hl2-net on $ifc (radiod at $HL2_RADIOD_ADDR)"
+
+    # The radio: found by broadcast, unless radiod is already streaming from it (then it
+    # doesn't answer, and the address in the override stands).
+    local addr="" info="" hl2tool="$ACTUAL_HOME/ubersdr/hl2tool"
+    [ -f "$ov" ] && addr=$(sed -n 's/^ *HL2_ADDRESS: *"\{0,1\}\([0-9.]*\)"\{0,1\}.*/\1/p' "$ov" | head -1)
+    if [ -x "$hl2tool" ]; then
+        local out
+        for _ in $(seq 1 10); do
+            if out=$("$hl2tool" discover 169.254.255.255 2>/dev/null); then info=$out; break; fi
+            sleep 3
+        done
+    fi
+    if [ -n "$info" ]; then
+        addr=$(echo "$info" | awk '/IP address/ {print $4; exit}')
+        echo "Found the Hermes-Lite 2:"
+        echo "$info" | sed -n '/IP address/,/State/p'
+        # The kiwi-offload gateware reports 15 receivers and a minor version of 200 or more.
+        local gw rcv minor
+        gw=$(echo "$info" | awk '/Gateware/ {print $3; exit}')
+        rcv=$(echo "$info" | awk '/Receivers/ {print $3; exit}')
+        minor=${gw#*.}
+        case "$minor" in ''|*[!0-9]*) minor=0 ;; esac
+        if [ "$rcv" != 15 ] || [ "$minor" -lt 200 ]; then
+            # Flash it: --hl2 asks for an HL2 set up for UberSDR. hl2tool downloads the
+            # kiwi-offload image from hermeslite2's newest release, checks it against the
+            # release's SHA256SUMS and the board, programs the update area (the factory
+            # image is never touched) and waits for the radio to restart on it.
+            echo
+            echo "It runs gateware $gw, not the kiwi-offload gateware UberSDR's HL2 driver needs."
+            echo "Flashing the kiwi-offload gateware from the newest hermeslite2 release..."
+            if ! "$hl2tool" -i "$addr" --yes flash --latest; then
+                echo "Error: flashing failed (see above). Power-cycle the radio, then re-run this script."
+                exit 1
+            fi
+            info=""
+            for _ in $(seq 1 10); do
+                if out=$("$hl2tool" discover 169.254.255.255 2>/dev/null); then info=$out; break; fi
+                sleep 3
+            done
+            addr=$(echo "$info" | awk '/IP address/ {print $4; exit}')
+            gw=$(echo "$info" | awk '/Gateware/ {print $3; exit}')
+            rcv=$(echo "$info" | awk '/Receivers/ {print $3; exit}')
+            minor=${gw#*.}
+            case "$minor" in ''|*[!0-9]*) minor=0 ;; esac
+            if [ -z "$addr" ] || [ "$rcv" != 15 ] || [ "$minor" -lt 200 ]; then
+                echo "Error: after flashing the radio ${addr:+at $addr }reports gateware ${gw:-?} with ${rcv:-?} receivers."
+                echo "Power-cycle it and re-run this script."
+                exit 1
+            fi
+            echo "The Hermes-Lite 2 at $addr now runs the kiwi-offload gateware $gw."
+        fi
+    elif [ -n "$addr" ]; then
+        echo "The Hermes-Lite 2 didn't answer (radiod streaming from it?): keeping $addr."
+    else
+        echo "Error: no Hermes-Lite 2 answered on $ifc. Check it is powered and connected"
+        echo "to $ifc, wait a minute for it to give itself an address, and re-run this script."
+        exit 1
+    fi
+
+    # The override, which docker compose and this script load with docker-compose.yml.
+    local snippet
+    snippet=$(cat <<EOF
+# Hermes-Lite 2 on $ifc (install-hub.sh --hl2): radiod reaches the radio over the
+# macvlan network hl2-net. RADIOD_FRONTEND and HL2_ADDRESS only choose the radiod
+# config when its volume is first created; edit the config itself after that.
+services:
+  ka9q-radio:
+    environment:
+      RADIOD_FRONTEND: hl2
+      HL2_ADDRESS: "$addr"
+    networks:
+      sdr-network:
+        gw_priority: 100
+      hl2-net:
+        ipv4_address: $HL2_RADIOD_ADDR
+networks:
+  hl2-net:
+    external: true
+EOF
+)
+    if [ ! -f "$ov" ]; then
+        echo "$snippet" > "$ov"
+        echo "Wrote docker-compose.override.yml"
+    elif grep -q 'hl2-net' "$ov"; then
+        if [ -n "$info" ] && ! grep -q "HL2_ADDRESS: \"$addr\"" "$ov"; then
+            sed -i "s|^\( *HL2_ADDRESS:\).*|\1 \"$addr\"|" "$ov"
+            echo "docker-compose.override.yml: HL2_ADDRESS is now $addr"
+        else
+            echo "docker-compose.override.yml already sets up the HL2"
+        fi
+    elif [ "$YQ_AVAILABLE" -eq 1 ]; then
+        echo "$snippet" > /tmp/ubersdr-hl2-override.yml
+        cp "$ov" "$ov.pre-hl2"
+        yq eval-all '. as $i ireduce ({}; . * $i)' "$ov.pre-hl2" /tmp/ubersdr-hl2-override.yml > "$ov"
+        rm -f /tmp/ubersdr-hl2-override.yml
+        echo "Added the HL2 to docker-compose.override.yml (previous copy: docker-compose.override.yml.pre-hl2)"
+    else
+        echo "Error: docker-compose.override.yml exists and yq is not available to add to it. Add:"
+        echo "$snippet"
+        exit 1
+    fi
+
+    # The radiod config is chosen once, when its volume is created. Say so if this
+    # install already has one for another front end.
+    local conf=/var/lib/docker/volumes/ubersdr_radiod-config/_data/radiod@ubersdr.conf
+    if sudo test -f "$conf" && ! sudo grep -Eq '^\s*hardware\s*=\s*hl2' "$conf"; then
+        echo
+        echo "Note: this install's radiod config is not for an HL2, and is kept as it is."
+        echo "Set it up for the HL2 (hardware = hl2 and an [hl2] section; the template is"
+        echo "radiod@ubersdr-hl2.conf in the ka9q-radio image), or remove the radiod-config"
+        echo "volume to have it created for the HL2."
+    fi
+    echo
+}
+if [ -n "$HL2_IF" ]; then
+    setup_hl2
+fi
 
 # The compose files every command below uses: docker-compose.yml, plus a local
 # docker-compose.override.yml when there is one. That is what a plain "docker compose"

@@ -776,6 +776,21 @@ else
     echo "Warning: Failed to download benchmark binary. Skipping."
 fi
 
+# hl2tool, for a Hermes-Lite 2 front end: flashes its gateware (hl2tool flash --latest
+# fetches the kiwi-offload image radiod's hl2 driver needs) and sets its MAC and fixed IP.
+# From hermeslite2's releases, like the other binaries here from this repository's.
+# Downloaded to a temporary file first, so a failed download never replaces a working
+# copy with a partial one.
+echo "Fetching hl2tool (Hermes-Lite 2 gateware and network tool)..."
+if curl -fsSL https://github.com/madpsy/hermeslite2/releases/download/latest/hl2tool_${ARCH_SUFFIX} -o /tmp/hl2tool.download 2>/dev/null \
+   && chmod +x /tmp/hl2tool.download && /tmp/hl2tool.download --version >/dev/null 2>&1; then
+    mv -f /tmp/hl2tool.download "$ACTUAL_HOME/ubersdr/hl2tool"
+    echo "hl2tool installed to ~/ubersdr/hl2tool ($("$ACTUAL_HOME/ubersdr/hl2tool" --version))."
+else
+    rm -f /tmp/hl2tool.download
+    echo "Warning: Failed to download hl2tool. Skipping."
+fi
+
 # Attempt to upload any existing FFTW wisdom to the community catalog before
 # restarting containers. Non-interactive, non-fatal — errors are fully ignored.
 if [ -x "$ACTUAL_HOME/ubersdr/generate_wisdom.sh" ]; then

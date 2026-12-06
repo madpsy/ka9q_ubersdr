@@ -1,0 +1,34 @@
+PODS:
+  - Capacitor (7.6.8):
+    - CapacitorCordova
+  - CapacitorCordova (7.6.8)
+  - CapacitorPreferences (7.0.4):
+    - Capacitor
+  - UberSdrPlugin (0.2.0):
+    - Capacitor
+
+DEPENDENCIES:
+  - "Capacitor (from `../../node_modules/@capacitor/ios`)"
+  - "CapacitorCordova (from `../../node_modules/@capacitor/ios`)"
+  - "CapacitorPreferences (from `../../node_modules/@capacitor/preferences`)"
+  - UberSdrPlugin (from `../UberSdrPlugin`)
+
+EXTERNAL SOURCES:
+  Capacitor:
+    :path: "../../node_modules/@capacitor/ios"
+  CapacitorCordova:
+    :path: "../../node_modules/@capacitor/ios"
+  CapacitorPreferences:
+    :path: "../../node_modules/@capacitor/preferences"
+  UberSdrPlugin:
+    :path: "../UberSdrPlugin"
+
+SPEC CHECKSUMS:
+  Capacitor: ff6bf01336ac353098378828aff465095a89e459
+  CapacitorCordova: e61ee8c40101b8cd011d0224261606a290c082cf
+  CapacitorPreferences: 69d9991307507aeab8ef8019c10b9babfda0e9ca
+  UberSdrPlugin: cb1f96ea466d0ec829c5c28bc698b9787e2124b6
+
+PODFILE CHECKSUM: dd8b857113b18690198ad71a9a461e36925242cd
+
+COCOAPODS: 1.17.0

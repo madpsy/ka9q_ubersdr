@@ -39,7 +39,7 @@ const {
     DRAG_SLOP_PX, IQ_FFT_SIZE, IQSpectrum, MARKER_GRAB_PX, aimCancel, aimDown, aimMove, aimUp,
     binsToPixels, fftInPlace, fractionOffset, hannWindow, markerAt, newAim, offsetFraction,
     squelchLineDb, scaleTicks, SCALE_GAP_PX, audioTicks, AUDIO_GAP_PX,
-    IQPanel, ListeningCard, VFO_FALLBACK, ecssReport, holdReading, vfoSummary, PANEL_BY_ID, GROUPS,
+    IQPanel, ListeningCard, OffsetBox, OffsetEntry, parseOffset, VFO_FALLBACK, ecssReport, holdReading, vfoSummary, PANEL_BY_ID, GROUPS,
     DEMOD_MODES, IQ_HALF_SPAN, MAX_VFOS, PANS, SIGNAL_FLOOR_DB, SQUELCH_MAX, SQUELCH_OFF,
     TRACK_DEFAULT, TRACK_MAX, TRACK_MIN, clampTrack,
     VFO_LABELS, DemodChain, addVfo, clampOffset, clampWidth, collapseVfos, demodSettings,
@@ -2451,6 +2451,75 @@ t('the listening reading can be typed into, within the stream', () => {
     // And what it commits is the offset that lands the demodulator there.
     entry.props.onDone(dialHz + 1500);
     assert.deepStrictEqual(tuned, [dialHz + 1500]);
+});
+
+t('an offset is typed in hertz, or with k for kilohertz, signed either way', () => {
+    assert.strictEqual(parseOffset('1250'), 1250);
+    assert.strictEqual(parseOffset('+1250'), 1250);
+    assert.strictEqual(parseOffset('-800'), -800);
+    assert.strictEqual(parseOffset('−800'), -800, 'the minus the readings use');
+    assert.strictEqual(parseOffset(' 35 Hz '), 35);
+    assert.strictEqual(parseOffset('1.25k'), 1250);
+    assert.strictEqual(parseOffset('-2.4 kHz'), -2400);
+    assert.strictEqual(parseOffset('.5k'), 500);
+    assert.strictEqual(parseOffset('0'), 0);
+    assert.strictEqual(parseOffset('12.6'), 13, 'to the hertz');
+    for (const bad of ['', ' ', '-', 'k', '1,250', '1e3', 'abc', '1.2.3', '--5', '5 MHz', null]) {
+        assert.strictEqual(parseOffset(bad), null, `accepted ${JSON.stringify(bad)}`);
+    }
+});
+
+t('the offset can be typed: a reading until pressed, then a box held to the stream', () => {
+    const limits = offsetLimits('usb', 2700); // -6000 .. +3300
+    const set = [];
+    const props = { offsetHz: -1250, limits, onSet: (hz) => set.push(hz) };
+    reset();
+    let out = render(OffsetEntry, props, {});
+    const open = walk(out.tree).find((n) => cls(n).includes('iq-off__open'));
+    assert.ok(open, 'no way to start typing');
+    assert.strictEqual(words(open).trim(), '\u22121.25 kHz', 'the reading is not to the hertz');
+    assert.ok(!walk(out.tree).some((n) => n && n.type === 'input'), 'the box was open before anybody asked for it');
+    open.props.onClick({ preventDefault() {} });
+    out = render(OffsetEntry, props, {});
+    const box = walk(out.tree).find((n) => n && n.props && typeof n.props.inRange === 'function');
+    assert.ok(box, 'pressing the reading did not open a box');
+    // Held to where the demodulator fits in the stream: 2.7 kHz of USB stops
+    // 2.7 kHz short of the top. Refused outside it, not clamped.
+    const { inRange, onDone } = box.props;
+    assert.strictEqual(inRange(-6000), true);
+    assert.strictEqual(inRange(3300), true);
+    assert.strictEqual(inRange(0), true);
+    assert.strictEqual(inRange(-6001), false, 'accepted below the stream');
+    assert.strictEqual(inRange(3301), false, 'accepted past where the filter fits');
+    assert.strictEqual(inRange(null), false);
+    onDone(2000);
+    assert.deepStrictEqual(set, [2000]);
+    onDone(null);
+    onDone(-1250);
+    assert.deepStrictEqual(set, [2000], 'abandoning, or the same offset again, set something');
+
+    // The box itself: opens on the offset as it is, in hertz; Enter commits
+    // only what is in range, leaving commits or abandons, Escape abandons.
+    const keyed = (text, act) => {
+        const got = [];
+        reset();
+        const p = { offsetHz: -1250, inRange, hint: '', onDone: (hz) => got.push(hz) };
+        let o = render(OffsetBox, p, {});
+        assert.strictEqual(o.tree.props.value, '-1250');
+        o.tree.props.onChange({ target: { value: text } });
+        o = render(OffsetBox, p, {});
+        if (act === 'blur') o.tree.props.onBlur();
+        else o.tree.props.onKeyDown({ key: act });
+        return { got, invalid: cls(o.tree).includes('is-invalid') };
+    };
+    assert.deepStrictEqual(keyed('2000', 'Enter').got, [2000]);
+    assert.deepStrictEqual(keyed('-1.5k', 'blur').got, [-1500]);
+    const over = keyed('3301', 'Enter');
+    assert.deepStrictEqual(over.got, [], 'Enter applied an offset outside the stream');
+    assert.ok(over.invalid, 'an offset outside the stream is not marked');
+    assert.deepStrictEqual(keyed('3301', 'blur').got, [null]);
+    assert.deepStrictEqual(keyed('nonsense', 'blur').got, [null]);
+    assert.deepStrictEqual(keyed('1250', 'Escape').got, [null]);
 });
 
 t('abandoning the box tunes nothing', () => {

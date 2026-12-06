@@ -15261,6 +15261,32 @@ button.vfos__knob-val.is-own svg { flex: none; opacity: 0.7; }
 }
 .iq-freq.is-invalid { border-bottom-color: var(--bad); color: var(--bad); }
 
+/* The offset's reading beside its slider, pressed to type one in. The same
+   font and size as the hint it replaces, so nothing moves when it opens. */
+.iq-off__open {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    font: inherit;
+    color: inherit;
+    cursor: text;
+    border-bottom: 1px dotted var(--text-faint);
+}
+.iq-off__open:hover { color: var(--accent); border-bottom-color: var(--accent); }
+.iq-off {
+    width: 9ch;
+    padding: 0;
+    border: 0;
+    border-bottom: 1px solid var(--accent);
+    border-radius: 0;
+    background: transparent;
+    font: inherit;
+    color: var(--text);
+    text-align: right;
+    outline: none;
+}
+.iq-off.is-invalid { border-bottom-color: var(--bad); color: var(--bad); }
+
 /* =========================================================================
    Playground — a block editor for the IQ stream (src/playground/ui/)
 

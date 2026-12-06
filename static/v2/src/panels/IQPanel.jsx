@@ -1089,6 +1089,117 @@ export function ListeningCard({ listening, dialHz, limits, onTune }) {
 }
 
 /**
+ * An offset as typed: signed hertz, a bare number being hertz — `1250`,
+ * `-800`, `+35` — with `k` or `kHz` for kilohertz (`1.25k`, `-2.4 kHz`) and
+ * `Hz` allowed. The typographic minus the readings use is a minus here too, so
+ * a reading copied back in means what it said. Null for anything else.
+ */
+export function parseOffset(text) {
+    const m = /^([+-]?)(\d+(?:\.\d*)?|\.\d+)\s*(k|khz|hz)?$/i.exec(
+        String(text == null ? '' : text).trim().replace(/−/g, '-').replace(/\s+/g, ' '),
+    );
+    if (!m) return null;
+    const v = Number(m[2]) * (m[3] && m[3].toLowerCase() !== 'hz' ? 1000 : 1);
+    return Math.round(m[1] === '-' ? -v : v);
+}
+
+/**
+ * An offset to the hertz: `−800 Hz`, `+1.25 kHz`, `+1.253 kHz`. The row's own
+ * reading (offsetLabel) is rounded for its narrow header; the one beside the
+ * slider is where an exact figure is set, so it says exactly what is set.
+ */
+export function exactOffsetLabel(hz) {
+    const r = Math.round(hz);
+    if (r === 0) return '0 Hz';
+    const sign = r > 0 ? '+' : '\u2212';
+    const a = Math.abs(r);
+    return a < 1000 ? `${sign}${a} Hz` : `${sign}${String(a / 1000)} kHz`;
+}
+
+/**
+ * The offset's reading beside the slider, which can be pressed and typed into:
+ * a slider ten hertz a step across twelve kilohertz is no way to land on a
+ * figure somebody has given you. Committed on Enter or on leaving the box,
+ * abandoned on Escape. Outside where the demodulator fits in the stream it is
+ * refused, not clamped — the same rule as the Listening box, for the same
+ * reason: a slip should stay on screen to be corrected, not become a silent
+ * move to the nearest edge.
+ */
+export function OffsetEntry({ offsetHz, limits, onSet }) {
+    const [editing, setEditing] = useState(false);
+    const lo = Math.round(limits.min);
+    const hi = Math.round(limits.max);
+    const hint = `Offset from the dial in Hz, ${lo} to ${hi} — or with k for kHz`;
+    if (!editing) {
+        return (
+            <button
+                type="button"
+                className="iq-off__open"
+                title={`${hint} — press to type one`}
+                onClick={(e) => {
+                    // Inside the field's label: do not let the press go on to
+                    // the slider the label is for.
+                    e.preventDefault();
+                    setEditing(true);
+                }}
+            >
+                {exactOffsetLabel(offsetHz)}
+            </button>
+        );
+    }
+    return (
+        <OffsetBox
+            offsetHz={offsetHz}
+            inRange={(hz) => hz != null && hz >= lo && hz <= hi}
+            hint={hint}
+            onDone={(hz) => {
+                setEditing(false);
+                if (hz != null && hz !== Math.round(offsetHz)) onSet(hz);
+            }}
+        />
+    );
+}
+
+export function OffsetBox({ offsetHz, inRange, hint, onDone }) {
+    const r = Math.round(offsetHz);
+    const [draft, setDraft] = useState(() => (r > 0 ? `+${r}` : `${r}`));
+    const ref = useRef(null);
+    const done = useRef(false);
+    useEffect(() => {
+        if (!ref.current) return;
+        ref.current.focus();
+        ref.current.select();
+    }, []);
+    const hz = parseOffset(draft);
+    const valid = inRange(hz);
+    const finish = (v) => {
+        if (done.current) return;
+        done.current = true;
+        onDone(v);
+    };
+    return (
+        <input
+            ref={ref}
+            className={`iq-off${valid ? '' : ' is-invalid'}`}
+            value={draft}
+            // Not inputMode="decimal": a phone's decimal pad has no minus,
+            // and half the offsets there are are below the dial.
+            inputMode="text"
+            enterKeyHint="done"
+            aria-label="Offset in stream, in Hz"
+            aria-invalid={valid ? undefined : true}
+            title={valid ? hint : `${hint} — ${draft.trim() ? 'outside the stream' : 'enter an offset'}`}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={() => finish(valid ? hz : null)}
+            onKeyDown={(e) => {
+                if (e.key === 'Enter' && valid) finish(hz);
+                if (e.key === 'Escape') finish(null);
+            }}
+        />
+    );
+}
+
+/**
  * What the ECSS tracker is doing, in words.
  *
  * The mode is meant to need no attention, so this is a report rather than a
@@ -1505,7 +1616,10 @@ function VfoRow({
 
             {open && (
                 <div className="iq-vfo__body">
-                    <Field label="Offset in stream" hint={offsetLabel(vfo.offsetHz)}>
+                    <Field
+                        label="Offset in stream"
+                        hint={<OffsetEntry offsetHz={vfo.offsetHz} limits={limits} onSet={(offsetHz) => set({ offsetHz })} />}
+                    >
                         <Slider
                             value={vfo.offsetHz}
                             min={Math.round(limits.min)}

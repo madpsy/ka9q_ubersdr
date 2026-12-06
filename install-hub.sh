@@ -857,10 +857,26 @@ fi
 # link needs no DHCP server, and should not have one.
 HL2_HOST_ADDR=169.254.1.1
 HL2_RADIOD_ADDR=169.254.1.2
+HL2_FIXED_ADDR=169.254.2.2     # for a radio whose own address would clash with those two
 setup_hl2() {
     local ifc=$HL2_IF ov="$ACTUAL_HOME/ubersdr/docker-compose.override.yml"
     echo
     echo "=== Hermes-Lite 2 on $ifc ==="
+
+    # radiod's default route (and so its multicast to UberSDR) must stay on sdr-network,
+    # which the override pins with gw_priority: Docker Engine 28 and Compose 2.33.1 or
+    # later. An older Docker either rejects the key or ignores it, and then radiod's
+    # multicast may leave by the radio's port and UberSDR hears nothing.
+    local dv cv
+    dv=$(sudo docker version --format '{{.Server.Version}}' 2>/dev/null)
+    cv=$(sudo docker compose version --short 2>/dev/null); cv=${cv#v}
+    if [ "$(printf '%s\n' 28.0.0 "$dv" | sort -V | head -1)" != 28.0.0 ] || \
+       [ "$(printf '%s\n' 2.33.1 "$cv" | sort -V | head -1)" != 2.33.1 ]; then
+        echo "Error: a Hermes-Lite 2 needs Docker Engine 28 or later and Docker Compose 2.33.1"
+        echo "or later; this machine has Engine ${dv:-?} and Compose ${cv:-?}. Upgrade Docker"
+        echo "(https://docs.docker.com/engine/install/), then re-run this script."
+        exit 1
+    fi
 
     # The port's address. NetworkManager when it manages the port, else systemd-networkd.
     if systemctl is-active --quiet NetworkManager && command -v nmcli >/dev/null && \
@@ -952,15 +968,25 @@ EOF
         echo "interrupt is handled. Move radiod off it, or packets will be lost when it is busy."
     fi
 
-    # The macvlan network radiod uses to reach the radio.
+    # The macvlan network radiod uses to reach the radio. It is tied to the port's name:
+    # if the port was renamed (a USB adapter in another socket), recreate it on the new
+    # one, provided nothing but radiod uses it (radiod is recreated on it further on).
     if sudo docker network inspect hl2-net >/dev/null 2>&1; then
-        local parent
+        local parent users
         parent=$(sudo docker network inspect hl2-net --format '{{index .Options "parent"}}')
         if [ "$parent" != "$ifc" ]; then
-            echo "Error: the Docker network hl2-net already exists on $parent, not $ifc."
-            exit 1
+            users=$(sudo docker network inspect hl2-net --format '{{range .Containers}}{{.Name}} {{end}}')
+            if [ -n "$(echo $users | tr ' ' '\n' | grep -vx ka9q-radio)" ]; then
+                echo "Error: the Docker network hl2-net is on $parent, not $ifc, and is used by: $users"
+                echo "Disconnect those containers from it, then re-run this script."
+                exit 1
+            fi
+            echo "The Docker network hl2-net was on $parent: recreating it on $ifc."
+            for c in $users; do sudo docker network disconnect -f hl2-net "$c"; done
+            sudo docker network rm hl2-net >/dev/null
         fi
-    else
+    fi
+    if ! sudo docker network inspect hl2-net >/dev/null 2>&1; then
         sudo docker network create -d macvlan --subnet 169.254.0.0/16 --ip-range 169.254.1.0/24 \
             --gateway "$HL2_HOST_ADDR" -o parent="$ifc" hl2-net >/dev/null
     fi
@@ -968,25 +994,28 @@ EOF
 
     # The radio: found by broadcast, unless radiod is already streaming from it (then it
     # doesn't answer, and the address in the override stands).
-    local addr="" info="" hl2tool="$ACTUAL_HOME/ubersdr/hl2tool"
-    [ -f "$ov" ] && addr=$(sed -n 's/^ *HL2_ADDRESS: *"\{0,1\}\([0-9.]*\)"\{0,1\}.*/\1/p' "$ov" | head -1)
-    if [ -x "$hl2tool" ]; then
+    local addr="" info="" gw="" rcv="" minor=0 hl2tool="$ACTUAL_HOME/ubersdr/hl2tool"
+    hl2_find() {        # sets info, addr, gw, rcv, minor; info stays empty if nothing answered
         local out
+        info=""
+        [ -x "$hl2tool" ] || return 0
         for _ in $(seq 1 10); do
             if out=$("$hl2tool" discover 169.254.255.255 2>/dev/null); then info=$out; break; fi
             sleep 3
         done
-    fi
-    if [ -n "$info" ]; then
+        [ -n "$info" ] || return 0
         addr=$(echo "$info" | awk '/IP address/ {print $4; exit}')
-        echo "Found the Hermes-Lite 2:"
-        echo "$info" | sed -n '/IP address/,/State/p'
-        # The kiwi-offload gateware reports 15 receivers and a minor version of 200 or more.
-        local gw rcv minor
         gw=$(echo "$info" | awk '/Gateware/ {print $3; exit}')
         rcv=$(echo "$info" | awk '/Receivers/ {print $3; exit}')
         minor=${gw#*.}
         case "$minor" in ''|*[!0-9]*) minor=0 ;; esac
+    }
+    [ -f "$ov" ] && addr=$(sed -n 's/^ *HL2_ADDRESS: *"\{0,1\}\([0-9.]*\)"\{0,1\}.*/\1/p' "$ov" | head -1)
+    hl2_find
+    if [ -n "$info" ]; then
+        echo "Found the Hermes-Lite 2:"
+        echo "$info" | sed -n '/IP address/,/State/p'
+        # The kiwi-offload gateware reports 15 receivers and a minor version of 200 or more.
         if [ "$rcv" != 15 ] || [ "$minor" -lt 200 ]; then
             # Flash it: --hl2 asks for an HL2 set up for UberSDR. hl2tool downloads the
             # kiwi-offload image from hermeslite2's newest release, checks it against the
@@ -999,22 +1028,30 @@ EOF
                 echo "Error: flashing failed (see above). Power-cycle the radio, then re-run this script."
                 exit 1
             fi
-            info=""
-            for _ in $(seq 1 10); do
-                if out=$("$hl2tool" discover 169.254.255.255 2>/dev/null); then info=$out; break; fi
-                sleep 3
-            done
-            addr=$(echo "$info" | awk '/IP address/ {print $4; exit}')
-            gw=$(echo "$info" | awk '/Gateware/ {print $3; exit}')
-            rcv=$(echo "$info" | awk '/Receivers/ {print $3; exit}')
-            minor=${gw#*.}
-            case "$minor" in ''|*[!0-9]*) minor=0 ;; esac
-            if [ -z "$addr" ] || [ "$rcv" != 15 ] || [ "$minor" -lt 200 ]; then
-                echo "Error: after flashing the radio ${addr:+at $addr }reports gateware ${gw:-?} with ${rcv:-?} receivers."
+            hl2_find
+            if [ -z "$info" ] || [ "$rcv" != 15 ] || [ "$minor" -lt 200 ]; then
+                echo "Error: after flashing the radio ${info:+at $addr }reports gateware ${gw:-?} with ${rcv:-?} receivers."
                 echo "Power-cycle it and re-run this script."
                 exit 1
             fi
             echo "The Hermes-Lite 2 at $addr now runs the kiwi-offload gateware $gw."
+        fi
+        # Without DHCP the radio gives itself 169.254.(MAC byte 5).(MAC byte 6), which for
+        # a MAC ending 01:01 or 01:02 is the host's or radiod's address here. Give such a
+        # radio a fixed address instead (stored in its EEPROM).
+        if [ "$addr" = "$HL2_HOST_ADDR" ] || [ "$addr" = "$HL2_RADIOD_ADDR" ]; then
+            echo
+            echo "The radio's address $addr is the one this link uses for the host or radiod:"
+            echo "giving the radio the fixed address $HL2_FIXED_ADDR."
+            if ! "$hl2tool" -i "$addr" --yes --reboot ip set "$HL2_FIXED_ADDR"; then
+                echo "Error: setting the radio's address failed (see above). Re-run this script."
+                exit 1
+            fi
+            hl2_find
+            if [ "$addr" != "$HL2_FIXED_ADDR" ]; then
+                echo "Error: the radio answers at ${addr:-nothing}, not $HL2_FIXED_ADDR. Power-cycle it and re-run this script."
+                exit 1
+            fi
         fi
     elif [ -n "$addr" ]; then
         echo "The Hermes-Lite 2 didn't answer (radiod streaming from it?): keeping $addr."

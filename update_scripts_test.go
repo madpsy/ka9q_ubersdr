@@ -212,9 +212,9 @@ func TestInstallHubClearsTriggerAfterOldContainersStop(t *testing.T) {
 	}
 	script := string(data)
 	lines := []string{
-		`docker compose -f docker-compose.yml down`,
+		`docker compose "${COMPOSE_FILES[@]}" down`,
 		"\n        clear_update_trigger\n",
-		`docker compose -f docker-compose.yml up -d`,
+		`docker compose "${COMPOSE_FILES[@]}" up -d`,
 	}
 	previous := -1
 	for _, line := range lines {

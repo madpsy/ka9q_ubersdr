@@ -793,6 +793,18 @@ fi
 #    echo "FFTW Wisdom file migrated successfully."
 #fi
 
+# The compose files every command below uses: docker-compose.yml, plus a local
+# docker-compose.override.yml when there is one. That is what a plain "docker compose"
+# loads, and what start-ubersdr.sh and restart-ubersdr.sh use; naming only the first
+# file would silently drop the override on every update. The override holds local
+# changes that must survive this script replacing or merging docker-compose.yml, such
+# as a Hermes-Lite 2's network link to radiod. merge-compose.sh never touches it.
+COMPOSE_FILES=(-f docker-compose.yml)
+if [ -f "$ACTUAL_HOME/ubersdr/docker-compose.override.yml" ]; then
+    COMPOSE_FILES+=(-f docker-compose.override.yml)
+    echo "Using docker-compose.override.yml as well as docker-compose.yml."
+fi
+
 if [ -f "$INSTALLED_MARKER" ]; then
     # Re-installation - don't set new password
     echo
@@ -803,7 +815,7 @@ if [ -f "$INSTALLED_MARKER" ]; then
     echo "Pulling latest Docker images..."
     cd "$ACTUAL_HOME/ubersdr"
 
-    if sudo -E USER="$ACTUAL_USER" GOTTY_USER="$ACTUAL_USER" HOME="$ACTUAL_HOME" HOSTNAME="$ACTUAL_HOSTNAME" docker compose -f docker-compose.yml pull; then
+    if sudo -E USER="$ACTUAL_USER" GOTTY_USER="$ACTUAL_USER" HOME="$ACTUAL_HOME" HOSTNAME="$ACTUAL_HOSTNAME" docker compose "${COMPOSE_FILES[@]}" pull; then
         # Pull succeeded - proceed with restart
         echo "Pull successful. Restarting containers with new images..."
 
@@ -814,7 +826,7 @@ if [ -f "$INSTALLED_MARKER" ]; then
         DOWN_SUCCESS=0
         for attempt in 1 2 3; do
             echo "Stop attempt $attempt of 3..."
-            sudo -E USER="$ACTUAL_USER" GOTTY_USER="$ACTUAL_USER" HOME="$ACTUAL_HOME" HOSTNAME="$ACTUAL_HOSTNAME" docker compose -f docker-compose.yml down
+            sudo -E USER="$ACTUAL_USER" GOTTY_USER="$ACTUAL_USER" HOME="$ACTUAL_HOME" HOSTNAME="$ACTUAL_HOSTNAME" docker compose "${COMPOSE_FILES[@]}" down
             DOWN_EXIT=$?
             if [ $DOWN_EXIT -eq 0 ]; then
                 DOWN_SUCCESS=1
@@ -841,7 +853,7 @@ if [ -f "$INSTALLED_MARKER" ]; then
         UP_SUCCESS=0
         for attempt in 1 2 3; do
             echo "Start attempt $attempt of 3..."
-            sudo -E USER="$ACTUAL_USER" GOTTY_USER="$ACTUAL_USER" HOME="$ACTUAL_HOME" HOSTNAME="$ACTUAL_HOSTNAME" docker compose -f docker-compose.yml up -d
+            sudo -E USER="$ACTUAL_USER" GOTTY_USER="$ACTUAL_USER" HOME="$ACTUAL_HOME" HOSTNAME="$ACTUAL_HOSTNAME" docker compose "${COMPOSE_FILES[@]}" up -d
             UP_EXIT=$?
             if [ $UP_EXIT -eq 0 ]; then
                 UP_SUCCESS=1
@@ -875,11 +887,11 @@ else
     echo "Pulling latest Docker images..."
     cd "$ACTUAL_HOME/ubersdr"
 
-    sudo -E USER="$ACTUAL_USER" GOTTY_USER="$ACTUAL_USER" HOME="$ACTUAL_HOME" HOSTNAME="$ACTUAL_HOSTNAME" docker compose -f docker-compose.yml pull
+    sudo -E USER="$ACTUAL_USER" GOTTY_USER="$ACTUAL_USER" HOME="$ACTUAL_HOME" HOSTNAME="$ACTUAL_HOSTNAME" docker compose "${COMPOSE_FILES[@]}" pull
 
     # Clean up any existing containers and network (allow failures)
     echo "Stopping any existing containers..."
-    sudo -E USER="$ACTUAL_USER" GOTTY_USER="$ACTUAL_USER" HOME="$ACTUAL_HOME" HOSTNAME="$ACTUAL_HOSTNAME" docker compose -f docker-compose.yml down 2>/dev/null || true
+    sudo -E USER="$ACTUAL_USER" GOTTY_USER="$ACTUAL_USER" HOME="$ACTUAL_HOME" HOSTNAME="$ACTUAL_HOSTNAME" docker compose "${COMPOSE_FILES[@]}" down 2>/dev/null || true
 
     echo "Pruning dangling Docker images..."
     sudo docker image prune -f || true
@@ -887,15 +899,15 @@ else
     # Start Docker containers with the generated password
     echo "Starting UberSDR containers..."
     export ADMIN_PASSWORD="$password"
-    sudo -E USER="$ACTUAL_USER" GOTTY_USER="$ACTUAL_USER" HOME="$ACTUAL_HOME" HOSTNAME="$ACTUAL_HOSTNAME" ADMIN_PASSWORD="$password" docker compose -f docker-compose.yml up -d
+    sudo -E USER="$ACTUAL_USER" GOTTY_USER="$ACTUAL_USER" HOME="$ACTUAL_HOME" HOSTNAME="$ACTUAL_HOSTNAME" ADMIN_PASSWORD="$password" docker compose "${COMPOSE_FILES[@]}" up -d
     
     # Verify containers started successfully before creating marker
     echo "Verifying container startup..."
     sleep 5  # Give containers time to initialize
     
     # Check if all required containers are running
-    if sudo -E USER="$ACTUAL_USER" GOTTY_USER="$ACTUAL_USER" HOME="$ACTUAL_HOME" HOSTNAME="$ACTUAL_HOSTNAME" docker compose -f docker-compose.yml ps --status running | grep -q "ka9q-radio" && \
-       sudo -E USER="$ACTUAL_USER" GOTTY_USER="$ACTUAL_USER" HOME="$ACTUAL_HOME" HOSTNAME="$ACTUAL_HOSTNAME" docker compose -f docker-compose.yml ps --status running | grep -q "ka9q_ubersdr"; then
+    if sudo -E USER="$ACTUAL_USER" GOTTY_USER="$ACTUAL_USER" HOME="$ACTUAL_HOME" HOSTNAME="$ACTUAL_HOSTNAME" docker compose "${COMPOSE_FILES[@]}" ps --status running | grep -q "ka9q-radio" && \
+       sudo -E USER="$ACTUAL_USER" GOTTY_USER="$ACTUAL_USER" HOME="$ACTUAL_HOME" HOSTNAME="$ACTUAL_HOSTNAME" docker compose "${COMPOSE_FILES[@]}" ps --status running | grep -q "ka9q_ubersdr"; then
         echo "Containers started successfully."
         
         # Wait for ubersdr to become healthy (up to 60 seconds)

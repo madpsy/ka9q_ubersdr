@@ -2805,7 +2805,7 @@ func (ah *AdminHandler) HandleSessions(w http.ResponseWriter, r *http.Request) {
 // UI applies to the IF Power tile: at or above "hot" is red, below "weak" is
 // yellow, and the range between them is green.
 const (
-	ifPowerHotDBFS  = -10.0 // at or above this the A/D is close to clipping
+	ifPowerHotDBFS  = -6.0  // at or above this the A/D is close to clipping
 	ifPowerWeakDBFS = -45.0 // below this the input is unusually quiet
 )
 

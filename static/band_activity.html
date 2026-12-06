@@ -1412,7 +1412,7 @@ body {
     justify-content: flex-start;
 }
 /* Dark-theme equivalents of the admin monitor's IF power thresholds:
-   ≥ -10 dBFS too hot, -45..-10 good, below -45 weak. */
+   ≥ -6 dBFS too hot, -45..-6 good, below -45 weak. */
 .cond-fe-good { color: #81c784; }
 .cond-fe-weak { color: #ffb74d; }
 .cond-fe-hot  { color: #e57373; }
@@ -6469,7 +6469,7 @@ window.frontendStatus = frontendStatus;
 // IF power thresholds, matching the admin monitor's SDR front-end panel.
 function _feIfPowerClass(v) {
     if (v === null) return '';
-    if (v >= -10) return 'cond-fe-hot';    // close to clipping
+    if (v >= -6) return 'cond-fe-hot';     // close to clipping
     if (v >= -45) return 'cond-fe-good';
     return 'cond-fe-weak';                 // plenty of headroom, but weak
 }
@@ -6493,7 +6493,7 @@ function _renderFrontendStatus() {
             <span class="cond-hw-label">RF Health</span>
             <span class="cond-hw-badge ${healthCls}">${healthTxt}</span>
          </div>
-         <div class="cond-hw-row" title="IF power after gain — green -45 to -10 dBFS, red above -10 (near clipping), amber below -45 (weak)">
+         <div class="cond-hw-row" title="IF power after gain — green -45 to -6 dBFS, red above -6 (near clipping), amber below -45 (weak)">
             <span class="cond-hw-label">IF</span>
             <span class="cond-hw-value ${_feIfPowerClass(s.if_power)}">${fmt(s.if_power, ' dBFS')}</span>
          </div>

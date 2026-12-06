@@ -116,7 +116,7 @@ for arg in "$@"; do
             echo "Valid arguments:"
             echo "  --ignore-rx888      Skip RX888 device detection"
             echo "  --ignore-ports      Skip port availability checks"
-            echo "  --ignore-avx2       Skip AVX2 CPU extension check"
+            echo "  --ignore-avx2       (no effect: on amd64 the images need AVX2)"
             echo "  --force-compose     Force overwrite of docker-compose.yml"
             echo "  --generate-wisdom   Generate FFTW wisdom file (slow)"
             echo "  --hl2=INTERFACE     Use a Hermes-Lite 2 on its own network port INTERFACE"
@@ -126,12 +126,25 @@ for arg in "$@"; do
     esac
 done
 
+# The amd64 images (UberSDR and ka9q-radio) are built for x86-64-v3: AVX2 and FMA.
+# A CPU without AVX2 cannot run them, so stop before anything is pulled: an existing
+# install then keeps running the images it already has instead of being updated into
+# ones that die at start. This runs on every update too (the cron job fetches this
+# script), which is why it is here and not only in the first-install checks below.
+if [ "$(uname -m)" = x86_64 ] && ! grep -qw avx2 /proc/cpuinfo; then
+    echo "Error: this CPU has no AVX2. UberSDR's amd64 images need it (x86-64-v3)."
+    echo "       $(sed -n 's/^model name[^:]*: //p' /proc/cpuinfo | head -1)"
+    echo "       Nothing was changed: an existing install keeps its current images."
+    sleep 0.1
+    exit 1
+fi
+
 # Print active options
 if (( IGNORE_RX888 || IGNORE_PORTS || IGNORE_AVX2 || FORCE_COMPOSE || GENERATE_WISDOM )) || [ -n "$HL2_IF" ]; then
     echo "=== Active Options ==="
     (( IGNORE_RX888 )) && echo "  Ignoring RX888 device check"
     (( IGNORE_PORTS )) && echo "  Ignoring port availability checks"
-    (( IGNORE_AVX2 )) && echo "  Ignoring AVX2 CPU extension check"
+    (( IGNORE_AVX2 )) && echo "  --ignore-avx2 has no effect: on amd64 the images need AVX2"
     (( FORCE_COMPOSE )) && echo "  Forcing docker-compose.yml overwrite"
     (( GENERATE_WISDOM )) && echo "  Will generate FFTW wisdom file"
     [ -n "$HL2_IF" ] && echo "  Hermes-Lite 2 on $HL2_IF instead of an RX888"
@@ -237,10 +250,8 @@ if [ ! -f "$INSTALLED_MARKER" ]; then
     avx2_found=0
 
     # --- AVX2 CPU extension check ---
-    if (( IGNORE_AVX2 )); then
-        echo "AVX2 CPU extension check skipped (--ignore-avx2)"
-        avx2_found=1  # Pretend it was found
-    elif [ "$ARCH_SUFFIX" != "amd64" ]; then
+    # --ignore-avx2 no longer skips this: the amd64 images need AVX2 (see above).
+    if [ "$ARCH_SUFFIX" != "amd64" ]; then
         echo "AVX2 CPU extension check skipped (not applicable on $ARCH)"
         avx2_found=1  # Not required on non-amd64 architectures
     else
@@ -351,8 +362,7 @@ if [ ! -f "$INSTALLED_MARKER" ]; then
             echo "Hint: Use --ignore-rx888 to skip this check."
         fi
         if (( avx2_found == 0 )); then
-            echo "Error: CPU does not support AVX2 extension."
-            echo "Hint: Use --ignore-avx2 to skip this check."
+            echo "Error: CPU does not support AVX2 extension, which the amd64 images need."
         fi
         echo
         # Ensure output is flushed before exit when piped

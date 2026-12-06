@@ -24,7 +24,10 @@ COPY . .
 # Ensure go.sum is up to date with dependencies
 RUN go mod tidy
 
-# Build ka9q_ubersdr
+# Build ka9q_ubersdr. On amd64 for x86-64-v3 (AVX2, FMA), which install-hub.sh
+# has long required and the ka9q-radio image now needs too; a CPU without it gets
+# Go's own clear refusal at start. Go ignores GOAMD64 when building for arm64.
+ENV GOAMD64=v3
 RUN make
 
 # Runtime stage

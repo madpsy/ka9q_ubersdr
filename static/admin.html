@@ -30935,30 +30935,46 @@ const tooltipLine2 = timeStr;
                 }
 
                 // Calculate PPM calibration value
-                // Empirically determined: the correction is OPPOSITE in sign to the offset.
-                // If offset is -3 Hz (slow), the correction is +1.2e-7 -- a reference
-                // frequency above nominal -- to speed the oscillator up.
+                // The correction is OPPOSITE in sign to the offset. "reference" is the
+                // clock's true frequency: a clock fast by e makes radiod, assuming the
+                // nominal rate, read a signal at f as f(1 - e) -- a negative offset -- so the
+                // fix is a reference e above nominal. The RX888's driver then reprograms
+                // its Si5351 so the ADC runs at the nominal rate; the HL2's leaves its
+                // clock alone and tells radiod the true sample rate. Either way channel
+                // frequencies come out right. The offset is measured after the current
+                // reference is applied, so the correction is added to it.
                 const expectedFreq = data.expected_frequency;
                 const ppmError = avgOffset / expectedFreq;
                 const calibrateValue = -ppmError; // Invert sign - opposite of offset
 
-                // Fetch current radiod config to check for existing calibration
-                // (stored as a reference frequency; see parseCalibrateFromConfig)
-                let existingCalibrate = 0;
+                // The existing calibration, its front end and that front end's nominal
+                // all come from the radiod config (see radiodCalibrationTarget). Without
+                // it there is no nominal to convert with, so stop rather than guess.
+                let target;
                 try {
                     const radiodResponse = await authenticatedFetch('/admin/radiod-config');
-                    if (radiodResponse && radiodResponse.ok) {
-                        const radiodData = await radiodResponse.json();
-                        existingCalibrate = parseCalibrateFromConfig(radiodData.config || '');
-                    }
+                    if (!radiodResponse) return; // Auth failed, already handled
+                    if (!radiodResponse.ok) throw new Error(`HTTP ${radiodResponse.status}`);
+                    const radiodData = await radiodResponse.json();
+                    target = radiodCalibrationTarget(radiodData.config || '');
                 } catch (error) {
-                    console.error('Error reading existing calibration:', error);
-                    // Continue with existingCalibrate = 0
+                    showAlert('Cannot calibrate: failed to read the radiod config (' + error.message + ')', 'error');
+                    return;
                 }
+
+                // Refuse here, before the preview, what the apply step would refuse anyway.
+                const problem = calibrationProblem(target, calibrateValue);
+                if (problem) {
+                    showAlert('Cannot calibrate: ' + problem, 'error');
+                    return;
+                }
+                const existingCalibrate = target.calibrate;
+                const nominal = target.nominal;
 
                 // Store for later use
                 calculatedCalibrationValue = calibrateValue;
                 calibrationData = {
+                    nominal: nominal,
                     expectedFreq: expectedFreq,
                     detectedFreq: data.detected_frequency,
                     avgOffset: avgOffset,
@@ -30979,9 +30995,9 @@ const tooltipLine2 = timeStr;
 
                 // The config stores a reference frequency, not the fraction, so the
                 // preview below has to show what will really be written -- see
-                // calibrateToReference / the apply path in applyCalibration().
-                const existingReferenceStr = calibrateToReference(existingCalibrate).toFixed(3);
-                const newReferenceStr = calibrateToReference(newCalibrateValue).toFixed(3);
+                // calibrateToReference / the apply path in applyAutoCalibration().
+                const existingReferenceStr = calibrateToReference(existingCalibrate, nominal).toFixed(3);
+                const newReferenceStr = calibrateToReference(newCalibrateValue, nominal).toFixed(3);
 
                 // Check if calibration values are the same (no change needed)
                 const noChangeNeeded = Math.abs(newCalibrateValue - existingCalibrate) < 1e-10;
@@ -31051,14 +31067,18 @@ const tooltipLine2 = timeStr;
                                 <strong style="color: #856404;">Proposed Radiod Configuration Change:</strong>
                                 <div style="margin-top: 10px; padding: 10px; background: #fff; border-radius: 3px; font-family: monospace; font-size: 14px; border: 1px solid #dee2e6;">
                                     <span style="color: #999;">reference = ${existingReferenceStr}</span> → <strong style="color: #28a745;">reference = ${newReferenceStr}</strong>
-                                    <div style="margin-top: 6px; font-size: 12px; color: #999;">(${existingPPM} ppm → ${newPPM} ppm, relative to the nominal ${(NOMINAL_REFERENCE_HZ / 1e6).toFixed(1)} MHz reference)</div>
+                                    <div style="margin-top: 6px; font-size: 12px; color: #999;">(${existingPPM} ppm → ${newPPM} ppm, relative to the ${target.label} nominal ${(nominal / 1e6).toFixed(1)} MHz reference)</div>
                                 </div>
                                 <div style="margin-top: 10px; font-size: 12px; color: #856404;">
-                                    <em>(The correction is opposite in sign to the offset. A negative offset raises the reference frequency to speed the oscillator up.)</em>
+                                    <em>(The correction is opposite in sign to the offset. The reference is the clock's true frequency: a signal reading low means the clock runs fast, so the reference goes up to match it.)</em>
                                 </div>
                                 <div style="margin-top: 15px; padding: 12px; background: #e3f2fd; border-radius: 5px; border: 1px solid #2196f3; font-size: 13px; color: #0d47a1;">
-                                    💡 <strong>Tip:</strong> If applying calibration makes your offset worse instead of better, set <code style="background: #fff; padding: 2px 6px; border-radius: 3px;">reference = ${Math.round(NOMINAL_REFERENCE_HZ)}</code> in your radiod config and restart. Your oscillator may already be well-calibrated.
+                                    💡 <strong>Tip:</strong> If applying calibration makes your offset worse instead of better, set <code style="background: #fff; padding: 2px 6px; border-radius: 3px;">reference = ${Math.round(nominal)}</code> in your radiod config and restart. Your oscillator may already be well-calibrated.
                                 </div>
+                                ${target.refIn === '76.8m' ? `
+                                <div style="margin-top: 15px; padding: 12px; background: #e3f2fd; border-radius: 5px; border: 1px solid #2196f3; font-size: 13px; color: #0d47a1;">
+                                    ℹ️ <strong>Clock from another HL2:</strong> this radio's ADC clock is locked to another HL2's 76.8 MHz output (<code style="background: #fff; padding: 2px 6px; border-radius: 3px;">ref-in = ${target.refInValue}</code>), so the error measured here is that radio's, and this calibration corrects for it. If that radio is itself locked to 10 MHz, its clock is already right: expect a negligible offset here, and leave <code style="background: #fff; padding: 2px 6px; border-radius: 3px;">reference = ${Math.round(nominal)}</code>.
+                                </div>` : ''}
                             </div>
                         </div>
 
@@ -31625,19 +31645,19 @@ const tooltipLine2 = timeStr;
                 showAlert('No calibration data available', 'error');
                 return;
             }
-// Warn user if they're about to make things worse
-const willMakeWorse = (calibrationData.existingCalibrate !== 0 &&
-                       Math.sign(calibrationData.existingCalibrate) === Math.sign(calibrationData.existingCalibrate + calculatedCalibrationValue) &&
-                       Math.abs(calibrationData.existingCalibrate + calculatedCalibrationValue) > Math.abs(calibrationData.existingCalibrate));
+            // Warn user if they're about to make things worse
+            const willMakeWorse = (calibrationData.existingCalibrate !== 0 &&
+                                   Math.sign(calibrationData.existingCalibrate) === Math.sign(calibrationData.existingCalibrate + calculatedCalibrationValue) &&
+                                   Math.abs(calibrationData.existingCalibrate + calculatedCalibrationValue) > Math.abs(calibrationData.existingCalibrate));
 
-            
             if (willMakeWorse) {
+                const nominal = calibrationData.nominal;
                 if (!confirm(
                     `⚠️ WARNING: This calibration will increase the magnitude of your existing calibration.\n\n` +
-                    `Existing: ${calibrateToReference(calibrationData.existingCalibrate).toFixed(3)} Hz (${(calibrationData.existingCalibrate * 1e6).toFixed(3)} ppm)\n` +
-                    `New: ${calibrateToReference(calibrationData.existingCalibrate + calculatedCalibrationValue).toFixed(3)} Hz (${((calibrationData.existingCalibrate + calculatedCalibrationValue) * 1e6).toFixed(3)} ppm)\n\n` +
+                    `Existing: ${calibrateToReference(calibrationData.existingCalibrate, nominal).toFixed(3)} Hz (${(calibrationData.existingCalibrate * 1e6).toFixed(3)} ppm)\n` +
+                    `New: ${calibrateToReference(calibrationData.existingCalibrate + calculatedCalibrationValue, nominal).toFixed(3)} Hz (${((calibrationData.existingCalibrate + calculatedCalibrationValue) * 1e6).toFixed(3)} ppm)\n\n` +
                     `If your previous calibration made things worse, this will make it even worse.\n\n` +
-                    `Consider setting reference = ${Math.round(NOMINAL_REFERENCE_HZ)} instead.\n\n` +
+                    `Consider setting reference = ${Math.round(nominal)} instead.\n\n` +
                     `Continue anyway?`
                 )) {
                     return;
@@ -31671,63 +31691,42 @@ const willMakeWorse = (calibrationData.existingCalibrate !== 0 &&
 
                 let configText = editor.value;
 
-                // Existing correction, read back from the reference frequency
-                const match = configText.match(REFERENCE_VALUE_REGEX);
-                const existingCalibrate = parseCalibrateFromConfig(configText);
+                // Re-read from the editor, not the modal's copy: it may hold unsaved
+                // edits, and they are what will be saved.
+                const target = radiodCalibrationTarget(configText);
+                const existingCalibrate = target.calibrate;
+
+                // Sanity guard. radiod no longer range-checks the reference it is
+                // given, so a mistyped or wildly wrong measurement would go straight
+                // to the clock and take the receiver off frequency entirely.
+                const problem = calibrationProblem(target, calculatedCalibrationValue);
+                if (problem) {
+                    showAlert('Refusing to apply: ' + problem, 'error');
+                    return;
+                }
 
                 // Add the new correction to the existing calibration
                 // This is important because the measured offset is AFTER the existing calibration is applied
                 const newCalibrateValue = existingCalibrate + calculatedCalibrationValue;
-
-                // Sanity guard. radiod no longer range-checks the reference it is
-                // given, so a mistyped or wildly wrong measurement would go straight
-                // to the Si5351 and take the receiver off frequency entirely.
-                if (!isFinite(newCalibrateValue) || Math.abs(newCalibrateValue) >= MAX_CALIBRATE) {
-                    showAlert(
-                        `Refusing to apply: the resulting correction is ${(newCalibrateValue * 1e6).toFixed(1)} ppm, ` +
-                        `beyond the ±${(MAX_CALIBRATE * 1e6).toFixed(0)} ppm sanity limit. ` +
-                        `That usually means the reference signal was misidentified rather than that the clock is bad.`,
-                        'error');
-                    return;
-                }
-
-                const newReferenceHz = calibrateToReference(newCalibrateValue);
+                const newReferenceHz = calibrateToReference(newCalibrateValue, target.nominal);
                 const referenceValueStr = newReferenceHz.toFixed(3);
                 const calibrateValueStr = newCalibrateValue.toExponential(6);
 
-                // Find and replace the reference line
-                // Use REFERENCE_LINE_REGEX (not the value one) so the entire line including
-                // any existing comment is replaced — avoids comments compounding on repeated runs
-                if (match) {
-                    configText = configText.replace(REFERENCE_LINE_REGEX, `$1reference = ${referenceValueStr}  # Auto-calibrated: ${existingCalibrate.toExponential(6)} + ${calculatedCalibrationValue.toExponential(6)}`);
-                } else {
-                    // No reference line yet. It belongs in the hardware section, NOT
-                    // [global] — radiod reads it from the section named by the
-                    // "hardware =" key, and would silently ignore it anywhere else.
-                    const hardwareMatch = configText.match(/^\s*hardware\s*=\s*([^\s#]+)/m);
-                    const hardwareSection = hardwareMatch ? hardwareMatch[1].trim() : 'rx888';
-                    const sectionRegex = new RegExp(`^\\[${hardwareSection}\\]\\s*$`, 'm');
-
-                    if (sectionRegex.test(configText)) {
-                        configText = configText.replace(sectionRegex,
-                            `[${hardwareSection}]\nreference = ${referenceValueStr}  # Auto-calibrated based on frequency reference tracking`);
-                    } else {
-                        showAlert(
-                            `Cannot apply calibration: no [${hardwareSection}] section found in the radiod config. ` +
-                            `The reference frequency has to live in the hardware section to take effect.`,
-                            'error');
-                        return;
-                    }
-                }
+                // Set the reference in the hardware section, the only place radiod
+                // reads it -- replacing the line there, or adding one under the header.
+                const comment = target.referenceLine >= 0
+                    ? `Auto-calibrated: ${existingCalibrate.toExponential(6)} + ${calculatedCalibrationValue.toExponential(6)}`
+                    : 'Auto-calibrated based on frequency reference tracking';
+                configText = setRadiodReference(configText, newReferenceHz, comment);
 
                 // Update the editor
                 editor.value = configText;
                 currentRadiodConfig = configText;
                 updateRadiodSamprateWarning(configText);
 
-                // Scroll to the reference line in the editor
-                const lines = configText.split('\n');
-                const calibrateLineIndex = lines.findIndex(line => /^\s*reference\s*=/.test(line));
+                // Scroll to the reference line just written (not the first one in the
+                // file, which may be in some other, inert section)
+                const calibrateLineIndex = radiodCalibrationTarget(configText).referenceLine;
                 if (calibrateLineIndex >= 0) {
                     // Highlight the line by scrolling to it
                     editor.focus();
@@ -31773,7 +31772,6 @@ const willMakeWorse = (calibrationData.existingCalibrate !== 0 &&
             }
         });
 
-        // Fetch current calibration value from radiod config
         // ── Clock calibration storage ────────────────────────────────────────────
         //
         // radiod's rx888 driver no longer has the fractional "calibrate" key: it
@@ -31783,58 +31781,201 @@ const willMakeWorse = (calibrationData.existingCalibrate !== 0 &&
         // the fractional (ppm) domain and converts only at the edges, where it
         // reads and writes the config.
         //
-        //     calibrate = reference / 27e6 - 1
-        //     reference = 27e6 * (1 + calibrate)
+        //     calibrate = reference / nominal - 1
+        //     reference = nominal * (1 + calibrate)
+        //
+        // The nominal is the front end's: 27 MHz for the RX888's Si5351 reference,
+        // 38.4 MHz for a Hermes-Lite 2's crystal (its driver reads "reference" the
+        // same way). Any other driver's nominal is unknown here, so calibration is
+        // refused for it rather than writing a 27 MHz guess into its section.
+        //
+        // radiod reads "reference" only from the hardware section -- the one
+        // [global] "hardware =" names -- so that is the only place it is read from or
+        // written to here. A "reference" anywhere else (say an [rx888] section left
+        // behind after switching to an HL2) is inert and left alone. Section and key
+        // names are compared case-insensitively, as radiod's ini parser does.
         //
         // Nothing converts an old "calibrate" line for us -- a config predating the
         // driver change simply has no "reference" key, so it reads back as a zero
         // correction and the apply path adds a "reference" line to the hardware
-        // section. Any leftover "calibrate" line is inert and is left alone. The
-        // regexes below are anchored at start-of-line so they match only an active
-        // setting, never a commented-out one.
-        //
-        // The nominal is the front end's: 27 MHz for the RX888's Si5351 reference, 38.4 MHz
-        // for a Hermes-Lite 2's crystal (its driver reads "reference" the same way). It is
-        // taken from the config each time one is parsed, which every calibration path does
-        // before converting.
-        let NOMINAL_REFERENCE_HZ = 27e6;
-        function nominalReferenceFor(configText) {
-            return radiodFrontendDevice(configText) === 'hl2' ? 38.4e6 : 27e6;
-        }
+        // section. Any leftover "calibrate" line is inert and is left alone.
+
         // The old driver clamped |calibrate| >= 1e-4 (100 ppm) to zero as a typo
         // guard. Current radiod applies "reference" with no range check at all, so
         // the guard has to live here now.
         const MAX_CALIBRATE = 1e-4;
 
-        const REFERENCE_VALUE_REGEX = /^(\s*)reference\s*=\s*([^\n#]+)/m;
-        const REFERENCE_LINE_REGEX = /^(\s*)reference\s*=\s*.*/m;
+        const CALIBRATION_DEVICES = {
+            rx888: { label: 'RX888', nominal: 27e6 },
+            hl2: { label: 'Hermes-Lite 2', nominal: 38.4e6 },
+        };
 
-        function referenceToCalibrate(referenceHz) {
-            if (!isFinite(referenceHz) || referenceHz <= 0) return 0;
-            return referenceHz / NOMINAL_REFERENCE_HZ - 1;
+        // A frequency as ka9q-radio's parse_frequency() takes it: a plain number, or
+        // one with a k/m/g suffix. NaN when it is neither.
+        function parseRadiodHz(value) {
+            const m = String(value).trim().match(/^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*([kmg])?$/i);
+            if (!m) return NaN;
+            const mult = { k: 1e3, m: 1e6, g: 1e9 }[(m[2] || '').toLowerCase()] || 1;
+            return parseFloat(m[1]) * mult;
         }
 
-        function calibrateToReference(calibrate) {
-            return NOMINAL_REFERENCE_HZ * (1 + calibrate);
+        // Where radiod reads the clock calibration from in this config, and what is
+        // there now:
+        //   section       the hardware section, as [global] "hardware =" names it ('rx888' if unset)
+        //   device        its driver: the section's "device" key, else the section name; lower case
+        //   label         that driver's display name
+        //   nominal       its nominal reference in Hz; null for a driver not known here
+        //   sectionFound  whether the config has that section at all
+        //   headerLine    line index of the section's (first) header, -1 if none
+        //   referenceLine line index of the "reference" radiod uses (the last one in the section), -1 if none
+        //   referenceHz   its value; NaN when absent or not a frequency
+        //   calibrate     the fractional correction it amounts to; 0 when there is none to read
+        //   refIn         what an HL2's ADC clock is locked to (its "ref-in"): 'crystal', '10m' or
+        //                 '76.8m' (another HL2's clock); null for a value its driver rejects.
+        //                 Always 'crystal' for other front ends, which have no such key.
+        //   refInValue    the "ref-in" value as written, '' when absent
+        function radiodCalibrationTarget(configText) {
+            const lines = String(configText || '').split('\n');
+            const sections = {};
+            let current = '';
+            let hardware = 'rx888';
+            for (let i = 0; i < lines.length; i++) {
+                const line = lines[i].trim();
+                if (!line || line.startsWith('#')) continue;
+                if (line.startsWith('[') && line.endsWith(']')) {
+                    current = line.slice(1, -1).trim().toLowerCase();
+                    if (!sections[current]) {
+                        sections[current] = { headerLine: i, device: '', referenceLine: -1, referenceValue: '', refIn: '' };
+                    }
+                    continue;
+                }
+                if (!current) continue;
+                const eq = line.indexOf('=');
+                if (eq < 1) continue;
+                const key = line.slice(0, eq).trim().toLowerCase();
+                const val = line.slice(eq + 1).split('#')[0].trim();
+                const s = sections[current];
+                if (current === 'global' && key === 'hardware' && val) hardware = val;
+                if (key === 'device' && val) s.device = val.toLowerCase();
+                if (key === 'reference') {
+                    s.referenceLine = i;
+                    s.referenceValue = val;
+                }
+                if (key === 'ref-in') s.refIn = val;
+            }
+
+            const s = sections[hardware.toLowerCase()];
+            const device = (s && s.device) || hardware.toLowerCase();
+            const known = CALIBRATION_DEVICES[device];
+            const nominal = known ? known.nominal : null;
+            const referenceLine = s ? s.referenceLine : -1;
+            const referenceHz = referenceLine >= 0 ? parseRadiodHz(s.referenceValue) : NaN;
+            const calibrate = nominal && isFinite(referenceHz) && referenceHz > 0 ? referenceHz / nominal - 1 : 0;
+            return {
+                section: hardware,
+                device,
+                label: known ? known.label : device,
+                nominal,
+                sectionFound: !!s,
+                headerLine: s ? s.headerLine : -1,
+                referenceLine,
+                referenceHz,
+                calibrate,
+                refIn: device === 'hl2' ? hl2RefIn(s ? s.refIn : '') : 'crystal',
+                refInValue: s ? s.refIn : '',
+            };
         }
 
-        // Read the configured reference frequency back as a fractional correction,
-        // so callers keep dealing in the same units they always did.
-        function parseCalibrateFromConfig(configText) {
-            NOMINAL_REFERENCE_HZ = nominalReferenceFor(configText);
-            const match = configText.match(REFERENCE_VALUE_REGEX);
-            if (!match || !match[2]) return 0;
-            const hz = parseFloat(match[2].trim());
-            return isNaN(hz) ? 0 : referenceToCalibrate(hz);
+        // An HL2's "ref-in", read as hermeslite2's radiod driver (hl2.c) reads it: what
+        // its ADC clock is locked to. null for a value the driver rejects -- radiod then
+        // fails to start.
+        function hl2RefIn(value) {
+            const v = String(value || '').trim().toLowerCase();
+            if (v === '' || v === 'crystal' || v === 'off' || v === 'internal') return 'crystal';
+            if (v === '10m' || v === '10' || v === '10mhz') return '10m';
+            if (v === '76.8m' || v === '76.8') return '76.8m';
+            return null;
         }
 
+        function calibrateToReference(calibrate, nominal) {
+            return nominal * (1 + calibrate);
+        }
+
+        // Why adding the correction delta to this config's calibration must not go
+        // ahead, as a message for the user; null when it may.
+        function calibrationProblem(target, delta) {
+            const where = `[${target.section}]`;
+            if (!target.nominal) {
+                return `The radiod front end is "${target.device}", whose nominal reference frequency is not known here, ` +
+                    `so a calibration cannot be worked out for it. Only the RX888 and Hermes-Lite 2 are supported.`;
+            }
+            if (!target.sectionFound) {
+                return `There is no ${where} section in the radiod config. [global] hardware names it, and the ` +
+                    `reference frequency has to live there to take effect.`;
+            }
+            const nominalStr = Math.round(target.nominal);
+            if (target.refIn === null) {
+                return `ref-in = ${target.refInValue} in ${where} is not one the ${target.label} driver accepts ` +
+                    `(crystal, 10m or 76.8m), so radiod will not start with it. Fix that first.`;
+            }
+            if (target.refIn === '10m') {
+                // The driver applies "reference" whatever the clock source, so a
+                // crystal calibration left in place would now put the receiver off.
+                const offNominal = target.referenceLine >= 0 && target.referenceHz !== target.nominal;
+                return `The ${target.label}'s clock is locked to a 10 MHz reference (ref-in = ${target.refInValue} in ` +
+                    `${where}), so its crystal's error does not apply and there is nothing to calibrate` +
+                    (offNominal
+                        ? `. The reference there should be ${nominalStr}, not ${target.referenceHz}: the driver applies it ` +
+                          `whatever the clock source. Set it back by hand.`
+                        : `: leave reference at ${nominalStr}.`) +
+                    ` An offset measured with the reference locked means the lock is not holding (the driver falls ` +
+                    `back to the crystal, and radiod's log says so) or the 10 MHz source itself is off.`;
+            }
+            if (target.referenceLine >= 0 && !(target.referenceHz > 0)) {
+                return `The reference in ${where} is not a frequency radiod can read. ` +
+                    `Set it to ${nominalStr} (the ${target.label} nominal) and try again.`;
+            }
+            if (Math.abs(target.calibrate) >= MAX_CALIBRATE) {
+                return `The configured reference (${target.referenceHz} Hz in ${where}) is ` +
+                    `${(target.calibrate * 1e6).toFixed(0)} ppm from the ${target.label} nominal of ` +
+                    `${(target.nominal / 1e6).toFixed(1)} MHz, beyond the ±${(MAX_CALIBRATE * 1e6).toFixed(0)} ppm ` +
+                    `sanity limit. It is probably meant for a different radio: set reference = ${nominalStr} and calibrate from there.`;
+            }
+            const total = target.calibrate + delta;
+            if (!isFinite(total) || Math.abs(total) >= MAX_CALIBRATE) {
+                return `The resulting correction is ${(total * 1e6).toFixed(1)} ppm, beyond the ` +
+                    `±${(MAX_CALIBRATE * 1e6).toFixed(0)} ppm sanity limit. That usually means the reference ` +
+                    `signal was misidentified rather than that the clock is bad.`;
+            }
+            return null;
+        }
+
+        // The config with the hardware section's reference set to hz: the line radiod
+        // reads replaced whole (its comment too, so comments don't pile up on repeated
+        // runs), or else a new line straight under the section header. null when the
+        // config has no hardware section to put it in.
+        function setRadiodReference(configText, hz, comment) {
+            const target = radiodCalibrationTarget(configText);
+            if (!target.sectionFound) return null;
+            const lines = String(configText).split('\n');
+            const text = `reference = ${hz.toFixed(3)}  # ${comment}`;
+            if (target.referenceLine >= 0) {
+                lines[target.referenceLine] = lines[target.referenceLine].match(/^\s*/)[0] + text;
+            } else {
+                lines.splice(target.headerLine + 1, 0, text);
+            }
+            return lines.join('\n');
+        }
+
+        // The calibration the radiod config holds now, as a fraction; null when the
+        // config cannot be read.
         async function fetchCurrentCalibration() {
             try {
                 const response = await authenticatedFetch('/admin/radiod-config');
                 if (!response || !response.ok) return null;
 
                 const data = await response.json();
-                return parseCalibrateFromConfig(data.config || '');
+                return radiodCalibrationTarget(data.config || '').calibrate;
             } catch (error) {
                 console.error('Error fetching calibration value:', error);
                 return null;

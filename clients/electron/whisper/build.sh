@@ -38,7 +38,8 @@
 #            Docker, Debian trixie (see Dockerfile): native gcc, the aarch64
 #            cross gcc, mingw-w64. Cross-compiled, not emulated: there is
 #            nothing to run during the build.
-#   darwin   over ssh on $MAC_HOST, with Xcode's clang (build-darwin.sh). Not
+#   darwin   over ssh on $MAC_HOST — or, run on a Mac, right here — with
+#            Xcode's clang (build-darwin.sh). Not
 #            signed with the Developer ID here: the client's own build-mac.sh
 #            signs everything in the app when it packages it.
 #
@@ -50,7 +51,8 @@
 #   ./build.sh --test                ...then test/run.sh against linux-x64
 #
 # Environment:
-#   MAC_HOST                Mac to build on (default: macbook)
+#   MAC_HOST                Mac to build on (default: macbook; on a Mac, `local`,
+#                           which builds here without ssh)
 #   UBERSDR_WHISPER_IMAGE   the build image's tag (default: ubersdr-whisper-build:trixie)
 #   UBERSDR_EMSDK_IMAGE     the WebAssembly build's (default: emscripten/emsdk:4.0.10)
 set -euo pipefail
@@ -63,6 +65,11 @@ HERE="$PWD"
 WHISPER_CPP_COMMIT=0c7be696371069e0baa2515ed7aa08d5a5473aa6
 WHISPER_CPP_REPO=https://github.com/ggml-org/whisper.cpp
 
+# On a Mac with nothing said, the Mac is this one — the same rule as
+# ../build-mac.sh, which passes its own choice down.
+if [[ -z "${MAC_HOST:-}" && "$(uname -s)" == Darwin ]]; then
+  MAC_HOST=local
+fi
 MAC_HOST="${MAC_HOST:-macbook}"
 MAC_DIR="ubersdr-whisper-build"
 IMAGE="${UBERSDR_WHISPER_IMAGE:-ubersdr-whisper-build:trixie}"
@@ -173,16 +180,26 @@ build_docker() {
 
 # One remote command, with the PATH and DEVELOPER_DIR a non-interactive ssh
 # session does not get.
+# On the Mac itself (MAC_HOST=local) the same command runs in a bash here.
 mac() {
-  ssh -o BatchMode=yes -o ConnectTimeout=15 "$MAC_HOST" \
-      "export PATH=/opt/homebrew/bin:\$PATH; export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer; $*" \
-      2> >(grep -v "X11 forwarding request failed" >&2)
+  local cmd="export PATH=/opt/homebrew/bin:\$PATH; export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer; $*"
+  if [[ "$MAC_HOST" == local ]]; then
+    bash -c "$cmd"
+  else
+    ssh -o BatchMode=yes -o ConnectTimeout=15 "$MAC_HOST" "$cmd" \
+        2> >(grep -v "X11 forwarding request failed" >&2)
+  fi
 }
 
 build_darwin() {
-  echo "building darwin on $MAC_HOST …"
-  ssh -o BatchMode=yes -o ConnectTimeout=10 "$MAC_HOST" true 2>/dev/null \
-    || fail "cannot reach $MAC_HOST over ssh without a password"
+  if [[ "$MAC_HOST" == local ]]; then
+    [[ "$(uname -s)" == Darwin ]] || fail "MAC_HOST=local builds darwin here, which has to be a Mac"
+    echo "building darwin on this Mac …"
+  else
+    echo "building darwin on $MAC_HOST …"
+    ssh -o BatchMode=yes -o ConnectTimeout=10 "$MAC_HOST" true 2>/dev/null \
+      || fail "cannot reach $MAC_HOST over ssh without a password"
+  fi
   mac "mkdir -p ~/$MAC_DIR" >/dev/null
   tar czf - CMakeLists.txt whisper_helper.cpp whisper_session.cpp whisper_session.h whisper_core.cpp whisper_core.h build-darwin.sh \
     | mac "cd ~/$MAC_DIR && tar xzf -"

@@ -20,6 +20,18 @@
 # inside the bundle; the models beside it are kept out of codesign by
 # mac.signIgnore in package.json.
 #
+# On the Mac itself
+# -----------------
+#
+# Run on a Mac, it builds right here rather than over ssh — no second machine,
+# no ssh to yourself. Everything else is the same: the tree is still copied into
+# ~/$MAC_DIR and built there from a clean `npm ci`, signed, notarised, checked
+# with spctl and brought back into dist/. MAC_HOST=local asks for this anywhere
+# (it only works on a Mac); any other MAC_HOST builds on that host over ssh, as
+# from Linux. The keychain password file is optional here: a build started from
+# your own logged-in session can reach the login keychain already, and the file
+# is only read if it is there.
+#
 # Usage:
 # The terminal client has its own version of all this, in
 # clients/tui/notarise-mac.sh: the same ssh helper, the same keychain unlock and
@@ -54,7 +66,8 @@
 #   ./build-mac.sh --keep    leave the remote build tree behind afterwards
 #
 # Environment:
-#   MAC_HOST                 ssh target (default: macbook)
+#   MAC_HOST                 ssh target (default: macbook; on a Mac, `local` —
+#                            this machine, no ssh — see "On the Mac itself")
 #   MAC_DIR                  remote build directory (default: ~/ubersdr-electron)
 #   APPLE_KEYCHAIN_PROFILE   the notarisation credentials to use, by the name
 #                            they were stored under on the Mac. See below.
@@ -118,8 +131,28 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 
+# On a Mac with nothing said, the Mac is this one.
+if [[ -z "${MAC_HOST:-}" && "$(uname -s)" == Darwin ]]; then
+    MAC_HOST=local
+fi
 MAC_HOST="${MAC_HOST:-macbook}"
+LOCAL=0
+OVER=" over ssh"
+if [[ "$MAC_HOST" == local ]]; then
+    if [[ "$(uname -s)" != Darwin ]]; then
+        echo "MAC_HOST=local builds on this machine, which has to be a Mac (this is $(uname -s))" >&2
+        exit 1
+    fi
+    LOCAL=1
+    OVER=""
+fi
 MAC_DIR="${MAC_DIR:-ubersdr-electron}"
+# Emptied and rebuilt every run (`rm -rf ~/$MAC_DIR`), so it has to name a
+# directory of its own: empty, or climbing out with .., it would name $HOME.
+if [[ -z "$MAC_DIR" || "$MAC_DIR" == *..* || "$MAC_DIR" == /* ]]; then
+    echo "MAC_DIR must be a directory under your home, not '$MAC_DIR'" >&2
+    exit 2
+fi
 KEYCHAIN_PROFILE="${APPLE_KEYCHAIN_PROFILE:-ubersdr}"
 KEYCHAIN_PASSWORD_FILE="${MAC_KEYCHAIN_PASSWORD_FILE:-$HOME/keys/mac-keychain.password}"
 APPLE_PASSWORD_FILE="${APPLE_PASSWORD_FILE:-$HOME/keys/app.password}"
@@ -151,13 +184,22 @@ for arg in "$@"; do
     esac
 done
 
-# One remote command, with the PATH a non-interactive ssh session does not get.
+# A script on the Mac, with this one's stdin. Over ssh to MAC_HOST, or — on the
+# Mac itself — in a bash of its own here, so the same script runs either way.
 # The X11 warning is dropped because it is not one — the Mac offers forwarding,
 # this has no display, and the line is noise in front of every command.
+on_mac() {
+    if [[ "$LOCAL" -eq 1 ]]; then
+        bash -c "$1"
+    else
+        ssh -o BatchMode=yes -o ConnectTimeout=15 "$MAC_HOST" "$1" \
+            2> >(grep -v "X11 forwarding request failed" >&2)
+    fi
+}
+
+# One command on the Mac, with the PATH a non-interactive ssh session does not get.
 mac() {
-    ssh -o BatchMode=yes -o ConnectTimeout=15 "$MAC_HOST" \
-        "export PATH=$BREW_BIN:\$PATH; $*" \
-        2> >(grep -v "X11 forwarding request failed" >&2)
+    on_mac "export PATH=$BREW_BIN:\$PATH; $*"
 }
 
 # Run a remote command with the signing key reachable.
@@ -179,31 +221,34 @@ mac() {
 #
 # The password goes over stdin, never in the command line — `ps` on the Mac
 # shows every argument of a running command, and this one runs for a whole
-# build. With no password file this is just `mac`, and signing works only if
-# the keychain happens to be open already.
+# build. With no password file there is no unlock, and signing works only if
+# the keychain is open already — which, on the Mac itself, from your own
+# session, it is.
+#
+# The app-specific password travels the same way either way: the build reads it
+# as $apppw to notarise with, and it has to be there whether or not the keychain
+# needed unlocking.
 mac_signed() {
-    if [[ ! -f "$KEYCHAIN_PASSWORD_FILE" ]]; then
-        mac "$@"
-        return
-    fi
     # Exactly two lines, whatever the files end with. `cat file; echo` looks
     # equivalent and is not: a file that already ends in a newline then yields a
     # blank second line, so the app-specific password reads as empty and the
     # build fails at notarisation having already signed everything. $(...)
     # strips trailing newlines, and printf puts back exactly one each.
-    printf '%s\n' "$(cat "$KEYCHAIN_PASSWORD_FILE")" \
+    printf '%s\n' "$(cat "$KEYCHAIN_PASSWORD_FILE" 2>/dev/null)" \
                    "$(cat "$APPLE_PASSWORD_FILE" 2>/dev/null)" \
-    | ssh -o BatchMode=yes "$MAC_HOST" "
+    | on_mac "
         export PATH=$BREW_BIN:\$PATH
         IFS= read -r pw || true
         IFS= read -r apppw || true
-        kc=\$HOME/Library/Keychains/login.keychain-db
-        security unlock-keychain -p \"\$pw\" \$kc 2>/dev/null || true
-        security set-key-partition-list -S apple-tool:,apple:,codesign: \
-            -s -k \"\$pw\" \$kc >/dev/null 2>&1 || true
+        if [ -n \"\$pw\" ]; then
+            kc=\$HOME/Library/Keychains/login.keychain-db
+            security unlock-keychain -p \"\$pw\" \$kc 2>/dev/null || true
+            security set-key-partition-list -S apple-tool:,apple:,codesign: \
+                -s -k \"\$pw\" \$kc >/dev/null 2>&1 || true
+        fi
         unset pw
         $*
-    " 2> >(grep -v "X11 forwarding request failed" >&2)
+    "
 }
 
 # Notarisation credentials, and why they are not a keychain profile.
@@ -234,21 +279,26 @@ preflight() {
     local ok=0
 
     echo
-    echo "  Build environment on $MAC_HOST"
-    echo
-
-    if ! ssh -o BatchMode=yes -o ConnectTimeout=10 "$MAC_HOST" true 2>/dev/null; then
-        echo "    ssh            cannot reach $MAC_HOST without a password."
-        echo "                   Set up key auth, or point MAC_HOST elsewhere."
-        return 1
+    if [[ "$LOCAL" -eq 1 ]]; then
+        echo "  Build environment on this Mac"
+        echo
+        echo "    host           $(mac 'sw_vers -productName; sw_vers -productVersion; uname -m' | tr '\n' ' ')"
+    else
+        echo "  Build environment on $MAC_HOST"
+        echo
+        if ! ssh -o BatchMode=yes -o ConnectTimeout=10 "$MAC_HOST" true 2>/dev/null; then
+            echo "    ssh            cannot reach $MAC_HOST without a password."
+            echo "                   Set up key auth, or point MAC_HOST elsewhere."
+            return 1
+        fi
+        echo "    ssh            $(mac 'sw_vers -productName; sw_vers -productVersion; uname -m' | tr '\n' ' ')"
     fi
-    echo "    ssh            $(mac 'sw_vers -productName; sw_vers -productVersion; uname -m' | tr '\n' ' ')"
 
     local node_version
     node_version="$(mac 'node -v 2>/dev/null' || true)"
     if [[ -z "$node_version" ]]; then
         echo "    node           not installed"
-        echo "                   Fix:  ssh $MAC_HOST 'brew install node'"
+        echo "                   Fix:  brew install node (on $MAC_HOST)"
         ok=1
     else
         echo "    node           $node_version"
@@ -280,7 +330,7 @@ preflight() {
         signcheck="$(mac_signed "f=\$(mktemp /tmp/ubersdr-signcheck.XXXXXX); printf x > \$f; \
             codesign --sign '$cert' --force \$f 2>&1; rm -f \$f" || true)"
         if [[ -n "$signcheck" ]]; then
-            echo "    signing        cannot use that certificate over ssh:"
+            echo "    signing        cannot use that certificate$OVER:"
             echo "                   ${signcheck##*: }"
             echo
             echo "                   The key is in the login keychain and an ssh"
@@ -296,7 +346,7 @@ preflight() {
             echo "                   in the header."
             [[ "$UNSIGNED" -eq 1 ]] || ok=1
         else
-            echo "    signing        works over ssh"
+            echo "    signing        works$OVER"
         fi
     fi
 
@@ -307,7 +357,7 @@ preflight() {
         local notarycheck
         notarycheck="$(printf '%s\n' "$(cat "$KEYCHAIN_PASSWORD_FILE" 2>/dev/null)" \
                               "$(cat "$APPLE_PASSWORD_FILE")" \
-            | ssh -o BatchMode=yes "$MAC_HOST" "
+            | on_mac "
                 export PATH=$BREW_BIN:\$PATH
                 IFS= read -r _pw || true
                 IFS= read -r apppw || true
@@ -373,7 +423,11 @@ if ! MAC_HOST="$MAC_HOST" whisper/build.sh --only=darwin,models; then
     fi
 fi
 
-echo "  shipping to $MAC_HOST:~/$MAC_DIR"
+if [[ "$LOCAL" -eq 1 ]]; then
+    echo "  copying to ~/$MAC_DIR"
+else
+    echo "  shipping to $MAC_HOST:~/$MAC_DIR"
+fi
 # node_modules is left behind deliberately. There is no native module in this
 # tree, but node_modules/electron holds a Linux Electron binary and its
 # postinstall is what puts the right one there — `npm ci` on the Mac is both
@@ -391,9 +445,7 @@ tar czf - \
     --exclude='./whisper/dist/*.log' \
     --exclude=./whisper/test/fixtures \
     . \
-| ssh -o BatchMode=yes "$MAC_HOST" \
-    "rm -rf ~/$MAC_DIR && mkdir -p ~/$MAC_DIR && cd ~/$MAC_DIR && tar xzf -" \
-    2> >(grep -v "X11 forwarding request failed" >&2)
+| on_mac "rm -rf ~/$MAC_DIR && mkdir -p ~/$MAC_DIR && cd ~/$MAC_DIR && tar xzf -"
 
 echo "  npm ci"
 mac "cd ~/$MAC_DIR && npm ci --no-audit --no-fund 2>&1 | tail -3"
@@ -473,8 +525,7 @@ echo
 # nothing instead of passing it through. Listing the directory and filtering
 # here means "no dmgs" is an empty loop rather than an error message.
 for dmg in $(mac "ls ~/$MAC_DIR/dist 2>/dev/null | grep '[.]dmg$'" || true); do
-    ssh -o BatchMode=yes "$MAC_HOST" "cat ~/$MAC_DIR/dist/$dmg" > "dist/$dmg" \
-        2> >(grep -v "X11 forwarding request failed" >&2)
+    on_mac "cat ~/$MAC_DIR/dist/$dmg" > "dist/$dmg"
     echo "  built dist/$dmg ($(du -h "dist/$dmg" | cut -f1))"
 
     # Whether Gatekeeper will accept it, asked of the Mac and asked about the

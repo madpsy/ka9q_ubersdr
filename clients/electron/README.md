@@ -740,6 +740,15 @@ native module in it.
                             # is refused by Gatekeeper anywhere else
 ```
 
+Run on a Mac, it builds right there instead — no ssh, no second machine. The
+tree is still copied into `~/ubersdr-electron` and built from a clean `npm ci`,
+signed, notarised and checked with `spctl` exactly as over ssh, and the
+speech-to-text helper is built locally too. `MAC_HOST=local` is the default on
+a Mac; set `MAC_HOST` to a host name to build over ssh from a Mac as well. The
+keychain password file is optional this way: a build started from your own
+logged-in session can already reach the signing key. `./build.sh` (without
+`--package`) has to have staged `ui/v2` first, as it does for the ssh route.
+
 `--publish` asks for no confirmation, which is a deliberate difference from
 `build.sh --publish`. What is worth guarding against here is not haste but
 shipping a dmg Gatekeeper refuses, and that is already guarded by something

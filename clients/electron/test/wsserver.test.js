@@ -230,4 +230,33 @@ ta('a real client handshakes, talks and is talked to', async () => {
     server.closeAllConnections?.();
 });
 
+ta('a client that hangs up without a close frame is let go', async () => {
+    // A FIN and no close frame: what a client does when it is killed, or just
+    // closes its socket. The server has to close its side and say so, or the
+    // socket sits in CLOSE_WAIT and the TCI server keeps a client that is gone.
+    let closes = 0;
+    const server = createWsServer({ onConnection: (c) => { c.onclose = () => { closes++; }; } });
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const socket = net.connect(server.address().port, '127.0.0.1');
+    await new Promise((r) => socket.once('connect', r));
+    socket.write([
+        'GET / HTTP/1.1', 'Host: localhost', 'Upgrade: websocket', 'Connection: Upgrade',
+        `Sec-WebSocket-Key: ${crypto.randomBytes(16).toString('base64')}`,
+        'Sec-WebSocket-Version: 13', '', '',
+    ].join('\r\n'));
+    let ended = false;
+    socket.on('data', () => {});
+    socket.on('end', () => { ended = true; });
+    await new Promise((r) => setTimeout(r, 50));
+
+    socket.end();                       // FIN, still reading
+    await new Promise((r) => setTimeout(r, 100));
+    assert.strictEqual(closes, 1, 'onclose did not fire');
+    assert.ok(ended, 'the server did not close its side');
+
+    socket.destroy();
+    server.close();
+    server.closeAllConnections?.();
+});
+
 process.on('exit', () => console.log(`\n${pass} passed`));

@@ -228,6 +228,18 @@ function createWsServer({ onConnection }) {
         const conn = new WsConnection(socket);
         socket.on('data', (chunk) => conn.feed(chunk));
         socket.on('error', () => conn.close(1011, 'socket error'));
+        // The client hung up without a close frame — a TCP FIN and nothing
+        // else, which is how a program that is killed, or one that simply
+        // closes its socket, says goodbye. An http server's sockets are
+        // half-open by default and the upgrade took them out of its hands, so
+        // nobody else answers this: without it our side stays open for ever
+        // (the socket sits in CLOSE_WAIT), 'close' never fires, and the TCI
+        // server keeps a client that is gone — still streaming to it, and
+        // never putting the receiver back when the last real one leaves.
+        socket.on('end', () => conn.close(1000, ''));
+        // And one that vanishes without even a FIN — a machine put to sleep, a
+        // cable pulled — is found by keepalive rather than never.
+        socket.setKeepAlive(true, 10000);
         socket.on('close', () => {
             if (conn.closed) return;
             conn.closed = true;

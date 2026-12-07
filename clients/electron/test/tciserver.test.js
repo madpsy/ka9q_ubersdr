@@ -12,7 +12,7 @@
 const assert = require('assert');
 const {
     TciServer, Resampler, audioHeader, iqHeader, parseFrame, grantIQRate, iqModeFor, iqRateOf,
-    AUDIO_RATE, IQ_SETTLE_MS,
+    AUDIO_RATE, IQ_SETTLE_MS, IQ_LINGER_MS,
 } = require('../tciserver.js');
 
 let pass = 0;
@@ -507,6 +507,7 @@ t('asking for IQ opens the audio tap; stopping closes it', () => {
     settle();
     assert.strictEqual(statuses[statuses.length - 1].streaming, true);
     s.onText(conn, 'iq_stop:0;');
+    settle();                           // the linger
     assert.strictEqual(statuses[statuses.length - 1].streaming, false);
 });
 
@@ -584,8 +585,11 @@ t('a switch the page made is undone on iq_stop', () => {
     s.update({ mode: 'iq48' });
     sent.length = 0;
     s.onText(conn, 'iq_stop:0;');
-    assert.ok(sent.includes('iq_stop:0;'));
+    assert.ok(sent.includes('iq_stop:0;'), 'acknowledged at once');
+    assert.deepStrictEqual(control.slice(-1), [], 'but nothing undone while the client may be restarting');
+    settle();
     assert.deepStrictEqual(control[control.length - 1], { mode: 'lsb' }, 'back where it was');
+    assert.strictEqual(sent.filter((x) => x === 'iq_stop:0;').length, 1, 'and told once, not twice');
 });
 
 t('the switch is owned even if the answer arrives after the mode', () => {
@@ -596,6 +600,7 @@ t('the switch is owned even if the answer arrives after the mode', () => {
     settle();
     s.update({ mode: 'iq48' });
     s.onText(conn, 'iq_stop:0;');
+    settle();
     assert.deepStrictEqual(control[control.length - 1], { mode: 'usb' });
 });
 
@@ -704,15 +709,17 @@ t('iq_stop withdraws a dialog still on screen', () => {
     settle();
     s.iqResult({ seq: asks[0].seq, outcome: 'asking', mode: 'iq48' });
     s.onText(conn, 'iq_stop:0;');
+    settle();
     const last = asks[asks.length - 1];
     assert.strictEqual(last.asked, null, 'confirming it later would put the receiver in IQ for nobody');
 });
 
 t('iq_stop before the question was even put asks nothing', () => {
-    const { s, conn, asks, settle, pending } = iqServer();
+    const { s, conn, asks, settle, pending, delay } = iqServer();
     s.onText(conn, 'iq_start:0;iq_stop:0;');
-    assert.ok(!pending(), 'the settle timer is cancelled');
-    assert.ok(!settle());
+    assert.strictEqual(delay(), IQ_LINGER_MS, 'the settle timer is cancelled; only the linger runs');
+    assert.ok(settle());
+    assert.ok(!pending());
     assert.ok(asks.every((a) => a.asked === null));
 });
 
@@ -800,7 +807,240 @@ t('leaving IQ brings the VFO back to the receiver', () => {
     s.onText(conn, 'vfo:0,0,7040000;');
     sent.length = 0;
     s.onText(conn, 'iq_stop:0;');
+    settle();
     assert.ok(sent.includes('vfo:0,0,7050000;'), sent.join('|'));
+});
+
+// --- clients that will not take no for an answer (SDC) ----------------------
+//
+// Seen on the wire from SDC set to 96 kHz on a receiver that allows 48: it
+// answers every iq_samplerate that is not its own by asking again; it restarts
+// IQ (iq_stop, then iq_start half a second later) after about a second and a
+// half without frames, and on any rate it did not ask for.
+
+t('a refused rate is answered once, not every time it is asked again', () => {
+    const { s, conn, sent } = iqServer();
+    s.update({ mode: 'usb', allowedIQModes: ['iq48'] });
+    sent.length = 0;
+    s.onText(conn, 'iq_samplerate:96000;');
+    assert.deepStrictEqual(sent, ['iq_samplerate:48000;']);
+    for (let i = 0; i < 50; i++) s.onText(conn, 'iq_samplerate:96000;');
+    assert.deepStrictEqual(sent, ['iq_samplerate:48000;'], 'no reply for the loop to feed on');
+});
+
+t('a rate the session grants is still echoed every time', () => {
+    const { s, conn, sent } = iqServer();
+    s.update({ mode: 'usb', allowedIQModes: ['iq48', 'iq96'] });
+    sent.length = 0;
+    s.onText(conn, 'iq_samplerate:96000;iq_samplerate:96000;');
+    assert.deepStrictEqual(sent, ['iq_samplerate:96000;', 'iq_samplerate:96000;'], 'TCI confirms by echo');
+});
+
+t('a refused rate is answered again once the answer would differ', () => {
+    const { s, conn, sent } = iqServer();
+    s.update({ mode: 'usb', allowedIQModes: ['iq48'] });
+    s.onText(conn, 'iq_samplerate:96000;');
+    sent.length = 0;
+    s.update({ allowedIQModes: ['iq48', 'iq96'] });
+    s.onText(conn, 'iq_samplerate:96000;');
+    assert.deepStrictEqual(sent, ['iq_samplerate:96000;']);
+});
+
+t('a second client asking the same is answered too', () => {
+    const { s, conn, sent } = iqServer();
+    s.update({ mode: 'usb', allowedIQModes: ['iq48'] });
+    s.onText(conn, 'iq_samplerate:96000;');
+    const other = fake();
+    s.accept(other);
+    sent.length = 0;
+    s.onText(other, 'iq_samplerate:96000;');
+    assert.ok(other.sent.includes('iq_samplerate:48000;'));
+});
+
+t('the panel tells the operator what rate to set the client to', () => {
+    const { s, conn, statuses } = iqServer();
+    s.update({ mode: 'usb', allowedIQModes: ['iq48'] });
+    s.onText(conn, 'iq_samplerate:96000;iq_start:0;');
+    assert.match(statuses[statuses.length - 1].detail, /asked for 96 kHz; set it to 48 kHz/);
+});
+
+t('a client restarting IQ keeps the dialog it is waiting on', () => {
+    const { s, conn, asks, sent, settle, delay } = iqServer();
+    s.update({ mode: 'usb', allowedIQModes: ['iq48'] });
+    s.onText(conn, 'iq_start:0;iq_samplerate:96000;');
+    settle();
+    s.iqResult({ seq: asks[0].seq, outcome: 'asking', mode: 'iq48' });
+    sent.length = 0;
+    s.onText(conn, 'iq_stop:0;');
+    assert.deepStrictEqual(sent, ['iq_stop:0;'], 'acknowledged');
+    assert.strictEqual(delay(), IQ_LINGER_MS);
+    s.onText(conn, 'iq_start:0;');
+    assert.ok(sent.includes('iq_start:0;'));
+    assert.strictEqual(delay(), null, 'nothing pending: no teardown, no new question');
+    assert.strictEqual(asks.length, 1, 'the dialog on screen was neither withdrawn nor asked again');
+    // And the operator's answer to it still counts.
+    s.iqResult({ seq: asks[0].seq, outcome: 'switched', mode: 'iq48' });
+    s.update({ mode: 'iq48' });
+    assert.strictEqual(s.iq, true);
+});
+
+t('a client restarting IQ gets frames again at once, and no rate it has been told', () => {
+    const { s, conn, asks, sent, frames, settle } = iqServer();
+    s.update({ mode: 'usb', allowedIQModes: ['iq48'] });
+    s.onText(conn, 'iq_start:0;iq_samplerate:96000;');
+    settle();
+    s.iqResult({ seq: asks[0].seq, outcome: 'switched', mode: 'iq48' });
+    s.update({ mode: 'iq48' });
+    assert.ok(s.pushAudio(iqBlock(960), 960, 48000));
+    s.onText(conn, 'iq_stop:0;');
+    const before = frames.length;
+    assert.strictEqual(s.pushAudio(iqBlock(960), 960, 48000), false, 'nothing sent while stopped');
+    assert.strictEqual(frames.length, before);
+    s.onText(conn, 'iq_start:0;');
+    sent.length = 0;
+    assert.ok(s.pushAudio(iqBlock(960), 960, 48000), 'flowing again, no question asked');
+    assert.strictEqual(asks.length, 1);
+    assert.ok(!sent.includes('iq_samplerate:48000;'), 'told once already');
+});
+
+t('a restart that asks for a different rate is a new question', () => {
+    const { s, conn, asks, settle } = iqServer();
+    s.update({ mode: 'usb', allowedIQModes: ['iq48', 'iq96'] });
+    s.onText(conn, 'iq_samplerate:48000;iq_start:0;');
+    settle();
+    s.iqResult({ seq: asks[0].seq, outcome: 'asking', mode: 'iq48' });
+    s.onText(conn, 'iq_stop:0;iq_samplerate:96000;iq_start:0;');
+    assert.ok(settle());
+    assert.strictEqual(asks[asks.length - 1].asked, 'iq96');
+});
+
+t('a client that stops and stays stopped is let go after the linger', () => {
+    const { s, conn, control, asks, sent, settle } = iqServer();
+    s.update({ mode: 'usb' });
+    s.onText(conn, 'iq_start:0;');
+    settle();
+    s.iqResult({ seq: asks[0].seq, outcome: 'switched', mode: 'iq48' });
+    s.update({ mode: 'iq48' });
+    s.onText(conn, 'iq_stop:0;');
+    assert.strictEqual(s.iq, true, 'held');
+    settle();
+    assert.strictEqual(s.iq, false);
+    assert.deepStrictEqual(control[control.length - 1], { mode: 'usb' });
+    assert.strictEqual(sent.filter((x) => x === 'iq_stop:0;').length, 1);
+});
+
+// --- the operator's choice beats the client's ---------------------------------
+
+t('a client cannot put the receiver back into IQ the operator left', () => {
+    // Seen with SDC: the operator went from IQ 96 to plain IQ, the client was
+    // told IQ stopped, restarted two seconds later, and the switch put the
+    // receiver straight back into IQ 96.
+    const { s, conn, control, asks, sent, settle } = iqServer();
+    s.update({ mode: 'iq96', allowedIQModes: ['iq48', 'iq96'] });
+    s.onText(conn, 'iq_samplerate:96000;iq_start:0;');
+    settle();
+    s.iqResult({ seq: asks[0].seq, outcome: 'active', mode: 'iq96' });
+    s.update({ mode: 'iq' });                // the operator, to plain IQ
+    assert.ok(sent.includes('iq_stop:0;'));
+    const asked = asks.filter((a) => a.asked).length;
+    sent.length = 0;
+    s.onText(conn, 'iq_start:0;');
+    assert.ok(sent.includes('iq_start:0;'), 'acknowledged');
+    settle();
+    assert.strictEqual(asks.filter((a) => a.asked).length, asked, 'no question, no switch');
+    assert.deepStrictEqual(control, []);
+    assert.strictEqual(s.pushAudio(iqBlock(240), 240, 12000), false, 'and no frames from plain IQ');
+});
+
+t('the operator picking an IQ width again gives the waiting client its frames', () => {
+    const { s, conn, asks, frames, settle } = iqServer();
+    s.update({ mode: 'iq96', allowedIQModes: ['iq48', 'iq96'] });
+    s.onText(conn, 'iq_samplerate:96000;iq_start:0;');
+    settle();
+    s.iqResult({ seq: asks[0].seq, outcome: 'active', mode: 'iq96' });
+    s.update({ mode: 'usb' });
+    s.onText(conn, 'iq_start:0;');
+    settle();
+    s.update({ mode: 'iq48' });              // the operator again
+    assert.ok(s.pushAudio(iqBlock(960), 960, 48000));
+    assert.strictEqual(frames[frames.length - 1].readUInt32LE(4), 48000);
+    assert.strictEqual(s.iqVeto, false);
+});
+
+t('a client is not put back into the dialog the operator declined', () => {
+    const { s, conn, asks, settle } = iqServer();
+    s.update({ mode: 'usb', allowedIQModes: ['iq48'] });
+    s.onText(conn, 'iq_samplerate:96000;iq_start:0;');
+    settle();
+    s.iqResult({ seq: asks[0].seq, outcome: 'declined' });
+    const asked = asks.filter((a) => a.asked).length;
+    for (let i = 0; i < 3; i++) {
+        s.onText(conn, 'iq_start:0;');
+        settle();
+        s.onText(conn, 'iq_stop:0;');
+        settle();
+    }
+    assert.strictEqual(asks.filter((a) => a.asked).length, asked);
+});
+
+t('the panel says the client is waiting on the operator', () => {
+    const { s, conn, asks, statuses, settle } = iqServer();
+    s.update({ mode: 'usb', allowedIQModes: ['iq48'] });
+    s.onText(conn, 'iq_samplerate:48000;iq_start:0;');
+    settle();
+    s.iqResult({ seq: asks[0].seq, outcome: 'declined' });
+    s.onText(conn, 'iq_start:0;');
+    assert.match(statuses[statuses.length - 1].detail, /pick an IQ width/);
+});
+
+t('a new session starts with no refusal held against it', () => {
+    const { s, conn, asks, settle } = iqServer();
+    s.update({ mode: 'usb', allowedIQModes: ['iq48'] });
+    s.onText(conn, 'iq_start:0;');
+    settle();
+    s.iqResult({ seq: asks[0].seq, outcome: 'declined' });
+    conn.onclose();
+    const next = fake();
+    s.accept(next);
+    const before = asks.filter((a) => a.asked).length;
+    s.onText(next, 'iq_start:0;');
+    settle();
+    assert.strictEqual(asks.filter((a) => a.asked).length, before + 1);
+});
+
+t('a client that does not like the width the operator chose is told it, once', () => {
+    // The operator went from IQ 96 to IQ 48 with SDC streaming at 96. SDC asks
+    // for 96 again on every rate that is not its own.
+    const { s, conn, asks, sent, settle } = iqServer();
+    s.update({ mode: 'iq96', allowedIQModes: ['iq48', 'iq96'] });
+    s.onText(conn, 'iq_samplerate:96000;iq_start:0;');
+    settle();
+    s.iqResult({ seq: asks[0].seq, outcome: 'active', mode: 'iq96' });
+    s.update({ mode: 'iq48' });
+    s.pushAudio(iqBlock(960), 960, 48000);
+    assert.ok(sent.includes('iq_samplerate:48000;'));
+    sent.length = 0;
+    const asked = asks.length;
+    s.onText(conn, 'iq_samplerate:96000;');
+    assert.deepStrictEqual(sent, ['iq_samplerate:48000;'], 'not its own rate echoed back');
+    s.onText(conn, 'iq_samplerate:96000;iq_samplerate:96000;');
+    assert.deepStrictEqual(sent, ['iq_samplerate:48000;'], 'and then quiet');
+    assert.strictEqual(asks.length, asked, 'the operator\'s width stands');
+    assert.strictEqual(settle(), false);
+});
+
+t('the last client leaving during the linger ends IQ at once', () => {
+    const { s, conn, control, asks, settle, pending } = iqServer();
+    s.update({ mode: 'usb' });
+    s.onText(conn, 'iq_start:0;');
+    settle();
+    s.iqResult({ seq: asks[0].seq, outcome: 'switched', mode: 'iq48' });
+    s.update({ mode: 'iq48' });
+    s.onText(conn, 'iq_stop:0;');
+    conn.onclose();
+    assert.strictEqual(s.iq, false);
+    assert.ok(!pending(), 'the linger is cancelled with it');
+    assert.deepStrictEqual(control[control.length - 1], { mode: 'usb' });
 });
 
 t('the panel says IQ is flowing, and at what rate', () => {

@@ -103,6 +103,17 @@ const IQ_RATES = [48000, 96000, 192000, 384000];
 // or two dialogs — for one request.
 const IQ_SETTLE_MS = 150;
 
+// How long an iq_stop is held before IQ is really torn down — the dialog
+// withdrawn, the receiver put back. A client that stops and starts again
+// inside this is carrying on, not leaving, and finds everything as it was.
+//
+// SDC is why. It restarts IQ whenever it is unhappy: no frames within about a
+// second and a half of iq_start (which is all the time an operator gets to
+// read a dialog), or a rate it did not ask for. Torn down at once, each
+// restart withdrew the dialog and put up a new one, over and over, and a
+// switch the operator had just accepted was undone half a second later.
+const IQ_LINGER_MS = 3000;
+
 // IQ requests are numbered across every server this process ever runs, not per
 // server. Switching the surface off and on makes a new server, and an answer
 // still on its way to the old one — on the page's topic, say — must not be
@@ -369,6 +380,19 @@ class TciServer {
         this.iqOwned = null;             // the IQ mode this server put the receiver in
         this.modeBeforeIQ = null;        // what to put it back to
         this.iqSentRate = null;          // the rate clients were last told frames come at
+        this.iqHeld = false;             // the client said iq_stop; kept for IQ_LINGER_MS
+        this.iqLinger = null;            // the timer that ends a held IQ
+        this.iqOutcome = null;           // the page's latest answer to iqSeq
+        this.iqAskedRate = null;         // the rate that question was about
+        // Per client, the last iq_samplerate it asked for and what it was told.
+        // See setIQRate.
+        this.iqAnswered = new WeakMap();
+        // The operator has said no to IQ for these clients: took the receiver
+        // out of it while they streamed, or turned the dialog down. Clients
+        // asking again are acknowledged and nothing more — see askForIQ. Lifted
+        // when the operator picks a wide IQ mode themselves, or the last
+        // client leaves.
+        this.iqVeto = false;
     }
 
     // --- lifecycle ----------------------------------------------------------
@@ -433,6 +457,17 @@ class TciServer {
             detail = `listening on ${this.host}:${this.port}`;
             if (iqRate) detail += ` · sending IQ at ${iqRate / 1000} kHz`;
             else if (this.iq) detail += ' · IQ requested';
+            // The one thing the operator can fix and the client will not say:
+            // it asked for a width this receiver does not give them. Some
+            // clients (SDC) keep restarting until it matches.
+            if (this.iq && this.iqVeto && !iqRate) {
+                detail += ' · the client wants IQ; pick an IQ width to give it';
+            }
+            const granted = this.iq && !this.iqVeto ? this.reportedIQRate() : null;
+            if (granted && granted !== this.iqRate) {
+                detail += ` · the client asked for ${this.iqRate / 1000} kHz;`
+                    + ` set it to ${granted / 1000} kHz`;
+            }
         }
         return {
             running: !!this.server,
@@ -467,6 +502,7 @@ class TciServer {
             // turns it off. Otherwise a client that connects, streams and
             // vanishes leaves the tap open for ever.
             if (!this.clients.size) {
+                this.iqVeto = false;
                 this.streaming.clear();
                 this.resampler.reset();
                 // And the receiver goes back to listening: a client that asked
@@ -616,7 +652,7 @@ class TciServer {
             case 'iq_samplerate':
                 // iq_samplerate:<hz> to set, bare to ask. Not per receiver:
                 // TCI has one IQ rate for the whole radio.
-                if (args.length >= 1 && args[0] !== '') this.setIQRate(parseInt(args[0], 10));
+                if (args.length >= 1 && args[0] !== '') this.setIQRate(parseInt(args[0], 10), conn);
                 else conn.text(`iq_samplerate:${this.reportedIQRate()};`);
                 break;
             case 'iq_start':
@@ -626,7 +662,7 @@ class TciServer {
                 else conn.text(`iq_stop:${rx};`);
                 break;
             case 'iq_stop':
-                if (rx === 0) this.endIQ({ tell: true });
+                if (rx === 0) this.holdIQ();
                 else conn.text(`iq_stop:${rx};`);
                 break;
             default:
@@ -711,6 +747,11 @@ class TciServer {
      * frames correct it if the page grants less.
      */
     reportedIQRate() {
+        // What is actually flowing, when something is: the operator may have
+        // picked another width than the client asked for, and the client is
+        // told the truth rather than its own request back.
+        const flowing = this.iqActiveRate();
+        if (flowing) return flowing;
         const granted = this.allowedIQ ? grantIQRate(this.iqRate, this.allowedIQ) : null;
         return granted || this.iqRate;
     }
@@ -720,18 +761,78 @@ class TciServer {
         this.broadcast(`iq_samplerate:${rate};`);
     }
 
-    setIQRate(rate) {
-        // Not one of TCI's four: answered with what stands, which is the only
-        // "no" the protocol has.
-        if (!IQ_RATES.includes(rate)) { this.announceIQRate(this.reportedIQRate()); return; }
-        const changed = rate !== this.iqRate;
-        this.iqRate = rate;
-        this.announceIQRate(this.reportedIQRate());
-        // While streaming, a new rate is a new width to switch to.
-        if (this.iq && changed) this.askForIQ();
+    /**
+     * A client's iq_samplerate. Not one of TCI's four, or more than this
+     * session allows: answered with what it will get, which is the only "no"
+     * the protocol has.
+     *
+     * Answered once. A client that asks again for the same rate it was just
+     * refused gets silence: SDC answers every reply that is not its own rate by
+     * asking again, three milliseconds later, for as long as both sides keep it
+     * up — five hundred commands a second, and the panel unusable. It has been
+     * told; telling it again changes nothing.
+     */
+    setIQRate(rate, conn = null) {
+        const valid = IQ_RATES.includes(rate);
+        const changed = valid && rate !== this.iqRate;
+        if (valid) this.iqRate = rate;
+        // A new rate is answered with what it will be granted — the frames
+        // follow once the receiver has switched. The same rate again is
+        // answered with what is flowing: if that differs, the operator chose
+        // it, and SDC asking again for its own must not be echoed back as if
+        // it had been given (it would then be told the real rate by the next
+        // frame, and ask again, for ever).
+        const flowing = this.iqActiveRate();
+        const told = changed || !flowing
+            ? ((this.allowedIQ && grantIQRate(this.iqRate, this.allowedIQ)) || this.iqRate)
+            : flowing;
+        const last = conn ? this.iqAnswered.get(conn) : null;
+        const repeat = last && last.asked === rate && last.told === told && told !== rate;
+        if (conn) this.iqAnswered.set(conn, { asked: rate, told });
+        if (!repeat) this.announceIQRate(told);
+        // While streaming, a new rate is a new width to switch to. A held
+        // stream asks when, and if, it resumes.
+        if (this.iq && !this.iqHeld && changed) this.askForIQ();
+        if (changed) this.report();
+    }
+
+    /**
+     * iq_stop. Acknowledged and the frames stop at once; the rest — the dialog
+     * withdrawn, the receiver put back — waits IQ_LINGER_MS for a client that
+     * is only restarting. See IQ_LINGER_MS.
+     */
+    holdIQ() {
+        this.broadcast('iq_stop:0;');
+        if (!this.iq || this.iqHeld) return;
+        this.iqHeld = true;
+        // A question not yet put is not put: resuming asks it.
+        if (this.iqCancel) { this.iqCancel(); this.iqCancel = null; }
+        this.iqLinger = this.defer(() => {
+            this.iqLinger = null;
+            this.endIQ({ tell: false });
+        }, IQ_LINGER_MS);
+        this.report();
+    }
+
+    /** Whether the page's latest answer still stands: a dialog up, or IQ granted. */
+    iqAnswerStands() {
+        if (this.iqCancel || this.iqAskedRate !== this.iqRate) return false;
+        if (this.iqOutcome === 'asking') return true;
+        return (this.iqOutcome === 'switched' || this.iqOutcome === 'active') && !!iqRateOf(this.sdrMode);
     }
 
     startIQ() {
+        if (this.iqHeld) {
+            // Back within the linger: the same request, carried on. Asked
+            // again only if there is no answer still standing — otherwise the
+            // dialog the operator is reading would be pulled from under them.
+            this.iqHeld = false;
+            if (this.iqLinger) { this.iqLinger(); this.iqLinger = null; }
+            this.broadcast('iq_start:0;');
+            if (!this.iqAnswerStands()) this.askForIQ();
+            this.report();
+            return;
+        }
         if (!this.iq) {
             this.iq = true;
             this.iqSentRate = null;
@@ -759,10 +860,17 @@ class TciServer {
      */
     askForIQ() {
         if (this.iqCancel) this.iqCancel();
+        this.iqCancel = null;
+        // The operator has said no (see iqVeto). Asking again would be a
+        // dialog every time the client restarts, or with the switch on, the
+        // receiver yanked back into IQ under the operator's hands.
+        if (this.iqVeto) { this.report(); return; }
         this.iqCancel = this.defer(() => {
             this.iqCancel = null;
             if (!this.iq) return;
             this.iqSeq = nextIQSeq();
+            this.iqOutcome = null;
+            this.iqAskedRate = this.iqRate;
             try { this.onIQ({ seq: this.iqSeq, asked: iqModeFor(this.iqRate) }); } catch (e) { /* not ours */ }
         }, IQ_SETTLE_MS);
     }
@@ -785,6 +893,7 @@ class TciServer {
     iqResult(r) {
         if (!r || r.seq !== this.iqSeq || this.iqCancel || !this.iq) return;
         const outcome = String(r.outcome || '');
+        this.iqOutcome = outcome;
         if (outcome === 'switched' || outcome === 'active') {
             // Only a switch this asked for is this server's to undo later.
             if (outcome === 'switched' && iqRateOf(r.mode)) this.iqOwned = r.mode;
@@ -794,6 +903,10 @@ class TciServer {
         if (outcome === 'asking') return;
         const flowing = iqRateOf(this.sdrMode);
         if (flowing) { this.announceIQRate(flowing); return; }
+        // A no from the operator, or one they were shown: not asked again.
+        // Unavailable, superseded and the like are not the operator's, and a
+        // later request may fare better.
+        if (outcome === 'declined' || outcome === 'refused' || outcome === 'locked') this.iqVeto = true;
         this.endIQ({ tell: true });
     }
 
@@ -808,6 +921,13 @@ class TciServer {
      */
     endIQ({ tell }) {
         if (this.iqCancel) { this.iqCancel(); this.iqCancel = null; }
+        if (this.iqLinger) { this.iqLinger(); this.iqLinger = null; }
+        // A held stream's client was told by the iq_stop that started the
+        // hold; it still hears where its VFO went, below.
+        const held = this.iqHeld;
+        this.iqHeld = false;
+        this.iqOutcome = null;
+        this.iqAskedRate = null;
         const was = this.iq;
         this.iq = false;
         if (!was) return;
@@ -816,11 +936,11 @@ class TciServer {
         // would put the receiver into IQ for nobody.
         this.iqSeq = nextIQSeq();
         try { this.onIQ({ seq: this.iqSeq, asked: null }); } catch (e) { /* not ours */ }
-        if (tell) this.broadcast('iq_stop:0;');
+        if (tell && !held) this.broadcast('iq_stop:0;');
         if (this.iqOwned && this.sdrMode === this.iqOwned && this.modeBeforeIQ) {
             try { this.onControl({ mode: this.modeBeforeIQ }); } catch (e) { /* not ours */ }
         }
-        if (tell && this.vfoHz !== null && this.vfoHz !== this.frequency) {
+        if ((tell || held) && this.vfoHz !== null && this.vfoHz !== this.frequency) {
             this.broadcast(`vfo:0,0,${this.frequency};`);
         }
         this.vfoHz = null;
@@ -832,10 +952,19 @@ class TciServer {
 
     /** The receiver's mode moved from `was` to `now` (page names). */
     onModeChanged(was, now) {
-        if (!this.iq) return;
         const wasRate = iqRateOf(was);
         const nowRate = iqRateOf(now);
+        // The operator picking a wide IQ mode is a yes, whatever they said
+        // before: a client still wanting IQ gets it from here on.
+        if (nowRate && !wasRate && this.iqVeto) {
+            this.iqVeto = false;
+            if (this.iq) { this.vfoHz = null; this.report(); }
+            return;
+        }
+        if (!this.iq) return;
         if (wasRate && !nowRate) {
+            // And a client that asks again is not to put it back.
+            this.iqVeto = true;
             // Out of IQ, and not by this server — endIQ clears `iq` before it
             // restores anything. The operator chose to listen: nothing to put
             // back, and the client is told its IQ has stopped.
@@ -916,7 +1045,7 @@ class TciServer {
         // In a wide IQ mode the tap carries I and Q, not sound: it goes to a
         // client that asked for IQ, and to nobody as audio — resampled and
         // played, it would be broadband noise in somebody's decoder.
-        if (iqRateOf(this.sdrMode)) return this.iq ? this.pushIQ(pcm, frames, sampleRate) : false;
+        if (iqRateOf(this.sdrMode)) return this.iq && !this.iqHeld ? this.pushIQ(pcm, frames, sampleRate) : false;
         if (!this.streaming.has(0)) return false;
 
         const resampled = this.resampler.process(pcm, frames, sampleRate, AUDIO_RATE);
@@ -969,5 +1098,5 @@ class TciServer {
 
 module.exports = {
     TciServer, Resampler, audioHeader, iqHeader, parseFrame, grantIQRate, iqModeFor, iqRateOf,
-    FROM_CLIENT, TO_CLIENT, AUDIO_RATE, DEFAULT_PORT, IQ_RATES, IQ_SETTLE_MS,
+    FROM_CLIENT, TO_CLIENT, AUDIO_RATE, DEFAULT_PORT, IQ_RATES, IQ_SETTLE_MS, IQ_LINGER_MS,
 };

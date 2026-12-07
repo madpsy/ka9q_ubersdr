@@ -205,6 +205,23 @@ export function bridgeSwitchHiddenByHost(host) {
     return !!host && host.bridgeSwitch === false;
 }
 
+/**
+ * Does the page answer bridge clients? The operator's switch (bridge/settings.js),
+ * unless the host has hidden it, and then always.
+ *
+ * A hidden switch cannot be turned back on, so a stored "off" behind it would
+ * be permanent, and the host hides it precisely because its own scripts need
+ * the bridge. That "off" can easily be there: set before the host hid the
+ * switch (the desktop client used to show it), or restored from a
+ * backup made in a browser. Turned off in the desktop client, it took away
+ * every surface and rig link the client registers (TCI, FLRig, rigctld,
+ * OmniRig) and its Panels menu, with nothing on screen saying why.
+ */
+export function bridgeOnForHost(host, settings) {
+    if (bridgeSwitchHiddenByHost(host)) return true;
+    return !settings || settings.enabled !== false;
+}
+
 function realHost() {
     try {
         return typeof window !== 'undefined' ? window.ubersdrDesktop : null;
@@ -217,3 +234,4 @@ export const surfaceOffered = (id) => surfaceOfferedByHost(realHost(), id);
 export const dialLinksOffered = () => dialLinksOfferedByHost(realHost());
 export const dialLinkFor = (saved) => dialLinkForHost(realHost(), saved);
 export const bridgeSwitchHidden = () => bridgeSwitchHiddenByHost(realHost());
+export const bridgeOn = (settings) => bridgeOnForHost(realHost(), settings);

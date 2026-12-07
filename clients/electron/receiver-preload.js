@@ -838,6 +838,25 @@ function startLayoutBridge() {
     });
 }
 
+// The page's "Browser bridge" switch, put back on if it was saved off.
+//
+// This window declares `bridgeSwitch: false`, and a page from 2026-12 on reads
+// a hidden switch as on whatever is stored (lib/hostPanels.js bridgeOnForHost).
+// A page a receiver serves can be older than that: it hides the switch on our
+// word yet still honours the stored "off", which would leave TCI and Radio
+// Control dead with no switch left to fix them. So the stored value is
+// corrected here, before the page's first script reads it.
+const BRIDGE_KEY = 'ubersdr.v2.bridge';
+
+function clearBridgeOff() {
+    try {
+        const saved = JSON.parse(localStorage.getItem(BRIDGE_KEY));
+        if (saved && typeof saved === 'object' && saved.enabled === false) {
+            localStorage.setItem(BRIDGE_KEY, JSON.stringify({ ...saved, enabled: true }));
+        }
+    } catch { /* absent or unreadable: the page's default, which is on */ }
+}
+
 if (location.pathname.startsWith('/v2')) {
     startLayoutBridge();
 
@@ -893,6 +912,13 @@ if (location.pathname.startsWith('/v2')) {
             // billing. This client is downloaded rather than published to a
             // store, so the question does not arise.
             noticeLinks: true,
+            // No "Browser bridge" switch in SDR Control. This client's own
+            // preload is a bridge client: the TCI surface, the Radio Control
+            // transports and the Panels menu all register and talk through it,
+            // so switching it off broke all of them, and the switch said only
+            // that it was for browser extensions. See lib/hostPanels.js, and
+            // clearBridgeOff below for a page too old to take this as "on".
+            bridgeSwitch: false,
             // Speech-to-text on this computer, for the Speech-to-Text
             // extension's "On this device" — whisper.cpp in a helper process
             // (stt.js), since Chromium's own on-device recogniser cannot be
@@ -992,23 +1018,27 @@ if (location.pathname.startsWith('/v2')) {
     }
 
     const seed = ipcRenderer.sendSync('prefs:seed');
-    if (seed) {
-        if (seed.prefs) {
-            // Overwrite, don't clear: a key this receiver has and the snapshot
-            // lacks is a feature the template receiver never used, not a
-            // difference in how the shared ones are set.
-            try {
-                for (const [key, value] of Object.entries(seed.prefs)) {
-                    // Filtered on the way in as well as on the way out: a
-                    // snapshot written by an older build could hold a key this
-                    // one has since decided is the receiver's own business.
-                    if (shared(key)) localStorage.setItem(key, value);
-                }
-            } catch { /* quota — the page still boots on its own settings */ }
-        }
-        // No snapshot yet (nothing has ever been opened): the first window in
-        // becomes the template, not the first window somebody happens to change
-        // a setting in.
-        start(!seed.prefs);
+    if (seed && seed.prefs) {
+        // Overwrite, don't clear: a key this receiver has and the snapshot
+        // lacks is a feature the template receiver never used, not a
+        // difference in how the shared ones are set.
+        try {
+            for (const [key, value] of Object.entries(seed.prefs)) {
+                // Filtered on the way in as well as on the way out: a
+                // snapshot written by an older build could hold a key this
+                // one has since decided is the receiver's own business.
+                if (shared(key)) localStorage.setItem(key, value);
+            }
+        } catch { /* quota — the page still boots on its own settings */ }
     }
+
+    // After the seeding, since the bridge setting is one of the shared keys and
+    // an "off" saved in any window arrives with the snapshot; and before
+    // `start`, which takes what is here now as its baseline.
+    clearBridgeOff();
+
+    // No snapshot yet (nothing has ever been opened): the first window in
+    // becomes the template, not the first window somebody happens to change a
+    // setting in.
+    if (seed) start(!seed.prefs);
 }

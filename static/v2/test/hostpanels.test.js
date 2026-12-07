@@ -7,7 +7,7 @@
 const assert = require('assert');
 const {
     panelHiddenByHost, surfaceOfferedByHost, dialLinksOfferedByHost, dialLinkForHost,
-    bridgeSwitchHiddenByHost,
+    bridgeSwitchHiddenByHost, bridgeOnForHost,
 } = require('./.build/hostpanels.cjs');
 
 let pass = 0;
@@ -88,6 +88,20 @@ t('the bridge switch hides only on an explicit false', () => {
     assert.strictEqual(bridgeSwitchHiddenByHost({}), false);
     assert.strictEqual(bridgeSwitchHiddenByHost({ bridgeSwitch: 0 }), false);
     assert.strictEqual(bridgeSwitchHiddenByHost({ bridgeSwitch: false }), true);
+});
+
+t('a hidden bridge switch means the bridge is on, whatever was saved', () => {
+    const off = { enabled: false };
+    // A browser: the operator's switch decides.
+    assert.strictEqual(bridgeOnForHost(null, off), false);
+    assert.strictEqual(bridgeOnForHost(null, { enabled: true }), true);
+    assert.strictEqual(bridgeOnForHost(null, {}), true);
+    assert.strictEqual(bridgeOnForHost(null, null), true);
+    // A host that shows the switch: still the operator's.
+    assert.strictEqual(bridgeOnForHost({ noticeLinks: true }, off), false);
+    // A host that hid it: on, since nobody can switch it back.
+    assert.strictEqual(bridgeOnForHost({ bridgeSwitch: false }, off), true);
+    assert.strictEqual(bridgeOnForHost({ bridgeSwitch: false }, {}), true);
 });
 
 console.log(`\n${pass} ok`);

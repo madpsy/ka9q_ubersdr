@@ -37,6 +37,7 @@ import { createClient } from './client.js';
 import { COMMAND_NAMES, runCommand } from './commands.js';
 import { describePage, snapshotFor } from './snapshots.js';
 import { bridgeSettings, onBridgeSettings, setBridgeAttached } from './settings.js';
+import { bridgeOn } from '../lib/hostPanels.js';
 import { controlState, onControlState, updateControlState } from '../controls/mappings.js';
 import { EVENT_AUDIO_PORT, EVENT_SPECTRUM_PORT, onSurfaces, surfaceIQ } from '../controls/surfaces.js';
 import { createBlockJoiner } from '../lib/audioBlocks.js';
@@ -381,7 +382,8 @@ export default function BridgeHost() {
         send: (msg) => {
             window.dispatchEvent(new CustomEvent(EVENT_FROM_PAGE, { detail: encodeMessage(msg) }));
         },
-        enabled: () => live.current.settings.enabled !== false,
+        // The operator's switch, unless the host hid it (lib/hostPanels.js).
+        enabled: () => bridgeOn(live.current.settings),
         describe: () => describePage({
             ...sources(live.current),
             api: API_VERSION,
@@ -517,7 +519,7 @@ export default function BridgeHost() {
         // patches that will never come: a subscriber has no other way to find
         // out, and silence is what a broken page looks like. Harmless to repeat
         // — after the first there is nobody left to tell.
-        if (settings.enabled === false) {
+        if (!bridgeOn(settings)) {
             host.closing();
             return;
         }

@@ -36,9 +36,12 @@
 // left a floor of -79 dBFS to CW light's -56. But in a share of one core, per
 // stream: light 0.3-0.8% on a Mac or a Ryzen and 4% on a Raspberry Pi 4; full
 // 13-18% on a Mac, 40-70% on a busy Ryzen, and 270-370% on a Pi 4, which
-// cannot run them at all. Upstream's own app offers CW light and voice full
-// only. Auto here runs the full pair, and drops to the light pair on a device
-// that cannot keep up (client.js, LOAD_FALLBACK).
+// cannot run them at all. Upstream's own app, at the commit these files come
+// from, runs the full pair too: its CW and Voice choices are CW full and voice
+// full, and the light models are reachable only through two saved settings
+// (legacyCw, legacyVoice) that its UI never sets. Auto here runs the full
+// pair, and drops to the light pair on a device that cannot keep up
+// (client.js, LOAD_FALLBACK).
 export const MODEL_CW_LIGHT = 0;
 export const MODEL_VOICE_LIGHT = 1;
 export const MODEL_VOICE = 2;

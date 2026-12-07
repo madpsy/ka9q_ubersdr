@@ -133,6 +133,32 @@ export function isWideIQ(mode) {
     return WIDE_IQ_MODES.some((m) => m.id === mode);
 }
 
+/** A wide IQ preset's sample rate in Hz — its whole span — or null. */
+export function wideIQRate(mode) {
+    const m = WIDE_IQ_MODES.find((w) => w.id === mode);
+    return m ? m.high - m.low : null;
+}
+
+/**
+ * The wide IQ preset to give something that asked for `asked`, from the ones
+ * this session may use.
+ *
+ * The widest allowed that is no wider than asked — a TCI client asking for
+ * IQ 192 on a receiver that offers IQ 96 gets IQ 96 — and failing that the
+ * narrowest allowed at all, since a little more than asked is still usable and
+ * nothing is not. null when nothing wide is allowed, or `asked` is not a wide
+ * preset. clients/electron/tciserver.js answers `iq_samplerate` by the same
+ * rule; this is the one that decides.
+ */
+export function grantWideIQ(asked, allowed) {
+    const want = wideIQRate(asked);
+    if (!want) return null;
+    const offered = WIDE_IQ_MODES.filter((m) => (allowed || []).includes(m.id));
+    if (!offered.length) return null;
+    const fits = offered.filter((m) => wideIQRate(m.id) <= want);
+    return (fits.length ? fits[fits.length - 1] : offered[0]).id;
+}
+
 // The rate each mode's stream arrives at: radiod's own presets
 // (ubersdr-radiod config/presets.conf, the only authority on it — ubersdr never
 // sends a rate). The wide IQ presets are left out: nothing that asks this wants

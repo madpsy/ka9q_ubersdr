@@ -30,7 +30,9 @@ import { BridgeError, ERR } from './protocol.js';
 import {
     normaliseConfigure, registerProvider, setProviderStatus, unregisterProvider,
 } from '../controls/radioProviders.js';
-import { registerSurface, setSurfaceStatus, unregisterSurface } from '../controls/surfaces.js';
+import {
+    getProvidedSurface, registerSurface, setSurfaceIQ, setSurfaceStatus, unregisterSurface,
+} from '../controls/surfaces.js';
 import {
     MAX_FREQ, MIN_FREQ, MODES, MODE_BY_ID, SQUELCH_MAX, SQUELCH_MIN,
     bandwidthLimits, squelchEnabled,
@@ -96,6 +98,48 @@ function checkPassband(mode, low, high) {
     if (low >= high) throw new BridgeError(ERR.BAD_ARGS, `low ${low} must be below high ${high}`);
     inRange(low, limits.min, limits.max, 'low');
     inRange(high, limits.min, limits.max, 'high');
+}
+
+/**
+ * A surface's client asking for a wide IQ preset — a TCI client's `iq_start`.
+ *
+ *   id      the surface, which must be registered
+ *   seq     the surface's own number for the request, handed back with every
+ *           answer so it can tell a stale one from the current one
+ *   asked   the preset its client's rate names ('iq192'), or null to withdraw
+ *           a request whose dialog may still be on screen
+ *
+ * Replies `{ seq, outcome, mode }` straight away. When the outcome is `asking`
+ * the operator has been shown the IQ dialog, and the real answer arrives later
+ * as `iq` on the `sdrcontrol` topic, with the same `seq`.
+ *
+ * Whether to ask at all is the operator's setting, read here from the page's
+ * own store and never from the arguments: the surface must be the one chosen in
+ * SDR Control, and only its `autoIQ` switch lets it skip the dialog. Anything
+ * that can send a command cannot simply say it was allowed to.
+ */
+function surfaceIQRequest(args, ctx) {
+    const id = String(args.id || '');
+    const surface = getProvidedSurface(id);
+    if (!surface) throw new BridgeError(ERR.BAD_ARGS, `no surface "${id}"`);
+    const seq = Number(args.seq);
+    if (!Number.isFinite(seq)) throw new BridgeError(ERR.BAD_ARGS, 'seq must be a number');
+    if (!ctx.actions || typeof ctx.actions.externalIQ !== 'function') {
+        throw new BridgeError(ERR.UNSUPPORTED, 'this page cannot switch to IQ for a surface');
+    }
+    const asked = args.asked === undefined || args.asked === null || args.asked === ''
+        ? null : String(args.asked);
+    const settings = ctx.surfaceSettings ? ctx.surfaceSettings(id) : null;
+    // A surface the operator has not chosen has no business changing the mode.
+    // Withdrawing is always allowed: it only ever takes a dialog away.
+    if (asked && !(settings && settings.chosen)) return { seq, outcome: 'refused', mode: null };
+    const result = ctx.actions.externalIQ({
+        asked,
+        source: surface.label,
+        auto: !!(settings && settings.config && settings.config.autoIQ === true),
+        onSettle: (outcome, mode) => setSurfaceIQ(id, { seq, outcome, mode }),
+    }) || {};
+    return { seq, outcome: String(result.outcome || 'refused'), mode: result.mode || null };
 }
 
 // --- the commands -----------------------------------------------------------
@@ -439,9 +483,14 @@ export const COMMANDS = {
      * A surface asking for `audio: true` is saying it needs the receiver's
      * sound as well as its controls; see the `audio` command for how it gets
      * it, which is not through this channel.
+     *
+     *   { action: 'iq', id, seq, asked }         (1.9) its client wants IQ
+     *
+     * See surfaceIQRequest below.
      */
     surface(args, ctx) {
         const action = String(args.action || '');
+        if (action === 'iq') return surfaceIQRequest(args, ctx);
         try {
             if (action === 'register') return registerSurface(args.surface);
             if (action === 'unregister') {
@@ -452,7 +501,7 @@ export const COMMANDS = {
         } catch (err) {
             throw new BridgeError(ERR.BAD_ARGS, err.message);
         }
-        throw new BridgeError(ERR.BAD_ARGS, 'action must be register, unregister or status');
+        throw new BridgeError(ERR.BAD_ARGS, 'action must be register, unregister, status or iq');
     },
 
     /**

@@ -49,6 +49,7 @@ import { readShareUrl, takeUrlView } from '../lib/share.js';
 import { shouldWake } from '../lib/wake.js';
 import { setFeedsAllowed } from '../lib/serverFeeds.js';
 import { announceLock, refusedByLock } from '../lib/tuneLock.js';
+import { decideSurfaceIQ } from '../lib/iqRequest.js';
 import { failureMessage } from '../lib/connectFailure.js';
 import { clearEventLog, logEvent } from '../lib/eventLog.js';
 import { addServerTimeSample } from './serverClock.js';
@@ -1306,10 +1307,27 @@ export function RadioProvider({ children }) {
             return true;
         };
 
+        // Whatever was waiting on the dialog is told how it ended. Only a
+        // request from outside the page (externalIQ, below) is listening; one
+        // from a button is simply dropped, as it always was.
+        const settleIQ = (p, outcome, mode = null) => {
+            if (p && typeof p.onSettle === 'function') {
+                try { p.onSettle(outcome, mode); } catch (e) { /* not ours to fix */ }
+            }
+        };
+
+        // One dialog at a time: a second request replaces the first, and the
+        // first is told it was overtaken rather than left waiting for ever.
+        const showIQPrompt = (pending, prompt) => {
+            const prev = pendingIQ.current;
+            pendingIQ.current = pending;
+            setIqPrompt(prompt);
+            if (prev && prev !== pending) settleIQ(prev, 'superseded');
+        };
+
         const gateIQ = (pending) => {
             if (!isIQ(pending.mode) || isIQ(tuningRef.current.mode)) return false;
-            pendingIQ.current = pending;
-            setIqPrompt({ mode: pending.mode });
+            showIQPrompt(pending, { mode: pending.mode });
             return true;
         };
 
@@ -1471,14 +1489,74 @@ export function RadioProvider({ children }) {
                 const p = pendingIQ.current;
                 pendingIQ.current = null;
                 setIqPrompt(null);
-                if (!p) return;
+                if (!p || p.kind === 'notice') return;
+                // The lock may have gone on while the dialog was up.
+                if (refuseTuning()) { settleIQ(p, 'locked'); return; }
                 if (p.kind === 'tune') commitTune(p.req);
                 else commitMode(p.mode);
+                settleIQ(p, 'switched', p.mode);
             },
 
             cancelIQ() {
+                const p = pendingIQ.current;
                 pendingIQ.current = null;
                 setIqPrompt(null);
+                settleIQ(p, 'declined');
+            },
+
+            /**
+             * Something outside the page — a TCI client, through the desktop
+             * client's surface — asking for a wide IQ preset.
+             *
+             *   asked    the preset its rate names ('iq192'), or null to
+             *            withdraw an earlier request whose dialog may still be up
+             *   source   who is asking, in words, for the dialog
+             *   auto     the operator has said this source may switch without
+             *            being asked; it still is asked to accept a different
+             *            width from the one requested
+             *   onSettle (outcome, mode) for an answer that comes later
+             *
+             * Returns `{ outcome, mode }` at once: `switched`, `active`,
+             * `asking` (onSettle will give the real answer), `refused` (nothing
+             * wide is allowed — the operator is shown why), `locked`,
+             * `withdrawn`. Every rule the buttons obey holds here too: the
+             * tuning lock, and only what this session is allowed.
+             */
+            externalIQ({ asked, source, auto, onSettle } = {}) {
+                const owner = source || 'external';
+                if (!asked) {
+                    const p = pendingIQ.current;
+                    if (p && p.source === owner) {
+                        pendingIQ.current = null;
+                        setIqPrompt(null);
+                    }
+                    return { outcome: 'withdrawn', mode: null };
+                }
+                const d = decideSurfaceIQ({
+                    asked,
+                    source: owner,
+                    allowed: allowedIQRef.current,
+                    current: tuningRef.current.mode,
+                    auto,
+                    locked: lockedRef.current,
+                });
+                // The lock says so itself, as it does for every refused tune.
+                if (d.outcome === 'locked') refusedByLock();
+                if (d.outcome === 'switched') commitMode(d.mode);
+                if (d.prompt) {
+                    // A refusal is a notice: nothing waits on it, the client
+                    // having been answered already. Shown rather than only
+                    // logged, because the operator is looking at a program
+                    // that just asked for something and is getting nothing,
+                    // and this is where they will look to find out why.
+                    showIQPrompt(
+                        d.outcome === 'refused'
+                            ? { kind: 'notice', source: owner }
+                            : { kind: 'mode', mode: d.mode, source: owner, onSettle },
+                        d.prompt,
+                    );
+                }
+                return { outcome: d.outcome, mode: d.mode };
             },
 
             // Frequency, mode and passband in one tune. The v1 popup pages set

@@ -467,7 +467,8 @@ function startRadio(client) {
 const SURFACE = {
     id: 'tci',
     label: 'TCI',
-    description: 'Offers this receiver over TCI — point JTDX, WSJT-X or a logger at it.',
+    description: 'Offers this receiver over TCI — point JTDX, WSJT-X, SDC or a logger at it. '
+        + 'Audio for decoders; IQ for panoramas and skimmers.',
     fields: [
         // Loopback by default. This hands out the receiver's audio and lets
         // whoever connects retune it; 0.0.0.0 opens that to the network, and
@@ -484,6 +485,33 @@ const SURFACE = {
     audio: true,
 };
 
+// Off by default. A TCI client asking for IQ changes the receiver's mode, its
+// speakers and what it costs whoever runs it, so unless the operator says
+// otherwise each request goes through the same "Use IQ mode?" confirmation as
+// any other route into IQ. Ticked, a client may switch on its own — but only to
+// the width it asked for; anything narrower is still put to the operator.
+const AUTO_IQ_FIELD = {
+    key: 'autoIQ',
+    label: 'Let clients switch to IQ',
+    type: 'toggle',
+    default: false,
+    hint: 'A TCI client asking for IQ (SDC, CW Skimmer) switches the receiver without the '
+        + 'confirmation. A narrower width than it asked for is still put to you first.',
+};
+
+/**
+ * The descriptor to register, for the page that is there.
+ *
+ * The switch only for a page that says it can act on it (the `surfaceiq`
+ * capability, API 1.9). An older page would render an unknown field type as a
+ * text box with "false" in it, and has no `iq` action to honour it with — so
+ * there it is not offered, and an IQ request is simply answered with no.
+ */
+function surfaceFor(info) {
+    const caps = (info && Array.isArray(info.capabilities)) ? info.capabilities : [];
+    return caps.includes('surfaceiq') ? { ...SURFACE, fields: [...SURFACE.fields, AUTO_IQ_FIELD] } : SURFACE;
+}
+
 // The key the page tags a handed-over audio port with. The string is
 // static/v2/src/controls/surfaces.js's `EVENT_AUDIO_PORT`; it cannot be
 // imported here, because that is an ES module in the page's bundle and this is
@@ -493,11 +521,21 @@ const EVENT_AUDIO_PORT = 'ubersdr.audio-port';
 let sc = null;              // the panel's settings for this surface
 let surfaceTarget = null;   // where the server should be listening, or null
 let audioOpen = false;      // whether the page is currently tapping audio for us
+// The wide IQ modes this session may use, from the `session` topic. Passed to
+// the server so it can answer `iq_samplerate` with the truth straight away.
+let allowedIQModes = null;
+// The last IQ answer passed on, so the same one arriving again on the topic is
+// not sent twice.
+let lastIQResult = null;
 
 /** SDR Control's settings changed, or arrived for the first time. */
 function onSdrControl(next) {
     if (!next) return;
     sc = next;
+    // An answer to an IQ request that came later than the command's reply — the
+    // operator answering the dialog. Passed on whether or not anything else
+    // here changed.
+    if (next.iq) forwardIQResult(next.iq);
     const shouldRun = next.surface === SURFACE.id && next.running;
     const config = next.config || {};
     // Keyed on where it should listen, for the same reason the radio link is:
@@ -531,7 +569,33 @@ function stopSurface() {
 /** The receiver's dial, onto the surface. */
 function pushToSurface() {
     if (!surfaceTarget || !tuning) return;
-    ipcRenderer.send('surface:update', { frequency: tuning.frequency, mode: tuning.mode });
+    ipcRenderer.send('surface:update', {
+        frequency: tuning.frequency,
+        mode: tuning.mode,
+        ...(allowedIQModes ? { allowedIQModes } : {}),
+    });
+}
+
+/** The session changed — in particular, what IQ it may use. */
+function onSession(session) {
+    if (!session || !Array.isArray(session.allowedIQModes)) return;
+    const next = session.allowedIQModes.filter((m) => typeof m === 'string');
+    if (allowedIQModes && next.join() === allowedIQModes.join()) return;
+    allowedIQModes = next;
+    if (surfaceTarget) ipcRenderer.send('surface:update', { allowedIQModes });
+}
+
+/** An IQ answer, onto the server — once per distinct answer. */
+function forwardIQResult(result) {
+    if (!result || typeof result.seq !== 'number') return;
+    const key = `${result.seq}:${result.outcome}:${result.mode || ''}`;
+    if (key === lastIQResult) return;
+    lastIQResult = key;
+    ipcRenderer.send('surface:iq-result', {
+        seq: result.seq,
+        outcome: String(result.outcome || ''),
+        mode: result.mode || null,
+    });
 }
 
 /**
@@ -566,6 +630,18 @@ function startSurface(client) {
     // receiver, and nothing here should be second-guessing what it can do.
     ipcRenderer.on('surface:control', (_event, patch) => {
         if (patch && (patch.frequency != null || patch.mode)) command('tune', patch);
+    });
+
+    // A TCI client asking for IQ (or withdrawing the ask, `asked: null`). The
+    // page decides and answers; anything that stops it answering at all — an
+    // older page without the action, a page mid-reload — is a "no", so the
+    // client is told IQ is not coming rather than left waiting for it.
+    ipcRenderer.on('surface:iq', (_event, req) => {
+        if (!req || typeof req.seq !== 'number') return;
+        if (!bridge) { forwardIQResult({ seq: req.seq, outcome: 'unavailable' }); return; }
+        bridge.command('surface', { action: 'iq', id: SURFACE.id, seq: req.seq, asked: req.asked || null })
+            .then((r) => forwardIQResult({ ...(r || {}), seq: req.seq }))
+            .catch(() => forwardIQResult({ seq: req.seq, outcome: 'unavailable' }));
     });
 
     ipcRenderer.on('surface:status', (_event, status) => {
@@ -702,9 +778,10 @@ function startLayoutBridge() {
     // already up before this ran. Its rejection is not interesting: the
     // announce is the answer, and it may simply arrive later.
     const resubscribe = () => {
-        client.subscribe(['layout', 'radiocontrol', 'sdrcontrol', 'tuning'])
+        client.subscribe(['layout', 'radiocontrol', 'sdrcontrol', 'tuning', 'session'])
             .then((state) => {
                 push(state && state.layout);
+                onSession(state && state.session);
                 // The reply carries a snapshot of each topic. Seeding the dial
                 // from it matters: the topic only emits on a *change*, so
                 // without this the receiver's current frequency and mode are
@@ -729,7 +806,7 @@ function startLayoutBridge() {
                 // connected client mid-stream. So the settings are simply
                 // re-applied, and `onSdrControl` no-ops when nothing moved. A
                 // real reload runs this preload afresh, with nothing to keep.
-                client.command('surface', { action: 'register', surface: SURFACE })
+                client.command('surface', { action: 'register', surface: surfaceFor(client.describe()) })
                     .then(() => {
                         onSdrControl(state && state.sdrcontrol);
                         // The registry the status was reported into is a new
@@ -746,6 +823,7 @@ function startLayoutBridge() {
     client.on('radiocontrol', onRadioControl);
     client.on('sdrcontrol', onSdrControl);
     client.on('tuning', onTuning);
+    client.on('session', onSession);
     client.hello().catch(() => { /* not up yet — its announce will arrive */ });
 
     startRadio(client);

@@ -239,6 +239,11 @@ export function sessionSnapshot(src) {
         maxSec: num(s.maxSec),
         idleSec: num(s.idleSec),
         startedAt: num(s.startedAt),
+        // (1.9) The wide IQ presets this session may use — the server's
+        // allowed_iq_modes. Plain `iq` is always available and never listed.
+        allowedIQModes: Array.isArray(src.allowedIQModes)
+            ? src.allowedIQModes.filter((m) => typeof m === 'string')
+            : [],
     };
 }
 
@@ -376,6 +381,9 @@ export function sdrControlSnapshot(src) {
         // surface somebody else is hosting.
         running: external,
         config: (external && cfg.surfaces && cfg.surfaces[surface]) || {},
+        // (1.9) The page's later answer to the surface's IQ request — see the
+        // `surface` command's `iq` action. null until there is one.
+        iq: (external && src.surfaceIQ) || null,
     };
 }
 

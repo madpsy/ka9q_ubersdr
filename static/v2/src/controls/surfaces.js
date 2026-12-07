@@ -23,8 +23,18 @@ export const EVENT_AUDIO_PORT = 'ubersdr.audio-port';
 // separate commands.
 export const EVENT_SPECTRUM_PORT = 'ubersdr.spectrum-port';
 
+// What a surface's fields may be: the typed-in ones, and (since API 1.9) a
+// switch — a setting that is on or off is a switch, not a text box with
+// "true" in it.
+export const SURFACE_FIELD_TYPES = [...INPUT_FIELD_TYPES, 'toggle'];
+
 const surfaces = new Map();    // id -> descriptor
 const status = new Map();      // id -> last reported state
+// id -> the page's last answer to that surface's IQ request, `{ seq, outcome,
+// mode }`. The immediate answer goes back as the command's reply; this is for
+// the one that comes later, when the operator answers the dialog, and it
+// travels on the `sdrcontrol` topic.
+const iqAnswers = new Map();
 const listeners = new Set();
 
 // The same field vocabulary the radio transports use, imported rather than
@@ -70,13 +80,19 @@ export function normaliseSurface(raw) {
     const fields = (Array.isArray(raw.fields) ? raw.fields : []).slice(0, 8).map((f) => {
         const key = String((f && f.key) || '').trim();
         if (!/^[a-z][a-z0-9_]{0,31}$/i.test(key)) throw new Error(`bad field key "${key}"`);
-        const type = INPUT_FIELD_TYPES.includes(f.type) ? f.type : 'text';
+        const type = SURFACE_FIELD_TYPES.includes(f.type) ? f.type : 'text';
+        let def = f.default === undefined ? (type === 'number' ? 0 : '') : f.default;
+        // A switch is on or off and nothing else, whatever was sent.
+        if (type === 'toggle') def = f.default === true;
         return {
             key,
             label: String(f.label || key).slice(0, 40),
             type,
             placeholder: f.placeholder === undefined ? '' : String(f.placeholder).slice(0, 40),
-            default: f.default === undefined ? (type === 'number' ? 0 : '') : f.default,
+            // (1.9) What turning a switch on actually does, shown on hover — a
+            // label has room for a few words and this needs a sentence.
+            hint: f.hint === undefined ? '' : String(f.hint).slice(0, 160),
+            default: def,
         };
     });
     return {
@@ -105,6 +121,7 @@ export function unregisterSurface(id) {
     const key = String(id || '');
     const had = surfaces.delete(key);
     status.delete(key);
+    iqAnswers.delete(key);
     if (had) emit();
     return had;
 }
@@ -125,6 +142,28 @@ export function setSurfaceStatus(id, next) {
     return merged;
 }
 
+/**
+ * The page's answer to a surface's IQ request, once it has one. Emitted, so the
+ * `sdrcontrol` topic carries it to whoever asked.
+ */
+export function setSurfaceIQ(id, answer) {
+    const key = String(id || '');
+    if (!surfaces.has(key)) return null;
+    const next = {
+        seq: Number(answer && answer.seq) || 0,
+        outcome: String((answer && answer.outcome) || ''),
+        mode: (answer && answer.mode) || null,
+    };
+    iqAnswers.set(key, next);
+    emit();
+    return next;
+}
+
+/** The last IQ answer for a surface, or null. */
+export function surfaceIQ(id) {
+    return iqAnswers.get(String(id || '')) || null;
+}
+
 export function onSurfaces(fn) {
     listeners.add(fn);
     return () => listeners.delete(fn);
@@ -135,5 +174,6 @@ export function onSurfaces(fn) {
 export function resetSurfaces() {
     surfaces.clear();
     status.clear();
+    iqAnswers.clear();
     emit();
 }

@@ -174,7 +174,15 @@ export default function SDRControlPanel({ minimal }) {
                     {provided.description && (
                         <div className="note note--tight">{provided.description}</div>
                     )}
-                    {provided.fields.map((f) => (
+                    {provided.fields.map((f) => (f.type === 'toggle' ? (
+                        <Field key={f.key} label={f.label} inline>
+                            <Switch
+                                checked={(((cfg.surfaces || {})[surface] || {})[f.key] ?? f.default) === true}
+                                onChange={(v) => setField(f, v)}
+                                title={f.hint || undefined}
+                            />
+                        </Field>
+                    ) : (
                         <Field key={f.key} label={f.label}>
                             <input
                                 className="input"
@@ -184,7 +192,7 @@ export default function SDRControlPanel({ minimal }) {
                                 onChange={(e) => setField(f, f.type === 'number' ? Number(e.target.value) : e.target.value)}
                             />
                         </Field>
-                    ))}
+                    )))}
                     <div className="note note--tight">
                         {provided.status.error
                             ? provided.status.error

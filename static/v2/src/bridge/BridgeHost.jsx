@@ -38,7 +38,8 @@ import { COMMAND_NAMES, runCommand } from './commands.js';
 import { describePage, snapshotFor } from './snapshots.js';
 import { bridgeSettings, onBridgeSettings, setBridgeAttached } from './settings.js';
 import { controlState, onControlState, updateControlState } from '../controls/mappings.js';
-import { EVENT_AUDIO_PORT, EVENT_SPECTRUM_PORT } from '../controls/surfaces.js';
+import { EVENT_AUDIO_PORT, EVENT_SPECTRUM_PORT, onSurfaces, surfaceIQ } from '../controls/surfaces.js';
+import { createBlockJoiner } from '../lib/audioBlocks.js';
 
 // The meters are a mutable ref written by the audio path rather than React
 // state — see RadioContext — so the signal topic is sampled rather than
@@ -126,8 +127,8 @@ function groupIconMarkup(group) {
  * structured-cloned, and a MessagePort is not cloneable. The message is tagged
  * so the client knows it is the answer to what it asked for.
  *
- * Frames go out as one interleaved Float32Array per callback, transferred
- * rather than copied. Taken ahead of volume, mute and ducking on purpose: see
+ * Frames go out as interleaved Float32Arrays of at least 20 ms each, cloned
+ * rather than transferred (see below). Taken ahead of volume, mute and ducking on purpose: see
  * radio/audio-player.js.
  */
 let audioTap = null;
@@ -139,18 +140,12 @@ function openAudioPort(player, id, deliver) {
     }
 
     const channel = new MessageChannel();
-    audioTap = player.onAudio((planes, frames, sampleRate) => {
-        // Interleaved, because that is what everything downstream of here
-        // expects — TCI's frames are L,R,L,R — and mono is sent as two equal
-        // channels rather than as half a stereo frame.
-        const channels = planes.length;
-        const out = new Float32Array(frames * 2);
-        const left = planes[0];
-        const right = channels > 1 ? planes[1] : planes[0];
-        for (let i = 0; i < frames; i++) {
-            out[i * 2] = left[i];
-            out[i * 2 + 1] = right[i];
-        }
+    // Interleaved, because that is what everything downstream of here expects
+    // — TCI's frames are L,R,L,R — and joined into blocks of at least 20 ms,
+    // because the wide IQ presets arrive in packets a tenth of that and a
+    // message per packet is the overhead of the trip paid hundreds of times a
+    // second. See lib/audioBlocks.js.
+    const joiner = createBlockJoiner((out, frames, sampleRate) => {
         // Sent without a transfer list, deliberately.
         //
         // Transferring the buffer is the obvious thing — it is freshly
@@ -163,6 +158,7 @@ function openAudioPort(player, id, deliver) {
         // it ends up.
         channel.port1.postMessage({ sampleRate, frames, pcm: out.buffer });
     });
+    audioTap = player.onAudio((planes, frames, sampleRate) => joiner.push(planes, frames, sampleRate));
 
     // How the far end is handed its port, and why it is a parameter.
     //
@@ -366,6 +362,10 @@ export default function BridgeHost() {
     const capabilities = useMemo(() => [
         ...COMMAND_NAMES,
         'functions',
+        // A surface's client may ask for IQ, and a surface may have switches.
+        // Named so the desktop client can offer its "let clients switch to IQ"
+        // switch only to a page that will act on it.
+        'surfaceiq',
         ...(hw && hw.rotator ? ['rotator'] : []),
         ...(hw && hw.antenna ? ['antenna'] : []),
     ], [hw]);
@@ -397,6 +397,16 @@ export default function BridgeHost() {
             ...live.current.ctx,
             layout: live.current.layout,
             setRadioControl,
+            // What the operator has set for a surface in SDR Control: whether
+            // it is the one chosen, and its fields. Read from the page's own
+            // store so a surface cannot vouch for itself — see the `iq` action.
+            surfaceSettings: (id) => {
+                const cfg = live.current.controls || {};
+                return {
+                    chosen: cfg.surface === id,
+                    config: ((cfg.surfaces || {})[id]) || {},
+                };
+            },
             // The player is the receiver's, not this module's — see
             // RadioContext, which owns it for the life of the page.
             // `extra` is how a caller says where its port should go. Absent
@@ -529,8 +539,9 @@ export default function BridgeHost() {
         [host, audio, squelch]);
     useEffect(() => { publishAll('spectrum', snapshotFor('spectrum', sources(live.current))); },
         [host, view, followTuning]);
+    const { allowedIQModes } = radio;
     useEffect(() => { publishAll('session', snapshotFor('session', sources(live.current))); },
-        [host, session, running, serverInfo]);
+        [host, session, running, serverInfo, allowedIQModes]);
 
     // The title is derived from the tuning (see App's PageTitle), so this fires
     // with it rather than needing a MutationObserver of its own.
@@ -547,6 +558,11 @@ export default function BridgeHost() {
     useEffect(() => { publishAll('sdrcontrol', snapshotFor('sdrcontrol', sources(live.current))); },
         // eslint-disable-next-line react-hooks/exhaustive-deps
         [host, controls]);
+    // And again when a surface's IQ request is answered, which is not a change
+    // to the settings but rides the same topic to whoever asked.
+    useEffect(() => onSurfaces(() => {
+        publishAll('sdrcontrol', snapshotFor('sdrcontrol', sources(live.current)));
+    }), [host]);   // eslint-disable-line react-hooks/exhaustive-deps
 
     useEffect(() => { publishAll('page', snapshotFor('page', sources(live.current))); },
         [host, tuning, serverInfo]);
@@ -592,6 +608,8 @@ function sources(l) {
         locked: r.locked,
         running: r.running,
         session: r.session,
+        allowedIQModes: r.allowedIQModes,
+        surfaceIQ: surfaceIQ(l.controls && l.controls.surface),
         sessionId: getSessionId(),
         receiverId: r.serverInfo ? r.serverInfo.public_uuid : null,
         serverInfo: r.serverInfo,

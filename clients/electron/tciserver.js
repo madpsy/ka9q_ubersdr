@@ -39,9 +39,35 @@
 //
 // ── IQ ─────────────────────────────────────────────────────────────────────
 //
-// Not offered. `iq_start` would mean handing over the raw complex stream, which
-// this client never receives — the page has demodulated audio and a spectrum,
-// not baseband. `iq_samplerate` is answered because the handshake declares one.
+// What SDC, ExpertSDR's own panorama clients and CW Skimmer's TCI front end
+// actually want: the raw complex baseband, which they draw and decode
+// themselves. The receiver has it already — the wide IQ presets (iq48 … iq384)
+// stream exactly TCI's four IQ rates — so `iq_start` is a mode change on the
+// page, and the samples come down the same audio tap with I on the left and Q
+// on the right.
+//
+//     iq_samplerate:<hz>   picks the width; answered with the rate the client
+//                          will really get, which is the widest this session
+//                          is allowed that is no wider than it asked for
+//     iq_start:0           acknowledged at once; the page then switches (or
+//                          asks the operator first — see below), and frames
+//                          flow from the moment the receiver is in IQ
+//     iq_stop:0            the receiver goes back to the mode it came from
+//
+// TCI has no way to refuse anything: every command is answered with the state
+// as it now stands. So a narrower rate is said with `iq_samplerate`, and a
+// refusal — nothing wide allowed, or the operator saying no — with `iq_stop`.
+// Every IQ frame's header carries its rate as well, and the first frame at a
+// new rate is preceded by `iq_samplerate`, so a client is never left guessing.
+//
+// The page decides. It knows what this session is allowed, it owns the
+// confirmation every route into IQ goes through, and the operator can tick a
+// box to let TCI clients switch without being asked. All this server does is
+// ask, and believe what the receiver then does.
+//
+// Receiver 0 only, as with everything else here. While the receiver is in a
+// wide IQ mode there is no demodulated audio to give, so `audio_start` sends
+// nothing until it leaves.
 
 const { createWsServer } = require('./wsserver.js');
 
@@ -61,6 +87,57 @@ const AUDIO_RATE = 48000;
 // thirds of a second at 48 kHz stereo float32 — long enough to ride out a
 // scheduler hiccup, short enough that what does arrive is not minutes stale.
 const BACKLOG_BYTES = 256 * 1024;
+
+// The same allowance for IQ, in time rather than bytes: half a second of
+// whatever rate is flowing. A fixed 256 KB is a sixth of a second at 192 kHz,
+// which a busy machine eats in one scheduling hiccup, and dropping whole frames
+// from a panorama is a visible stripe.
+const IQ_BACKLOG_SEC = 0.5;
+
+// TCI's IQ rates, which are also the receiver's wide IQ presets one for one.
+const IQ_RATES = [48000, 96000, 192000, 384000];
+
+// How long a burst of IQ commands is given to settle before the page is asked.
+// Clients send `iq_samplerate` and `iq_start` back to back, in either order and
+// not always in one frame, and asking after each would be two mode changes —
+// or two dialogs — for one request.
+const IQ_SETTLE_MS = 150;
+
+// IQ requests are numbered across every server this process ever runs, not per
+// server. Switching the surface off and on makes a new server, and an answer
+// still on its way to the old one — on the page's topic, say — must not be
+// mistaken for the answer to the new one's first question.
+let iqRequests = 0;
+const nextIQSeq = () => { iqRequests += 1; return iqRequests; };
+
+/** The wide IQ preset for a TCI rate, or null. */
+function iqModeFor(rate) {
+    return IQ_RATES.includes(rate) ? `iq${rate / 1000}` : null;
+}
+
+/** The rate of a wide IQ preset, or null for anything else (plain `iq` included). */
+function iqRateOf(mode) {
+    const m = /^iq(48|96|192|384)$/.exec(String(mode || ''));
+    return m ? Number(m[1]) * 1000 : null;
+}
+
+/**
+ * The rate a client asking for `rate` will be given, from the wide IQ modes
+ * this session may use.
+ *
+ * The widest allowed that is no wider than asked — a client asking for 192 kHz
+ * on a receiver that offers 96 gets 96 — and failing that the narrowest one
+ * offered at all. null when nothing wide is allowed. The page applies the same
+ * rule (radio/constants.js grantWideIQ) and has the last word; this copy is so
+ * `iq_samplerate` can be answered at once rather than after a round trip.
+ */
+function grantIQRate(rate, allowedModes) {
+    const offered = (Array.isArray(allowedModes) ? allowedModes : [])
+        .map(iqRateOf).filter(Boolean).sort((a, b) => a - b);
+    if (!offered.length) return null;
+    const fits = offered.filter((r) => r <= rate);
+    return fits.length ? fits[fits.length - 1] : offered[0];
+}
 
 // Modulations, as TCI names them, in each direction.
 //
@@ -184,6 +261,27 @@ function audioHeader(receiver, sampleRate, floats) {
     return header;                         // 28..63 stay zero — reserved[9]
 }
 
+/**
+ * The same header in front of an IQ frame.
+ *
+ * Type 0 is IqStream. `length` counts floats again — I and Q separately, so
+ * twice the number of complex samples. Offset 28 is `channels` in TCI 1.9 and
+ * later (reserved before it, so older clients ignore it) and is 2 for I and Q,
+ * as clients/python/tci_server.py has always sent and CW Skimmer accepts.
+ */
+function iqHeader(receiver, sampleRate, floats) {
+    const header = Buffer.alloc(64);
+    header.writeUInt32LE(receiver, 0);
+    header.writeUInt32LE(sampleRate, 4);
+    header.writeUInt32LE(3, 8);            // format: float32
+    header.writeUInt32LE(0, 12);           // codec: none
+    header.writeUInt32LE(0, 16);           // crc: unused
+    header.writeUInt32LE(floats, 20);
+    header.writeUInt32LE(0, 24);           // type: IqStream
+    header.writeUInt32LE(2, 28);           // channels: I and Q
+    return header;
+}
+
 /** Splits a frame into its commands. Same wire format as tci.js. */
 function parseFrame(text) {
     const out = [];
@@ -207,8 +305,13 @@ class TciServer {
      * `onControl` is how a client's command reaches the receiver: it is handed
      * `{ frequency }` or `{ mode }` in the page's own vocabulary, already
      * mapped out of TCI's. `onStatus` reports what to show in the panel.
+     *
+     * `onIQ` asks the page for IQ: it is handed `{ seq, asked }`, `asked` being
+     * the wide IQ mode the client's rate names, and the page's answer comes
+     * back through `iqResult` carrying the same `seq`. `defer` is the timer the
+     * settle delay runs on, `(fn, ms) => cancel`; a test passes its own.
      */
-    constructor({ port, host, deviceName, onControl, onStatus } = {}) {
+    constructor({ port, host, deviceName, onControl, onStatus, onIQ, defer } = {}) {
         this.port = Number(port) || DEFAULT_PORT;
         // Loopback by default. This hands out the receiver's audio and lets
         // whoever connects retune it, so it opens to the whole network only if
@@ -217,6 +320,11 @@ class TciServer {
         this.deviceName = deviceName || 'UberSDR';
         this.onControl = onControl || (() => {});
         this.onStatus = onStatus || (() => {});
+        this.onIQ = onIQ || (() => {});
+        this.defer = defer || ((fn, ms) => {
+            const timer = setTimeout(fn, ms);
+            return () => clearTimeout(timer);
+        });
 
         this.server = null;
         this.clients = new Set();
@@ -242,6 +350,25 @@ class TciServer {
         this.streaming = new Set();      // receivers with audio_start outstanding
         this.resampler = new Resampler(2);
         this.dropped = 0;                // audio frames skipped for a slow client
+
+        // The receiver's own mode, in the page's vocabulary (`usb`, `iq96`…),
+        // as last reported. `mode` above is what clients were told, and has no
+        // word for IQ; this is what decides whether a block is audio or IQ.
+        this.sdrMode = null;
+        // Where a client in IQ is listening. In IQ the receiver's frequency is
+        // the centre of the panorama and a click on a signal moves only this;
+        // outside IQ the two are the same thing.
+        this.vfoHz = null;
+
+        // --- IQ ---
+        this.iqRate = IQ_RATES[0];       // what clients last asked for
+        this.allowedIQ = null;           // wide IQ modes this session may use; null until the page says
+        this.iq = false;                 // iq_start outstanding on receiver 0
+        this.iqSeq = 0;                  // the request the page is answering; any other answer is ignored
+        this.iqCancel = null;            // the settle timer, while one runs
+        this.iqOwned = null;             // the IQ mode this server put the receiver in
+        this.modeBeforeIQ = null;        // what to put it back to
+        this.iqSentRate = null;          // the rate clients were last told frames come at
     }
 
     // --- lifecycle ----------------------------------------------------------
@@ -273,6 +400,9 @@ class TciServer {
     }
 
     stop() {
+        // Before the clients go, so the receiver is put back where it was:
+        // switching the surface off must not leave it streaming IQ to nobody.
+        this.endIQ({ tell: false });
         const server = this.server;
         this.server = null;
         for (const conn of Array.from(this.clients)) conn.close(1001, 'server stopping');
@@ -294,16 +424,26 @@ class TciServer {
     }
 
     status() {
+        // Said in the panel while it is happening, because it is the one thing
+        // a TCI client does that changes the receiver under the operator's
+        // hands — the mode, the speakers, the bandwidth.
+        const iqRate = this.iq ? iqRateOf(this.sdrMode) : null;
+        let detail = null;
+        if (this.server) {
+            detail = `listening on ${this.host}:${this.port}`;
+            if (iqRate) detail += ` · sending IQ at ${iqRate / 1000} kHz`;
+            else if (this.iq) detail += ' · IQ requested';
+        }
         return {
             running: !!this.server,
             clients: this.clients.size,
             error: this.error,
-            detail: this.server ? `listening on ${this.host}:${this.port}` : null,
-            // Whether anyone has actually asked for audio. Said out loud so the
-            // tap on the page's audio can be opened only while it is wanted —
-            // a server nobody is streaming from should cost the receiver
-            // nothing per block.
-            streaming: this.streaming.size > 0,
+            detail,
+            // Whether anyone has actually asked for audio or IQ. Said out loud
+            // so the tap on the page's audio can be opened only while it is
+            // wanted — a server nobody is streaming from should cost the
+            // receiver nothing per block. IQ comes down the same tap.
+            streaming: this.streaming.size > 0 || this.iq,
         };
     }
 
@@ -329,6 +469,9 @@ class TciServer {
             if (!this.clients.size) {
                 this.streaming.clear();
                 this.resampler.reset();
+                // And the receiver goes back to listening: a client that asked
+                // for IQ and then crashed must not leave it in IQ for ever.
+                this.endIQ({ tell: false });
             }
             this.report();
         };
@@ -375,12 +518,12 @@ class TciServer {
             'if_limits:-48000,48000;',
             `modulations_list:${MODULATIONS};`,
             `audio_samplerate:${AUDIO_RATE};`,
-            `iq_samplerate:${AUDIO_RATE};`,
+            `iq_samplerate:${this.reportedIQRate()};`,
         ];
         for (const rx of [0, 1]) {
             lines.push(`rx_enable:${rx},${rx === 0 ? 'true' : 'false'};`);
             lines.push(`dds:${rx},${this.frequency};`);
-            lines.push(`vfo:${rx},0,${this.frequency};`);
+            lines.push(`vfo:${rx},0,${rx === 0 ? this.listenHz() : this.frequency};`);
             lines.push(`vfo:${rx},1,${this.frequency};`);
             lines.push(`modulation:${rx},${this.mode};`);
             lines.push('split_enable:' + rx + ',false;');
@@ -413,13 +556,17 @@ class TciServer {
             case 'vfo':
                 // vfo:<rx>,<vfo>,<hz> to set; vfo:<rx>,<vfo> to ask.
                 if (args.length >= 3) this.tuneFromClient(rx, parseInt(args[1], 10), parseInt(args[2], 10));
-                else if (args.length >= 2) conn.text(`vfo:${rx},${args[1]},${this.frequency};`);
+                else if (args.length >= 2) {
+                    const hz = rx === 0 && parseInt(args[1], 10) === 0 ? this.listenHz() : this.frequency;
+                    conn.text(`vfo:${rx},${args[1]},${hz};`);
+                }
                 break;
             case 'dds':
-                // The panorama's centre. This receiver has no separate centre —
-                // it is tuned where it is listening — so the two move together,
-                // which is also how the Python server behaves.
-                if (args.length >= 2) this.tuneFromClient(rx, 0, parseInt(args[1], 10));
+                // The panorama's centre. Outside IQ this receiver has no
+                // separate centre — it is tuned where it is listening — so the
+                // two move together, which is also how the Python server
+                // behaves. In IQ it is the centre of what is being sent.
+                if (args.length >= 2) this.tuneCentre(rx, parseInt(args[1], 10));
                 else conn.text(`dds:${rx},${this.frequency};`);
                 break;
             case 'modulation':
@@ -466,11 +613,21 @@ class TciServer {
                 // client that waits for the echo from hanging.
                 this.broadcast(`${name};`);
                 break;
-            case 'iq_start':
-            case 'iq_stop':
             case 'iq_samplerate':
-                // Acknowledged, not implemented — see the note at the top.
-                if (name === 'iq_samplerate') this.broadcast(`iq_samplerate:${AUDIO_RATE};`);
+                // iq_samplerate:<hz> to set, bare to ask. Not per receiver:
+                // TCI has one IQ rate for the whole radio.
+                if (args.length >= 1 && args[0] !== '') this.setIQRate(parseInt(args[0], 10));
+                else conn.text(`iq_samplerate:${this.reportedIQRate()};`);
+                break;
+            case 'iq_start':
+                // The second receiver is declared disabled, and a disabled
+                // receiver streams nothing — said, rather than left hanging.
+                if (rx === 0) this.startIQ();
+                else conn.text(`iq_stop:${rx};`);
+                break;
+            case 'iq_stop':
+                if (rx === 0) this.endIQ({ tell: true });
+                else conn.text(`iq_stop:${rx};`);
                 break;
             default:
                 break;
@@ -483,12 +640,221 @@ class TciServer {
         // client reading it back gets what it wrote, but it never retunes
         // anything.
         if (vfo !== 0) { this.broadcast(`vfo:${rx},${vfo},${hz};`); return; }
-        if (hz === this.frequency) return;
+        // In IQ, a click on a signal inside the panorama is the client choosing
+        // where to listen within what it already has. Retuning for it would
+        // re-centre the stream and throw the whole panorama sideways under the
+        // operator's pointer, every click. So it is only echoed.
+        const span = this.iqActiveRate();
+        if (span && Math.abs(hz - this.frequency) <= span / 2) {
+            if (hz === this.listenHz()) return;
+            this.vfoHz = hz;
+            this.broadcast(`vfo:0,0,${hz};`);
+            return;
+        }
+        // Outside it, or not in IQ: a real retune, centred where it was asked.
+        const offset = this.vfoHz !== null && this.vfoHz !== hz;
+        this.vfoHz = null;
+        if (hz === this.frequency) {
+            if (offset) this.broadcast(`vfo:0,0,${hz};`);
+            return;
+        }
         this.frequency = hz;
         // Echoed to everyone including the sender, which is how TCI confirms.
         this.broadcast(`dds:0,${hz};`);
         this.broadcast(`vfo:0,0,${hz};`);
         this.onControl({ frequency: hz });
+    }
+
+    /** `dds` from a client: the centre moves, and the receiver with it. */
+    tuneCentre(rx, hz) {
+        if (rx !== 0 || !Number.isFinite(hz)) return;
+        if (!this.moveCentre(hz)) return;
+        this.onControl({ frequency: hz });
+    }
+
+    /**
+     * The receiver's frequency is now `hz`, whoever moved it. Tells clients,
+     * and says whether anything changed.
+     *
+     * The listening VFO stays put while it is still inside the IQ span — a
+     * panorama dragged a little keeps the signal the operator was on — and
+     * otherwise comes back to the centre, which is where it always is outside IQ.
+     */
+    moveCentre(hz) {
+        if (hz === this.frequency) return false;
+        this.frequency = hz;
+        this.broadcast(`dds:0,${hz};`);
+        const span = this.iqActiveRate();
+        if (!span || this.vfoHz === null || Math.abs(this.vfoHz - hz) > span / 2) {
+            this.vfoHz = null;
+            this.broadcast(`vfo:0,0,${hz};`);
+        }
+        return true;
+    }
+
+    /** Where receiver 0's VFO A is, as a client should be told it. */
+    listenHz() {
+        return this.vfoHz !== null ? this.vfoHz : this.frequency;
+    }
+
+    /** The IQ rate actually flowing to clients, or null when it is not. */
+    iqActiveRate() {
+        return this.iq ? iqRateOf(this.sdrMode) : null;
+    }
+
+    // --- IQ -------------------------------------------------------------------
+
+    /**
+     * The rate to tell a client it has, or will have: what it asked for, as
+     * this session would grant it. Before the page has said what is allowed
+     * there is nothing to narrow by, and the request is repeated back — the
+     * frames correct it if the page grants less.
+     */
+    reportedIQRate() {
+        const granted = this.allowedIQ ? grantIQRate(this.iqRate, this.allowedIQ) : null;
+        return granted || this.iqRate;
+    }
+
+    announceIQRate(rate) {
+        this.iqSentRate = rate;
+        this.broadcast(`iq_samplerate:${rate};`);
+    }
+
+    setIQRate(rate) {
+        // Not one of TCI's four: answered with what stands, which is the only
+        // "no" the protocol has.
+        if (!IQ_RATES.includes(rate)) { this.announceIQRate(this.reportedIQRate()); return; }
+        const changed = rate !== this.iqRate;
+        this.iqRate = rate;
+        this.announceIQRate(this.reportedIQRate());
+        // While streaming, a new rate is a new width to switch to.
+        if (this.iq && changed) this.askForIQ();
+    }
+
+    startIQ() {
+        if (!this.iq) {
+            this.iq = true;
+            this.iqSentRate = null;
+            this.vfoHz = null;
+            // Where to go back to afterwards — unless the receiver is in a wide
+            // IQ mode already, in which case the operator put it there and
+            // that is where it stays.
+            this.modeBeforeIQ = iqRateOf(this.sdrMode) ? null : this.sdrMode;
+            this.iqOwned = null;
+        }
+        // Acknowledged at once, as TCI does everything. The frames follow when
+        // the receiver is in IQ, which may be after the operator has answered
+        // a dialog; until then a client simply has nothing to draw yet.
+        this.broadcast('iq_start:0;');
+        this.askForIQ();
+        this.report();
+    }
+
+    /**
+     * Ask the page, once things have settled.
+     *
+     * The counter moves when the question is actually put, so an answer to an
+     * older one — a dialog dismissed just as the client asked for a new rate —
+     * is recognisably stale and ignored.
+     */
+    askForIQ() {
+        if (this.iqCancel) this.iqCancel();
+        this.iqCancel = this.defer(() => {
+            this.iqCancel = null;
+            if (!this.iq) return;
+            this.iqSeq = nextIQSeq();
+            try { this.onIQ({ seq: this.iqSeq, asked: iqModeFor(this.iqRate) }); } catch (e) { /* not ours */ }
+        }, IQ_SETTLE_MS);
+    }
+
+    /**
+     * The page's answer: `{ seq, outcome, mode }`.
+     *
+     *   switched   the receiver is going into `mode`, no questions asked
+     *   active     it is in `mode` already
+     *   asking     the operator has been asked; another answer will follow
+     *   declined   the operator said no
+     *   refused    nothing wide enough is allowed (the operator was shown why)
+     *   anything else — locked tuning, a page that could not be reached — is a
+     *   no as well
+     *
+     * A no while a wide IQ mode is already flowing keeps that one — the client
+     * asked to change width and was turned down, not to stop — and says the
+     * rate it is still getting. Otherwise IQ ends, and the client is told so.
+     */
+    iqResult(r) {
+        if (!r || r.seq !== this.iqSeq || this.iqCancel || !this.iq) return;
+        const outcome = String(r.outcome || '');
+        if (outcome === 'switched' || outcome === 'active') {
+            // Only a switch this asked for is this server's to undo later.
+            if (outcome === 'switched' && iqRateOf(r.mode)) this.iqOwned = r.mode;
+            this.report();
+            return;
+        }
+        if (outcome === 'asking') return;
+        const flowing = iqRateOf(this.sdrMode);
+        if (flowing) { this.announceIQRate(flowing); return; }
+        this.endIQ({ tell: true });
+    }
+
+    /**
+     * IQ is over: the client stopped it, went away, was refused, or the server
+     * is stopping. `tell` sends `iq_stop` to whoever is still connected.
+     *
+     * The receiver goes back to the mode it was in — but only if it is still in
+     * the one this put it in. An operator who has picked a mode since has
+     * picked it, and a receiver that was in IQ before any client asked stays
+     * there.
+     */
+    endIQ({ tell }) {
+        if (this.iqCancel) { this.iqCancel(); this.iqCancel = null; }
+        const was = this.iq;
+        this.iq = false;
+        if (!was) return;
+        // Any answer still on its way is to a question nobody is asking now —
+        // and a dialog still on screen is withdrawn, or confirming it later
+        // would put the receiver into IQ for nobody.
+        this.iqSeq = nextIQSeq();
+        try { this.onIQ({ seq: this.iqSeq, asked: null }); } catch (e) { /* not ours */ }
+        if (tell) this.broadcast('iq_stop:0;');
+        if (this.iqOwned && this.sdrMode === this.iqOwned && this.modeBeforeIQ) {
+            try { this.onControl({ mode: this.modeBeforeIQ }); } catch (e) { /* not ours */ }
+        }
+        if (tell && this.vfoHz !== null && this.vfoHz !== this.frequency) {
+            this.broadcast(`vfo:0,0,${this.frequency};`);
+        }
+        this.vfoHz = null;
+        this.iqOwned = null;
+        this.modeBeforeIQ = null;
+        this.iqSentRate = null;
+        this.report();
+    }
+
+    /** The receiver's mode moved from `was` to `now` (page names). */
+    onModeChanged(was, now) {
+        if (!this.iq) return;
+        const wasRate = iqRateOf(was);
+        const nowRate = iqRateOf(now);
+        if (wasRate && !nowRate) {
+            // Out of IQ, and not by this server — endIQ clears `iq` before it
+            // restores anything. The operator chose to listen: nothing to put
+            // back, and the client is told its IQ has stopped.
+            this.iqOwned = null;
+            this.endIQ({ tell: true });
+            return;
+        }
+        if (!nowRate) return;
+        if (!wasRate) {
+            // Into IQ while a client wants it: listening starts at the centre,
+            // and if the receiver was elsewhere before, this is the switch
+            // that was asked for — even if its answer has not arrived yet.
+            this.vfoHz = null;
+            if (this.modeBeforeIQ) this.iqOwned = now;
+        } else if (this.iqOwned) {
+            // From one width to another. Still this server's to undo.
+            this.iqOwned = now;
+        }
+        this.report();
     }
 
     modeFromClient(rx, mode) {
@@ -508,14 +874,18 @@ class TciServer {
      * keyed up. Only differences go out — a client is entitled to assume a
      * message means something moved.
      */
-    update({ frequency, mode, tx } = {}) {
-        if (Number.isFinite(frequency) && frequency !== this.frequency) {
-            this.frequency = frequency;
-            this.broadcast(`dds:0,${frequency};`);
-            this.broadcast(`vfo:0,0,${frequency};`);
+    update({ frequency, mode, tx, allowedIQModes } = {}) {
+        // First, so a mode arriving in the same update is judged against it.
+        if (Array.isArray(allowedIQModes)) {
+            this.allowedIQ = allowedIQModes.filter((m) => iqRateOf(m));
         }
+        if (Number.isFinite(frequency)) this.moveCentre(frequency);
         if (mode) {
-            const tciMode = TO_CLIENT[String(mode).toLowerCase()];
+            const sdrMode = String(mode).toLowerCase();
+            const was = this.sdrMode;
+            this.sdrMode = sdrMode;
+            if (sdrMode !== was) this.onModeChanged(was, sdrMode);
+            const tciMode = TO_CLIENT[sdrMode];
             // A receiver mode with no TCI name (the digital modes, spectrum)
             // leaves the client on the last one it was told, which is closer to
             // the truth than any substitute would be.
@@ -541,8 +911,13 @@ class TciServer {
      * the whole process's memory with it.
      */
     pushAudio(pcm, frames, sampleRate) {
-        if (!this.server || !this.clients.size || !this.streaming.has(0)) return false;
+        if (!this.server || !this.clients.size) return false;
         if (!frames || !Number.isFinite(sampleRate) || sampleRate <= 0) return false;
+        // In a wide IQ mode the tap carries I and Q, not sound: it goes to a
+        // client that asked for IQ, and to nobody as audio — resampled and
+        // played, it would be broadband noise in somebody's decoder.
+        if (iqRateOf(this.sdrMode)) return this.iq ? this.pushIQ(pcm, frames, sampleRate) : false;
+        if (!this.streaming.has(0)) return false;
 
         const resampled = this.resampler.process(pcm, frames, sampleRate, AUDIO_RATE);
         if (!resampled.length) return false;
@@ -560,9 +935,39 @@ class TciServer {
         }
         return sent;
     }
+
+    /**
+     * I and Q, interleaved, at the stream's own rate — not resampled: the rate
+     * is the panorama's width, and a client is told it rather than handed a
+     * different one.
+     *
+     * Blocks at a rate that is not an IQ rate are the tail of the mode the
+     * receiver just left and are dropped. A rate different from the last one
+     * announced is announced before its first frame, so a client that reads
+     * the rate from the text side rather than the header still sees the
+     * truth when the width changes.
+     */
+    pushIQ(pcm, frames, sampleRate) {
+        if (!IQ_RATES.includes(sampleRate)) return false;
+        const floats = Math.min(frames * 2, pcm.length);
+        if (!floats) return false;
+        if (sampleRate !== this.iqSentRate) this.announceIQRate(sampleRate);
+
+        const body = Buffer.from(pcm.buffer, pcm.byteOffset, floats * 4);
+        const frame = Buffer.concat([iqHeader(0, sampleRate, floats), body]);
+        const limit = Math.max(BACKLOG_BYTES, sampleRate * 2 * 4 * IQ_BACKLOG_SEC);
+
+        let sent = false;
+        for (const conn of Array.from(this.clients)) {
+            if (conn.socket.writableLength > limit) { this.dropped++; continue; }
+            conn.binary(frame);
+            sent = true;
+        }
+        return sent;
+    }
 }
 
 module.exports = {
-    TciServer, Resampler, audioHeader, parseFrame,
-    FROM_CLIENT, TO_CLIENT, AUDIO_RATE, DEFAULT_PORT,
+    TciServer, Resampler, audioHeader, iqHeader, parseFrame, grantIQRate, iqModeFor, iqRateOf,
+    FROM_CLIENT, TO_CLIENT, AUDIO_RATE, DEFAULT_PORT, IQ_RATES, IQ_SETTLE_MS,
 };

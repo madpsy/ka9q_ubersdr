@@ -10,7 +10,7 @@ client library), `BridgeHost.jsx` (the wiring). Tests: `test/bridge.test.js`,
 specification — if one has to change, the change is a breaking one.
 
 - Protocol (envelope) version: **1**
-- API version: **1.8**
+- API version: **1.9**
 
 ---
 
@@ -249,10 +249,15 @@ you want them.
 
 ### `session`
 ```jsonc
-{ "id": "…", "receiverId": "…", "running": true, "maxSec": 0, "idleSec": 300, "startedAt": 0 }
+{ "id": "…", "receiverId": "…", "running": true, "maxSec": 0, "idleSec": 300, "startedAt": 0,
+  "allowedIQModes": ["iq48", "iq96"] }
 ```
 `running` is v2's "audio is playing" — what the old extension read off an
 overlay's CSS class as `audioStarted`.
+
+*(Since 1.9)* `allowedIQModes` is the wide IQ presets this session may use —
+the server's `allowed_iq_modes`, all four when bypassed. Plain `iq` (±6 kHz) is
+always available and never listed. Empty until the server has answered.
 
 ### `page`
 ```jsonc
@@ -515,6 +520,53 @@ doing with `{action: 'status', id, running, clients, error}`.
 Surfaces are **mutually exclusive**, as the built-in two already are: more than
 one thing mapped to frequency fight each other.
 
+*(Since 1.9)* A field may be `type: 'toggle'` — a switch, whose value is `true`
+or `false` and whose `default` is `false` unless it is exactly `true`. Any field
+may carry a `hint` of up to 160 characters, shown on hover. A page older than
+1.9 renders a toggle as a text box; test for the `surfaceiq` capability before
+offering one.
+
+#### Asking for IQ *(since 1.9, capability `surfaceiq`)*
+
+A surface whose client wants the raw baseband — a TCI client's `iq_start` —
+asks the page to put the receiver into a wide IQ preset:
+
+```js
+const r = await client.command('surface', { action: 'iq', id: 'tci', seq: 7, asked: 'iq192' });
+// → { seq: 7, outcome: 'asking', mode: 'iq96' }
+```
+
+`seq` is yours: every answer carries it back, so you can tell a stale answer
+from the current one. `asked` is a wide preset (`iq48`, `iq96`, `iq192`,
+`iq384`), or `null` to withdraw an earlier request — which closes its dialog if
+it is still on screen.
+
+The page grants the widest preset this session allows that is no wider than
+asked, or failing that the narrowest one allowed. `outcome` is one of:
+
+| outcome | meaning |
+|---|---|
+| `switched` | the receiver is going into `mode` |
+| `active` | it is in `mode` already |
+| `asking` | the operator has been shown the IQ confirmation; the real answer follows |
+| `refused` | nothing wide is allowed (the operator is shown why), the surface is not the one chosen in SDR Control, or `asked` is not a wide preset |
+| `locked` | the tuning lock is on |
+| `withdrawn` | the reply to `asked: null` |
+
+The operator is asked first unless they have switched on the surface's
+`autoIQ` field — read from the page's own settings, never from the command —
+and even then a width other than the one asked for is put to them. An answer
+that comes after `asking` (`switched`, `declined`, `locked`, or `superseded` by
+another IQ dialog) arrives as `iq` on the `sdrcontrol` topic:
+
+```jsonc
+{ "surface": "tci", "running": true, "config": { … }, "iq": { "seq": 7, "outcome": "switched", "mode": "iq96" } }
+```
+
+Once in IQ the samples come down the `audio` port as usual, I on the left and Q
+on the right, at the preset's own rate. Putting the receiver back afterwards is
+an ordinary `tune` with the mode it was in before.
+
 ### Audio *(since 1.4)*
 
 Everything else here is control — a few bytes, rarely, as JSON on a CustomEvent.
@@ -555,6 +607,11 @@ does not mute this.
 **The sample rate is the receiver's, not 48 kHz.** It follows the mode — 12000
 for SSB, for instance — and is on every message, so read it rather than assume.
 A client that needs a fixed rate has to resample.
+
+**Each message is at least 20 ms long** *(since 1.9)*. The wide IQ presets
+arrive in packets of a couple of milliseconds, and these are joined before they
+are posted; every other mode's packets are 20 ms already and come as they are.
+No message mixes two rates.
 
 ### `spectrumdata` — the frames themselves *(since 1.6)*
 

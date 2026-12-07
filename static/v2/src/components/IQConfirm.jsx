@@ -15,16 +15,45 @@
 import React from '../react.js';
 import { useRadio } from '../radio/RadioContext.jsx';
 import { MODE_BY_ID } from '../radio/constants.js';
+import { offersOtherWidth, requestLine } from '../lib/iqRequest.js';
 import { Button, Modal } from './ui.jsx';
 
 export default function IQConfirm() {
     const { iqPrompt, actions } = useRadio();
     if (!iqPrompt) return null;
+
+    // Nothing to offer: said, with one way out. Closing it is all there is to
+    // do — the client has already been answered.
+    if (iqPrompt.refused) {
+        return (
+            <Modal onClose={actions.cancelIQ} label="IQ not available">
+                <div className="stack vibe">
+                    <h2 className="vibe__title">IQ not available</h2>
+                    <p className="vibe__text">{requestLine(iqPrompt)}</p>
+                    <p className="vibe__text">
+                        Wide IQ is up to whoever runs this receiver. Plain IQ (&plusmn;6 kHz) is
+                        always available from the Receiver panel, but is too narrow for a TCI
+                        panorama.
+                    </p>
+                    <div className="vibe__row">
+                        <Button size="sm" variant="primary" onClick={actions.cancelIQ}>
+                            OK
+                        </Button>
+                    </div>
+                </div>
+            </Modal>
+        );
+    }
+
     // The wide presets say their own width, and cost in proportion: plain IQ's
     // 12 kHz is the roughly-six-times figure below.
     const def = MODE_BY_ID[iqPrompt.mode] || MODE_BY_ID.iq;
     const spanKHz = (def.high - def.low) / 1000;
     const times = Math.round((6 * spanKHz) / 12);
+    // A TCI client asked for one width and this session allows another: the
+    // title and the button name what is actually on offer.
+    const narrower = offersOtherWidth(iqPrompt);
+    const line = requestLine(iqPrompt);
 
     return (
         <Modal onClose={actions.cancelIQ} label="Use IQ mode">
@@ -33,7 +62,8 @@ export default function IQConfirm() {
                     lossless dialog's button, and because bare prose in JSX
                     is indistinguishable from an identifier to test/unresolved.js
                     — which reads a capitalised Switch as the ui.jsx component. */}
-                <h2 className="vibe__title">Use IQ mode?</h2>
+                <h2 className="vibe__title">{narrower ? `Use ${def.label} instead?` : 'Use IQ mode?'}</h2>
+                {line && <p className="vibe__text"><strong>{line}</strong></p>}
                 <p className="vibe__text">
                     IQ sends the raw quadrature baseband &mdash; {spanKHz} kHz of RF as a
                     stereo pair, left I and right Q &mdash; rather than demodulated
@@ -59,7 +89,7 @@ export default function IQConfirm() {
                         Cancel
                     </Button>
                     <Button size="sm" variant="primary" onClick={actions.confirmIQ}>
-                        Use IQ
+                        {narrower ? `Use ${def.label}` : 'Use IQ'}
                     </Button>
                 </div>
             </div>

@@ -1292,6 +1292,13 @@ function setupIpc() {
                 if (!rec.win.isDestroyed()) rec.win.webContents.send('surface:control', patch);
             },
             onStatus: (status) => surfaceStatus(rec, status),
+            // A client asking for IQ, or withdrawing the request (`asked:
+            // null`). The page decides — what this session is allowed, and
+            // whether the operator is asked first — and answers on
+            // `surface:iq-result`.
+            onIQ: (req) => {
+                if (!rec.win.isDestroyed()) rec.win.webContents.send('surface:iq', req);
+            },
         });
         // Before start(), not after: TCI has no message for revising vfo_limits, so a
         // client is stuck with whatever it was greeted with.
@@ -1319,6 +1326,13 @@ function setupIpc() {
     ipcMain.on('surface:update', (event, patch) => {
         const rec = recordFor(event.sender);
         if (rec && rec.surface) rec.surface.update(patch || {});
+    });
+
+    // The page's answer to an IQ request, immediate or after the operator has
+    // answered a dialog. The server matches it to the request it is for.
+    ipcMain.on('surface:iq-result', (event, result) => {
+        const rec = recordFor(event.sender);
+        if (rec && rec.surface && rec.surface.iqResult) rec.surface.iqResult(result || {});
     });
 
     // Audio, as a port rather than as messages.

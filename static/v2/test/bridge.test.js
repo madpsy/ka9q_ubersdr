@@ -38,11 +38,14 @@ t('the two event names are the published ones', () => {
     // see the tuning lock rather than watching its own commands do nothing;
     // 1.8 `rig` and `details` in a radio provider's status, so the panel can
     // name the radio and say more about the link, and `choice` fields, so a
-    // setting with two values is two buttons rather than a text box.
+    // setting with two values is two buttons rather than a text box; 1.9 the
+    // `surface` command's `iq` action, so a TCI client can ask for IQ and the
+    // page decide, `toggle` fields on a surface, `sdrcontrol.iq` and
+    // `session.allowedIQModes`.
     // The envelope never changed, so PROTOCOL stays 1 and a 1.0 client keeps
     // working — which is what the major number is for, and why only the minor
     // has ever moved.
-    assert.deepStrictEqual(API_VERSION, { major: 1, minor: 8 });
+    assert.deepStrictEqual(API_VERSION, { major: 1, minor: 9 });
 });
 
 t('the topic lists are what a client is promised', () => {

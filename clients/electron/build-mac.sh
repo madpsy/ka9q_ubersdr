@@ -435,16 +435,25 @@ fi
 # whisper/'s build cache and the other platforms' helpers are left behind too:
 # a couple of hundred megabytes the Mac has no use for. Its models and its own
 # helper go, because the dmg is packaged from them.
-tar czf - \
-    --exclude=./node_modules \
-    --exclude=./dist \
-    --exclude=./.git \
-    --exclude=./whisper/build \
-    --exclude='./whisper/dist/linux-*' \
-    --exclude='./whisper/dist/win-*' \
-    --exclude='./whisper/dist/*.log' \
-    --exclude=./whisper/test/fixtures \
-    . \
+#
+# Chosen with find rather than tar's --exclude, because the two tars disagree
+# about what `--exclude=./dist` means: GNU tar takes it as this directory's
+# dist/, and macOS's bsdtar as any dist/ anywhere — whisper/dist included, which
+# is the helper and the models. Run from a Mac, that built dmgs with no local
+# speech-to-text and said nothing. find's -path is matched against the whole
+# path on both, so it means one thing.
+#
+# COPYFILE_DISABLE stops bsdtar adding ._ files for each file's extended
+# attributes — quarantine flags and the like, which have no business in the
+# build copy.
+ship_list() {
+    find . \( -path ./node_modules -o -path ./dist -o -path ./.git \
+              -o -path ./whisper/build -o -path ./whisper/test/fixtures \
+              -o -path './whisper/dist/linux-*' -o -path './whisper/dist/win-*' \
+              -o -path './whisper/dist/*.log' \) -prune \
+         -o \( -type f -o -type l \) -print0
+}
+ship_list | COPYFILE_DISABLE=1 tar czf - --null -T - \
 | on_mac "rm -rf ~/$MAC_DIR && mkdir -p ~/$MAC_DIR && cd ~/$MAC_DIR && tar xzf -"
 
 echo "  npm ci"

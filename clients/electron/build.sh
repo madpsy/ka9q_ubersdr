@@ -578,8 +578,13 @@ cp chooser/chooser.css monitor/chooser.css \
 # thing to keep in step, but a second *source* of a binary would be worse — this
 # way the desktop client and the web UI can only ever ship the same Hamlib.
 #
-# Cached via static/hamlib/, so it is downloaded once per checkout rather than
-# once per build, and a later build-js.sh run finds it already present.
+# Fetched on every build, as build-js.sh does for the server. It used to be
+# fetched only when static/hamlib/ was empty, which meant a checkout that had
+# fetched it once shipped that copy for ever: a new Hamlib release — a radio
+# added upstream — never reached the desktop client unless somebody knew to
+# delete the directory first. The zip is a few megabytes. static/hamlib/ is
+# still kept, as the fallback for a build with no network: one that cannot reach
+# GitHub packages the copy it already has, and says so.
 HAMLIB_URL="https://github.com/madpsy/ubersdr-hamlib/releases/download/latest/dist.zip"
 
 fetch_hamlib() {
@@ -602,15 +607,25 @@ fetch_hamlib() {
     return 1
 }
 
+# A file's sha256, by whichever tool this host has.
+sha256_of() {
+    if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
+    else shasum -a 256 "$1" | cut -d' ' -f1; fi
+}
+
 mkdir -p monitor/hamlib
-if [[ ! -f "$STATIC/hamlib/hamlib.wasm" ]]; then
-    echo "==> Fetching hamlib (not in the repository — see the root .gitignore)"
-    fetch_hamlib || true
+echo "==> Fetching hamlib (not in the repository — see the root .gitignore)"
+if ! fetch_hamlib && [[ -f "$STATIC/hamlib/hamlib.wasm" ]]; then
+    echo "warning: could not fetch hamlib — packaging the copy already in $STATIC/hamlib," >&2
+    echo "         which may be older than the current release. Source: $HAMLIB_URL" >&2
 fi
 if [[ -f "$STATIC/hamlib/hamlib.wasm" ]]; then
     cp "$STATIC/hamlib/hamlib.js" "$STATIC/hamlib/hamlib-serial-bridge.js" \
        "$STATIC/hamlib/hamlib.wasm" monitor/hamlib/ \
         || echo "warning: could not stage hamlib — the multi-monitor's rig sync will not load" >&2
+    # Said, so two builds can be compared at a glance: the same release gives
+    # the same hash on any machine.
+    echo "    hamlib.wasm  sha256 $(sha256_of monitor/hamlib/hamlib.wasm | cut -c1-16)…"
 else
     # Not fatal. Everything but the monitor's rig sync works without it, and a
     # build that refused to finish over one optional feature would be worse than

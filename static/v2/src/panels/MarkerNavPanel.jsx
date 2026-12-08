@@ -26,7 +26,6 @@ import useMarkerNav, { stepToMarker, useNavTypes } from '../lib/useMarkerNav.js'
 import useMarkerLookup from '../lib/useMarkerLookup.js';
 import { countryFlag, formatFreqShort } from '../lib/format.js';
 import { requestLookup } from '../lib/callsign.js';
-import { lookupCallsign } from '../compat/legacyBridge.js';
 import { NAV_LABELS } from '../lib/markerNavSettings.js';
 
 export default function MarkerNavPanel({ minimal }) {
@@ -117,7 +116,7 @@ export default function MarkerNavPanel({ minimal }) {
                             className="mnav__name mnav__name--call"
                             title={`Look up ${call}`}
                             onClick={() => {
-                                if (!requestLookup(call)) lookupCallsign(call);
+                                requestLookup(call);
                             }}
                         >
                             {current.name}

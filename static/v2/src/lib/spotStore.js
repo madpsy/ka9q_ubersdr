@@ -12,12 +12,16 @@
 // here, not in the panel's state.
 
 import { dxcluster } from '../radio/dxcluster-connection.js';
-import { MAX_SPOTS, NORMALISE, addSpot } from './spots.js';
+import { MAX_SPOTS, NORMALISE, addSpot, isCwSpot } from './spots.js';
 
 // Stream names on the socket, per feed.
 const STREAM = { dx: 'dx_spots', digital: 'digital_spots', cw: 'cw_spots' };
 // The event each feed arrives on.
 const EVENT = { dx: 'dx_spot', digital: 'digital_spot', cw: 'cw_spot' };
+// Spots a feed does not keep. The skimmer's stream carries its RTTY and JTTY
+// spots as well, and the CW feed is CW: not in the list, the graph or the
+// markers, which all read from here.
+const KEEP = { cw: isCwSpot };
 
 const feeds = {};
 
@@ -45,7 +49,9 @@ export function subscribeSpots(kind, fn) {
     if (f.subscribers.size === 1) {
         const normalise = NORMALISE[kind];
         const cap = MAX_SPOTS[kind];
+        const keep = KEEP[kind];
         f.off = dxcluster.on(EVENT[kind], (raw) => {
+            if (keep && !keep(raw)) return;
             const next = addSpot(f.spots, normalise(raw), cap);
             // addSpot returns the same list when the spot is already held —
             // every subscribe replays the server's buffer, so this is the

@@ -41,7 +41,6 @@ import { Button, Empty, Icon, Modal, ShowMore, Switch } from '../components/ui.j
 import CallsignMap from '../components/CallsignMap.jsx';
 import SpotsWorldMap from '../components/SpotsWorldMap.jsx';
 import { countryFlag } from '../lib/format.js';
-import { lookupCallsign } from '../compat/legacyBridge.js';
 import { requestLookup } from '../lib/callsign.js';
 import {
     bandLabel, bearingLabel, datesLabel, dxpedKey, dxpeditionState, feedNotice, isActive,
@@ -456,11 +455,10 @@ export default function DXpeditionsPanel({ minimal }) {
      * Opening one operation, which is also asking who it is.
      *
      * Paired the way the spot rows pair tuning with a lookup: the in-app
-     * Callsign panel wins when it is open, and otherwise the v1 popup gets it if
-     * THAT is open. Neither is ever opened by this click — requestLookup only
-     * talks to a listening panel and lookupCallsign only talks to a window that
-     * already exists, because a click that spawns a window nobody asked for is
-     * what popup blockers are for.
+     * Callsign panel gets it if open, and so does the full lookup page if THAT
+     * is open. Neither is ever opened by this click — requestLookup only talks
+     * to a listening panel and to a page that already exists, because a click
+     * that spawns a window nobody asked for is what popup blockers are for.
      *
      * Skipped for a prefix-only entry, and that is the whole payoff of the flag
      * meaning what it now means: there is no callsign to look up, and asking
@@ -470,7 +468,7 @@ export default function DXpeditionsPanel({ minimal }) {
      */
     const lookUp = (e) => {
         if (!lookups || !e || e.prefix_only || !e.call) return;
-        if (!requestLookup(e.call)) lookupCallsign(e.call);
+        requestLookup(e.call);
     };
 
     const openDetail = (e) => {

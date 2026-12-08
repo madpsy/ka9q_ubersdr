@@ -26,7 +26,6 @@ import { callsignOf } from './markerNav.js';
 import { requestLookup } from './callsign.js';
 import { onLookupResolved, peekLookup, startLookup } from '../radio/media/lookup.js';
 import { getSessionId } from '../radio/session.js';
-import { lookupCallsign } from '../compat/legacyBridge.js';
 
 // The last automatic request, and when. Module level because the point is to be
 // shared between whichever consumers happen to be mounted.
@@ -59,13 +58,13 @@ export default function useMarkerLookup(marker, serverInfo) {
         // And the Callsign lookup panel, which is the one with the photo, the
         // map and the rest of it. Only when the marker changes — landing on a
         // station is the ask, not every render while you sit on it. The panel
-        // wins when it is open; otherwise v1's popup gets it, if that is. This
+        // gets it when open, and so does the full lookup page if that is. This
         // never opens either of them. Marked automatic so a failure stays quiet:
         // nobody asked for this one, so an error banner about it is noise.
         const now = Date.now();
         if (recent.call === call && now - recent.at < SAME_MS) return;
         recent = { call, at: now };
-        if (!requestLookup(call, { auto: true })) lookupCallsign(call);
+        requestLookup(call, { auto: true });
     }, [wantsLookup, call]);
 
     // The answer arrives a second or two after the request that asked for it.

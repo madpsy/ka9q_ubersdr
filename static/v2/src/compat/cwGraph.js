@@ -7,7 +7,8 @@
 // openGraphWindow / setupGraphWindowMessageListener, graph.js handleMessage):
 //
 //   out   cw_spots_initial   the whole list, plus the band filter, the dial,
-//                            whether lookups are available and the session id
+//                            whether lookups are available, the session id and
+//                            the tab's lookup scope (for the page's lookup popup)
 //         cw_spot            one new spot
 //         band_filter_sync   our band filter changed
 //         frequency_changed  the dial moved
@@ -17,7 +18,6 @@
 //         tune_to_spot            hovering, or auto-tune
 //         tune_to_spot_click      clicking: tune *and* look the callsign up
 //         clear_spots_from_graph  empty the list on our side too
-//         lookup_window_opened    the page opened the lookup popup itself
 //
 // The page is given the *raw* server spots, not our normalised ones: it reads
 // `dx_call`, `distance_km` and the rest by their server names, and hands the
@@ -28,6 +28,7 @@
 // and a chart that silently stops updating is worse than one that never opened.
 
 import { normaliseCW, modeForSpot, spotKey } from '../lib/spots.js';
+import { lookupScope } from './legacyBridge.js';
 
 // v1's geometry (cw-spots/main.js openGraphWindow).
 const W = 1000;
@@ -94,6 +95,9 @@ function sendInitial() {
         currentFrequency: ctx.frequency(),
         lookupServiceAvailable: ctx.lookups(),
         uuid: ctx.uuid(),
+        // The page opens the lookup page itself; this is what makes that page
+        // follow this tab's lookups (legacyBridge.js sendToLookupPages).
+        lookupScope: lookupScope(),
     });
 }
 
@@ -142,8 +146,7 @@ function onMessage(event) {
             ctx.clear();
             break;
         default:
-            // lookup_window_opened and anything else the page grows later:
-            // nothing here has to act on them.
+            // Anything else the page grows later: nothing here has to act on it.
             break;
     }
 }

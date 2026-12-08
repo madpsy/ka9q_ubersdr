@@ -26,6 +26,7 @@ type cwSpotKey struct {
 	callsign  string
 	band      string
 	frequency float64
+	class     string // cwSpotClass: a CQ is not a repeat of a DE or heard spot
 }
 
 // Subscriptions tracks which data types a client has subscribed to
@@ -855,6 +856,7 @@ func (h *DXClusterWebSocketHandler) BroadcastCWSpot(spot CWSkimmerSpot) {
 		callsign:  spot.DXCall,
 		band:      spot.Band,
 		frequency: spot.Frequency,
+		class:     cwSpotClass(spot.Comment),
 	}
 
 	// Check if we've seen this spot recently (within 2 minutes)
@@ -884,6 +886,7 @@ func (h *DXClusterWebSocketHandler) BroadcastCWSpot(spot CWSkimmerSpot) {
 		"spotter":      spot.Spotter,
 		"snr":          spot.SNR,
 		"wpm":          spot.WPM,
+		"mode":         spot.Mode, // CW, RTTY or JTTY: the stream carries all three
 		"comment":      spot.Comment,
 		"time":         spot.Time,
 		"band":         spot.Band,

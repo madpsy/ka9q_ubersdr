@@ -24,7 +24,10 @@
 import React, { useEffect, useRef } from '../react.js';
 import { useRadio } from '../radio/RadioContext.jsx';
 import { getSessionId } from '../radio/session.js';
-import { antSwitchStatusMessage, callsignLookupWindow, rotatorStatusMessage } from './legacyBridge.js';
+import {
+    antSwitchStatusMessage, callsignLookupWindow, rotatorStatusMessage, sendToLookupPages,
+} from './legacyBridge.js';
+import { onLookupMirror } from '../lib/callsign.js';
 
 // v1's cadences (rotator-ui.js): the rotator pushes on its 1 s poll, the
 // antenna switch on its own slower one.
@@ -105,6 +108,12 @@ export default function LegacyBridge() {
     useEffect(() => {
         window.userSessionID = getSessionId();
     }, []);
+
+    // Every lookup made in this tab goes to the full lookup page as well as to
+    // the Callsign panel — see onLookupMirror and sendToLookupPages.
+    useEffect(() => onLookupMirror((call, { auto }) => {
+        sendToLookupPages(call, { uuid: getSessionId(), auto });
+    }), []);
 
     // --- inbound: messages from the lookup popup --------------------------
     useEffect(() => {

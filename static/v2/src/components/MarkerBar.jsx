@@ -22,8 +22,8 @@ import { vfoMarkerItems } from '../lib/vfoMarks.js';
 import { vfoColour, vfoRgba } from '../lib/vfoColours.js';
 import { useVfoLimit } from '../radio/useSubReceivers.js';
 import { requestLookup } from '../lib/callsign.js';
-import { lookupCallsign } from '../compat/legacyBridge.js';
 import { subscribeSpots } from '../lib/spotStore.js';
+import { useCwCalls } from '../lib/useCwCalls.js';
 import { ageLabel, markerSpots, modeForSpot } from '../lib/spots.js';
 import { packetAvailable } from '../lib/packet.js';
 import {
@@ -300,6 +300,9 @@ export default function MarkerBar({ width }) {
         if (!showCw) { setCwSpots([]); return undefined; }
         return subscribeSpots('cw', setCwSpots);
     }, [showCw]);
+    // CQ, or CQ and DE: the Spots panel's CW Calls setting, which the CW
+    // markers follow — see lib/cwCalls.js.
+    const cwCalls = useCwCalls();
 
     // Spots age out of the marker window on their own, so the layer is rebuilt
     // on a slow clock as well as when spots arrive. Ten seconds is far finer
@@ -706,7 +709,7 @@ export default function MarkerBar({ width }) {
 
             const items = [];
             const collect = (list, kind) => {
-                for (const s of markerSpots({ spots: list, kind, startFreq, endFreq, now: Date.now() })) {
+                for (const s of markerSpots({ spots: list, kind, startFreq, endFreq, now: Date.now(), cwCalls })) {
                     const label = s.callsign || '?';
                     items.push({
                         spot: s,
@@ -929,7 +932,7 @@ export default function MarkerBar({ width }) {
 
     }, [width, centerFreq, span, catalog.bands, marks, showBands, colors, tuning.frequency,
         showVoice, voice, showConfirmed, confirmed,
-        showDx, showCw, dxSpots, cwSpots, ageTick, showPacket, packet,
+        showDx, showCw, dxSpots, cwSpots, cwCalls, ageTick, showPacket, packet,
         vfoItems, tuning.frequency, showRef, refFreq, showListeners, listeners,
         dialColor, edgeColor, edgeLowHz, edgeHighHz, tuning.bandwidthLow, tuning.bandwidthHigh]);
 
@@ -1068,10 +1071,10 @@ export default function MarkerBar({ width }) {
             actions.tuneTo({ frequency: freq, mode: (hit.activity.mode || 'lsb').toLowerCase() });
             actions.ensureVisible(freq);
             // Pair the tune with a lookup, as the voice activity panel's rows
-            // do: the in-app panel takes it when open, otherwise the v1 popup
-            // if that is. Neither is ever opened by this click.
+            // do: the in-app panel and the full lookup page each get it, if
+            // open. Neither is ever opened by this click.
             const call = hit.activity.dx_callsign;
-            if (lookups && call && !requestLookup(call)) lookupCallsign(call);
+            if (lookups && call) requestLookup(call);
         } else if (hit.kind === 'confirmed') {
             // The frequency and the mode the skimmer heard it on — tuneTarget, the same
             // one the panel's rows use, so clicking a callsign lands identically
@@ -1081,7 +1084,7 @@ export default function MarkerBar({ width }) {
             if (t && freqInRange(t.frequency)) {
                 actions.tuneTo(t);
                 actions.ensureVisible(t.frequency);
-                if (lookups && !requestLookup(hit.spot.callsign)) lookupCallsign(hit.spot.callsign);
+                if (lookups) requestLookup(hit.spot.callsign);
             }
         } else if (hit.kind === 'packet') {
             // Tune to the channel. No mode is set: the addon's channels are configured
@@ -1099,7 +1102,7 @@ export default function MarkerBar({ width }) {
             actions.tuneTo({ frequency: freq, mode: modeForSpot(hit.spot) });
             actions.ensureVisible(freq);
             const call = hit.spot.callsign;
-            if (lookups && call && !requestLookup(call)) lookupCallsign(call);
+            if (lookups && call) requestLookup(call);
         } else if (hit.kind === 'bookmark') {
             // Server or local — the pill draws both, and both can carry a passband. One
             // tune, so a mode change does not send the old filter on the way through.

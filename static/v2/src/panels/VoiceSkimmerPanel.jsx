@@ -25,7 +25,6 @@ import { Empty, Field, Icon } from '../components/ui.jsx';
 import { useRadio } from '../radio/RadioContext.jsx';
 import { countryFlag, sinceLabel } from '../lib/format.js';
 import { requestLookup } from '../lib/callsign.js';
-import { lookupCallsign } from '../compat/legacyBridge.js';
 import { bandChoices, bandForFrequency } from '../lib/bands.js';
 import { MAX_FREQ, MIN_FREQ } from '../radio/constants.js';
 import useFeedsAllowed from '../lib/useServerFeeds.js';
@@ -195,9 +194,7 @@ export default function VoiceSkimmerPanel({ minimal }) {
         if (!target) return;
         actions.tuneTo(target);
         actions.ensureVisible(target.frequency);
-        if (serverInfo && serverInfo.lookup_service && !requestLookup(spot.callsign)) {
-            lookupCallsign(spot.callsign);
-        }
+        if (serverInfo && serverInfo.lookup_service) requestLookup(spot.callsign);
     };
 
     const dead = state === 'error' && !confirmed.length && !spotted.length;

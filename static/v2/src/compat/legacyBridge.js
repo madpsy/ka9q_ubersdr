@@ -61,12 +61,66 @@ export function callsignLookupWindow() {
     return lookupWindow && !lookupWindow.closed ? lookupWindow : null;
 }
 
-// Both parameters are v1's: `uuid` authorises /api/lookup, `callsign` runs a
-// lookup as soon as the page loads.
-export function lookupUrl(uuid, callsign) {
+// --- following lookups ------------------------------------------------------
+//
+// The lookup page follows every lookup made in this tab: clicking a spot, a
+// marker, the Callsign panel. They reach it on a same-origin BroadcastChannel
+// rather than by postMessage to a window we hold, because we do not always
+// hold it — the CW graph opens the page from its own window (it has to: that
+// is where the click is, and a popup opened from anywhere else is blocked).
+//
+// Scoped to this tab, so two receivers open in two tabs do not drive each
+// other's lookup pages. Not by the session id: stopping and starting the
+// receiver mints a new one, and the page would stop following. The page takes
+// the current session id from each message instead.
+export const LOOKUP_CHANNEL = 'ubersdr.callsign-lookup';
+
+let scope = null;
+let channel = null;
+
+function randomId() {
+    const c = globalThis.crypto;
+    if (c && c.randomUUID) return c.randomUUID();
+    return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
+
+/** This tab's lookup scope: fixed for the life of the page. */
+export function lookupScope() {
+    if (!scope) scope = randomId();
+    return scope;
+}
+
+/**
+ * Tells any lookup page open for this tab to look `callsign` up. Never opens
+ * one, and never takes focus: a lookup made on your behalf (the dial landing on
+ * a spot) must not pull a window over the one you are using.
+ */
+export function sendToLookupPages(callsign, { uuid, auto = false } = {}) {
+    const call = normaliseCallsign(callsign);
+    if (!call || typeof BroadcastChannel === 'undefined') return false;
+    try {
+        if (!channel) channel = new BroadcastChannel(LOOKUP_CHANNEL);
+        channel.postMessage({ type: 'callsign_lookup', callsign: call, uuid: uuid || '', scope: lookupScope(), auto: !!auto });
+        return true;
+    } catch (e) {
+        return false;
+    }
+}
+
+// Test seam.
+export function _resetLookupChannel() {
+    if (channel) { try { channel.close(); } catch (e) { /* already closed */ } }
+    channel = null;
+    scope = null;
+}
+
+// `uuid` authorises /api/lookup, `callsign` runs a lookup as soon as the page
+// loads, and `scope` is the tab whose lookups the page follows (above).
+export function lookupUrl(uuid, callsign, scope) {
     const q = new URLSearchParams();
     if (uuid) q.set('uuid', uuid);
     if (callsign) q.set('callsign', callsign);
+    if (scope) q.set('scope', scope);
     const s = q.toString();
     return s ? `/callsign_lookup.html?${s}` : '/callsign_lookup.html';
 }
@@ -90,29 +144,12 @@ export function openCallsignLookup({ uuid, callsign } = {}) {
     // page has no listener until it has loaded, so a message sent now would
     // land nowhere.
     lookupWindow = window.open(
-        lookupUrl(uuid, call),
+        lookupUrl(uuid, call, lookupScope()),
         LOOKUP_NAME,
         `width=${LOOKUP_W},height=${LOOKUP_H},resizable=yes,scrollbars=yes`,
     );
     window._callsignLookupWindow = lookupWindow;
     return lookupWindow;
-}
-
-// Routes a callsign to an already-open lookup popup, and does nothing if there
-// is none. Never opens a window: this fires from clicking a spot, and a click
-// that spawns a window nobody asked for is a popup blocker's whole reason to
-// exist. Same rule as v1's lookupDXCallsign.
-export function lookupCallsign(callsign) {
-    const win = callsignLookupWindow();
-    const call = normaliseCallsign(callsign);
-    if (!win || !call) return false;
-    try {
-        win.postMessage({ type: 'callsign_lookup', callsign: call }, window.location.origin);
-        win.focus();
-        return true;
-    } catch (e) {
-        return false;
-    }
 }
 
 // --- message payloads -------------------------------------------------------

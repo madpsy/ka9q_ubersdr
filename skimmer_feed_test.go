@@ -962,3 +962,41 @@ func TestSkimmerFeedCWHoldOrderAndPruning(t *testing.T) {
 		t.Errorf("with no hold, %d of 3 let through", m)
 	}
 }
+
+// A station heard working somebody, or signing DE, and then calling CQ: the
+// CQ is let through, because the CW spot lists show CQ alone by default and
+// would otherwise lose the station for the whole hold.  Heard and beacon are
+// one class, and a repeat within a class is still held.
+func TestSkimmerFeedCWHoldPerClass(t *testing.T) {
+	c := NewSkimmerFeedClient(SkimmerFeedConfig{}, 0)
+	var got []string
+	c.OnCWSpot(func(s CWSkimmerSpot) { got = append(got, s.Comment) })
+	const t0 = 1791639000
+	typed := func(seq int64, spotType string, t int64) string {
+		return strings.Replace(cwAt(seq, "CW", "20", "G4ABC", t), `"spot_type":"CQ"`, `"spot_type":"`+spotType+`"`, 1)
+	}
+	for i, msg := range []string{
+		typed(1, "HEARD", t0),     // through
+		typed(2, "DE", t0+10),     // another class: through
+		typed(3, "CQ", t0+20),     // another class: through
+		typed(4, "CQ", t0+30),     // a repeat CQ: held
+		typed(5, "DE", t0+40),     // a repeat DE: held
+		typed(6, "BEACON", t0+50), // the same class as heard: held
+	} {
+		c.handleSpot(sseEvent{ID: fmt.Sprint(i + 1), Data: msg})
+	}
+	if want := []string{"HEARD", "DE", "CQ"}; fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("let through %v, want %v", got, want)
+	}
+}
+
+func TestCWSpotClass(t *testing.T) {
+	for comment, want := range map[string]string{
+		"CQ": "CQ", "cq": "CQ", "CQ RTTY": "CQ", "  DE  ": "DE", "DE JTTY": "DE",
+		"": "", "HEARD": "", "BEACON": "", "NCDXF B": "", "CQDE": "",
+	} {
+		if got := cwSpotClass(comment); got != want {
+			t.Errorf("cwSpotClass(%q) = %q, want %q", comment, got, want)
+		}
+	}
+}

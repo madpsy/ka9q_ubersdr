@@ -673,7 +673,10 @@ func (c *SkimmerFeedClient) holdCW(s *skimmerFeedSpot) bool {
 	if c.cwHold <= 0 {
 		return false
 	}
-	key := s.Family + "|" + s.Band + "|" + strings.ToUpper(s.Call)
+	// Per spot class as well (cwSpotClass): a station heard working somebody
+	// and then calling CQ is two spots, or the CQ would be held for the
+	// whole hold behind the first.
+	key := s.Family + "|" + s.Band + "|" + strings.ToUpper(s.Call) + "|" + cwSpotClass(s.SpotType)
 	hold := int64(c.cwHold / time.Second)
 	c.mu.Lock()
 	defer c.mu.Unlock()

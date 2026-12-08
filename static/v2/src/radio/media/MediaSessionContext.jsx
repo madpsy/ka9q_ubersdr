@@ -15,6 +15,7 @@ import { subscribeVoiceActivity } from '../../lib/voiceActivity.js';
 import { subscribeConfirmedVoice } from '../../lib/voiceConfirmed.js';
 import { voiceSkimmerAvailable } from '../../lib/voiceSkimmer.js';
 import { NAV_TYPES, callsignOf, collectMarkers, findMarkers } from '../../lib/markerNav.js';
+import { useCwCalls } from '../../lib/useCwCalls.js';
 import { markerTarget } from '../../lib/bookmarkTune.js';
 import { MediaSessionController } from './controller.js';
 import { ANCHORS, mediaSupport } from './support.js';
@@ -75,6 +76,8 @@ export function MediaSessionProvider({ children }) {
     // should cost nothing at all.
     const [dxSpots, setDxSpots] = useState([]);
     const [cwSpots, setCwSpots] = useState([]);
+    // Which CW spots are markers: the Spots panel's Calls setting.
+    const cwCalls = useCwCalls();
     const [voice, setVoice] = useState([]);
     const [confirmed, setConfirmed] = useState([]);
 
@@ -185,13 +188,14 @@ export function MediaSessionProvider({ children }) {
         const all = collectMarkers({
             dx: dxSpots,
             cw: cwSpots,
+            cwCalls,
             voice,
             confirmed,
             bookmarks: catalog.bookmarks || [],
             local: catalog.local || [],
         });
         return findMarkers(all, tuning.frequency, tuning.mode, navTypes);
-    }, [enabled, dxSpots, cwSpots, voice, confirmed, catalog.bookmarks, catalog.local,
+    }, [enabled, dxSpots, cwSpots, cwCalls, voice, confirmed, catalog.bookmarks, catalog.local,
         tuning.frequency, tuning.mode, navTypes]);
     live.current.markers = markers;
 

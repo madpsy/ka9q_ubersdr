@@ -441,9 +441,64 @@ t('a request reaches every listener, normalised', () => {
 });
 
 t('with nothing listening the caller is told, so it can fall back', () => {
-    // The voice activity panel uses this to decide between the in-app panel and
-    // the v1 popup.
+    // FT8 and Morse use this to open the full lookup page when the panel is closed.
     assert.strictEqual(cs.requestLookup('M0ABC'), false);
+});
+
+// --- mirrors: the full lookup page ------------------------------------------
+
+t('every request also goes to the mirrors, panel or no panel', () => {
+    // The bug: the full lookup page only heard about a lookup when no panel
+    // answered, so one opened from the panel never followed anything.
+    cs._resetInFlight();
+    const mirrored = [];
+    const offM = cs.onLookupMirror((c, opts) => mirrored.push([c, opts.auto]));
+    const offL = cs.onLookupRequest(() => {});
+    assert.strictEqual(cs.requestLookup('f/gb4xyz/p'), true);
+    offL();
+    assert.strictEqual(cs.requestLookup('m0abc', { auto: true }), false);
+    assert.deepStrictEqual(mirrored, [['GB4XYZ', false], ['M0ABC', true]]);
+    offM();
+});
+
+t('a mirror is not an answer, and does not take a retained request', () => {
+    cs._resetInFlight();
+    const offM = cs.onLookupMirror(() => {});
+    assert.strictEqual(cs.requestLookup('M0ABC', { retain: true }), false);
+    const seen = [];
+    const offL = cs.onLookupRequest((c) => seen.push(c));
+    assert.deepStrictEqual(seen, ['M0ABC'], 'the panel arriving next still gets it');
+    offL();
+    offM();
+});
+
+t('mirrorLookup reaches the mirrors only, and skips an empty callsign', () => {
+    const mirrored = [];
+    const seen = [];
+    const offM = cs.onLookupMirror((c) => mirrored.push(c));
+    const offL = cs.onLookupRequest((c) => seen.push(c));
+    cs.mirrorLookup('g4abc');
+    cs.mirrorLookup('');
+    assert.deepStrictEqual(mirrored, ['G4ABC']);
+    assert.deepStrictEqual(seen, [], 'the panel ran this one itself');
+    offL();
+    offM();
+});
+
+t('a mirror that throws does not stop the panel getting the request', () => {
+    const seen = [];
+    const realError = console.error;
+    console.error = () => {};
+    const offM = cs.onLookupMirror(() => { throw new Error('bad mirror'); });
+    const offL = cs.onLookupRequest((c) => seen.push(c));
+    try {
+        assert.strictEqual(cs.requestLookup('M0ABC'), true);
+        assert.deepStrictEqual(seen, ['M0ABC']);
+    } finally {
+        console.error = realError;
+        offL();
+        offM();
+    }
 });
 
 t('a retained request is delivered to the listener that arrives next', () => {
@@ -473,9 +528,9 @@ t('a retained request is delivered once, not to everyone who later listens', () 
 });
 
 t('nothing is retained unless the caller asked for it', () => {
-    // The default has to stay as it was: the voice activity panel falls back to
-    // the v1 popup when nothing answered, and a request retained behind that
-    // would be looked up twice.
+    // The default has to stay as it was: FT8 and Morse open the full lookup
+    // page when nothing answered, and a request retained behind that would be
+    // looked up twice.
     cs._resetInFlight();
     assert.strictEqual(cs.requestLookup('M0ABC'), false);
     const seen = [];

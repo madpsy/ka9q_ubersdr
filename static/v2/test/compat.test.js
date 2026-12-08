@@ -43,6 +43,11 @@ t('a callsign given up front rides in the URL too', () => {
     assert.strictEqual(b.lookupUrl(), '/callsign_lookup.html');
 });
 
+t('the scope rides in the URL, after the rest', () => {
+    assert.strictEqual(b.lookupUrl('abc', 'M0ABC', 'tab-1'), '/callsign_lookup.html?uuid=abc&callsign=M0ABC&scope=tab-1');
+    assert.strictEqual(b.lookupUrl('abc', '', 'tab-1'), '/callsign_lookup.html?uuid=abc&scope=tab-1');
+});
+
 t('URL parameters are escaped', () => {
     assert.ok(b.lookupUrl('a b&c').includes('uuid=a+b%26c'));
 });
@@ -53,7 +58,7 @@ t('opening with no popup up makes one, at v1\'s size', () => {
     reset();
     b.openCallsignLookup({ uuid: 'u1' });
     assert.strictEqual(calls.length, 1);
-    assert.strictEqual(calls[0].url, '/callsign_lookup.html?uuid=u1');
+    assert.strictEqual(calls[0].url, `/callsign_lookup.html?uuid=u1&scope=${b.lookupScope()}`);
     assert.strictEqual(calls[0].name, 'callsign_lookup');
     assert.ok(calls[0].features.includes('width=520'));
     assert.ok(calls[0].features.includes('height=800'));
@@ -87,25 +92,64 @@ t('a closed popup is not treated as open', () => {
 });
 
 // --- routing a callsign to an open popup ------------------------------------
+//
+// On a BroadcastChannel, so the page follows lookups whoever opened it — the CW
+// graph opens it from its own window, and we hold no reference to that one.
 
-t('a spot click reaches an open popup, normalised', () => {
+const sent = [];
+class FakeChannel {
+    constructor(name) { this.name = name; }
+    postMessage(m) { sent.push({ name: this.name, m }); }
+    close() {}
+}
+const withChannel = (fn) => {
+    const real = global.BroadcastChannel;
+    global.BroadcastChannel = FakeChannel;
+    sent.length = 0;
+    b._resetLookupChannel();
+    try { fn(); } finally { global.BroadcastChannel = real; b._resetLookupChannel(); }
+};
+
+t('a lookup goes out on the channel, normalised, with the session and the tab', () => withChannel(() => {
+    reset();
+    assert.strictEqual(b.sendToLookupPages('F/GB4XYZ/P', { uuid: 'u1' }), true);
+    assert.strictEqual(sent.length, 1);
+    assert.strictEqual(sent[0].name, b.LOOKUP_CHANNEL);
+    assert.deepStrictEqual(sent[0].m, {
+        type: 'callsign_lookup', callsign: 'GB4XYZ', uuid: 'u1', scope: b.lookupScope(), auto: false,
+    });
+}));
+
+t('an automatic lookup says so, and the scope stays the same', () => withChannel(() => {
+    const scope = b.lookupScope();
+    b.sendToLookupPages('M0ABC', { uuid: 'u2', auto: true });
+    assert.strictEqual(sent[0].m.auto, true);
+    assert.strictEqual(sent[0].m.scope, scope);
+    b.sendToLookupPages('G4XYZ', { uuid: 'u3' });
+    assert.strictEqual(sent[1].m.scope, scope, 'the scope is the tab, not the session');
+}));
+
+t('sending a lookup never opens or focuses a window', () => withChannel(() => {
     reset();
     const win = b.openCallsignLookup({ uuid: 'u1' });
-    assert.strictEqual(b.lookupCallsign('F/GB4XYZ/P'), true);
-    assert.deepStrictEqual(win.posted, [{ type: 'callsign_lookup', callsign: 'GB4XYZ' }]);
-});
+    calls.length = 0;
+    b.sendToLookupPages('M0ABC', { uuid: 'u1' });
+    assert.strictEqual(calls.length, 0, 'a lookup must never spawn a window');
+    assert.strictEqual(win.focused, 0);
+}));
 
-t('a spot click with no popup open opens nothing', () => {
-    reset();
-    assert.strictEqual(b.lookupCallsign('M0ABC'), false);
-    assert.strictEqual(calls.length, 0, 'clicking a spot must never spawn a window');
-});
+t('a lookup with no callsign sends nothing', () => withChannel(() => {
+    assert.strictEqual(b.sendToLookupPages(''), false);
+    assert.strictEqual(b.sendToLookupPages(null), false);
+    assert.strictEqual(sent.length, 0);
+}));
 
-t('a spot with no callsign is a no-op', () => {
-    reset();
-    b.openCallsignLookup({ uuid: 'u1' });
-    assert.strictEqual(b.lookupCallsign(''), false);
-    assert.strictEqual(b.lookupCallsign(null), false);
+t('with no BroadcastChannel it reports nothing sent rather than throwing', () => {
+    const real = global.BroadcastChannel;
+    global.BroadcastChannel = undefined;
+    b._resetLookupChannel();
+    try { assert.strictEqual(b.sendToLookupPages('M0ABC'), false); }
+    finally { global.BroadcastChannel = real; }
 });
 
 // --- message payloads -------------------------------------------------------

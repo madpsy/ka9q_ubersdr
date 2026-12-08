@@ -9,7 +9,8 @@
 // subscribes or reads the DOM, which is what makes it testable.
 
 import { isValidCallsign, normaliseCallsign } from './callsign.js';
-import { modeForSpot } from './spots.js';
+import { cwCallsAccept, modeForSpot } from './spots.js';
+import { getCwCalls } from './cwCalls.js';
 import { activityLabel, dialFreq } from './voiceActivity.js';
 
 // How close the dial has to sit before a marker counts as the one you are on.
@@ -86,8 +87,14 @@ export const CALLSIGN_TYPES = new Set(['cw', 'dx', 'voice']);
 // `priority` is what makes a live spot beat a bookmark sitting on the same
 // frequency, which is v1's rule and the right one: the bookmark is what the
 // frequency always is, the spot is who is on it right now.
+//
+// CW spots are the ones the Spots panel's Calls setting shows (CQ, or CQ and
+// DE; lib/cwCalls.js), as on the marker bar: navigating to a marker that is
+// not drawn would be a jump to nothing. Callers that memoise pass `cwCalls`
+// and depend on it; the default is the setting as it stands.
 export function collectMarkers({
     dx = [], cw = [], voice = [], confirmed = [], bookmarks = [], local = [],
+    cwCalls = getCwCalls(),
 } = {}) {
     const out = [];
 
@@ -95,6 +102,7 @@ export function collectMarkers({
     // `callsign` — modeForSpot reads the first, the album line reads the second.
     for (const s of cw) {
         if (!(s.frequency > 0)) continue;
+        if (!cwCallsAccept(cwCalls, s.spotClass)) continue;
         out.push({
             freq: s.frequency, mode: modeForSpot(s), family: 'cw',
             name: s.callsign || '', call: s.callsign || '',

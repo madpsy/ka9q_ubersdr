@@ -68,6 +68,14 @@
             </div>
             
             <div class="control-group">
+                <label for="graph-calls-filter">Calls:</label>
+                <select id="graph-calls-filter" title="CQ: stations calling CQ. CQ + DE: also stations signing their call.">
+                    <option value="cq" selected>CQ</option>
+                    <option value="cq_de">CQ + DE</option>
+                </select>
+            </div>
+
+            <div class="control-group">
                 <label for="graph-snr-filter">Min SNR:</label>
                 <select id="graph-snr-filter">
                     <option value="-999" selected>All</option>
@@ -190,6 +198,6 @@
         </div>
     </div>
     
-    <script src="graph.js?v=6"></script>
+    <script src="graph.js?v=8"></script>
 </body>
 </html>

@@ -19,7 +19,6 @@ import { useRadio } from '../radio/RadioContext.jsx';
 import { Button, Empty, Icon, Segmented } from '../components/ui.jsx';
 import { bandForFrequency } from '../lib/bands.js';
 import { countryFlag } from '../lib/format.js';
-import { lookupCallsign } from '../compat/legacyBridge.js';
 import { requestLookup } from '../lib/callsign.js';
 import { confidenceTone, countActivities, dialFreq, subscribeVoiceActivity } from '../lib/voiceActivity.js';
 
@@ -106,9 +105,9 @@ export default function VoiceActivityPanel({ minimal }) {
         // passband too (setMode(mode, false)).
         actions.tuneTo({ frequency: hz, mode });
         // And look the callsign up, pairing tune-with-lookup as v1's popup rows
-        // do. The in-app panel wins when it is open; otherwise the v1 popup gets
-        // it, if that is open. Neither is ever opened by a click here.
-        if (lookups && callsign && !requestLookup(callsign)) lookupCallsign(callsign);
+        // do. The in-app panel gets it when open, and so does the full lookup
+        // page if that is. Neither is ever opened by a click here.
+        if (lookups && callsign) requestLookup(callsign);
     };
 
     const shown = scope === 'all'

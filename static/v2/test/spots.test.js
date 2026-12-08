@@ -11,6 +11,7 @@ const assert = require('assert');
 const {
     MAX_SPOTS, DEFAULT_AGE_MIN, TEN_M_BEACON_HZ, DEFAULT_FILTERS, MARKER_AGE_MIN,
     normaliseDX, normaliseDigital, normaliseCW,
+    CW_CALLS, cwSpotMode, cwSpotClass, isCwSpot,
     modeForSpot, filterSpots, countriesIn, addSpot, spotKey, ageLabel, markerSpots,
     AUTO_BAND, resolveBandFilter, spotMapUrl,
 } = require('./.build/spots.cjs');
@@ -37,7 +38,7 @@ const digitalRaw = {
 };
 const cwRaw = {
     frequency: 7025000, dx_call: 'W1AW', spotter: 'DL0ABC', snr: 18, wpm: 25,
-    comment: '', time: iso(0), band: '40m', country: 'United States',
+    mode: 'CW', comment: 'CQ', time: iso(0), band: '40m', country: 'United States',
     country_code: 'US', continent: 'NA', latitude: 41.7, longitude: -72.7,
     distance_km: 5400, bearing_deg: 290, grid: 'FN31',
 };
@@ -203,6 +204,69 @@ t('10m beacons are hidden by default and shown on request', () => {
     const spots = [mk({ frequency: TEN_M_BEACON_HZ + 1000, band: '10m' })];
     assert.strictEqual(filterSpots(spots, F({}), NOW).length, 0);
     assert.strictEqual(filterSpots(spots, F({ tenMeterBeacons: true }), NOW).length, 1);
+});
+
+t('CW spots show CQ only by default, CQ and DE on request, never heard', () => {
+    const spots = [
+        mk({ comment: 'CQ' }),
+        mk({ comment: 'DE', dx_call: 'K2XX' }),
+        mk({ comment: '', dx_call: 'K3XX' }),        // heard, telnet
+        mk({ comment: 'HEARD', dx_call: 'K4XX' }),   // heard, skimmer feed
+        mk({ comment: 'BEACON', dx_call: 'K5XX' }),
+    ];
+    assert.strictEqual(DEFAULT_FILTERS.cwCalls, 'cq');
+    assert.deepStrictEqual(filterSpots(spots, F({}), NOW).map((s) => s.callsign), ['W1AW']);
+    assert.deepStrictEqual(filterSpots(spots, F({ cwCalls: 'cq_de' }), NOW).map((s) => s.callsign), ['W1AW', 'K2XX']);
+    // The picker offers exactly the two choices; there is no way to ask for heard.
+    assert.deepStrictEqual(CW_CALLS.map((c) => c.value), ['cq', 'cq_de']);
+});
+
+t('the Calls filter leaves DX and digital spots alone', () => {
+    const dx = normaliseDX({ ...dxRaw, comment: '' });
+    const dig = normaliseDigital({ ...digitalRaw, message: 'K1ABC G4XYZ IO91' });
+    assert.strictEqual(filterSpots([dx, dig], F({}), NOW).length, 2);
+});
+
+t('a spot’s class is the first word of its comment', () => {
+    assert.strictEqual(cwSpotClass('CQ'), 'CQ');
+    assert.strictEqual(cwSpotClass('cq'), 'CQ');
+    assert.strictEqual(cwSpotClass('CQ RTTY'), 'CQ');
+    assert.strictEqual(cwSpotClass(' DE '), 'DE');
+    assert.strictEqual(cwSpotClass(''), '');
+    assert.strictEqual(cwSpotClass(null), '');
+    assert.strictEqual(cwSpotClass('HEARD'), '');
+    assert.strictEqual(cwSpotClass('CQDE'), '');
+});
+
+t('only CW is CW: RTTY and JTTY on the skimmer stream are not', () => {
+    assert.strictEqual(isCwSpot({ ...cwRaw, mode: 'CW' }), true);
+    assert.strictEqual(isCwSpot({ ...cwRaw, mode: 'RTTY', comment: 'CQ RTTY' }), false);
+    assert.strictEqual(isCwSpot({ ...cwRaw, mode: 'JTTY', comment: 'DE JTTY' }), false);
+    // A heard RTTY spot has no mode word in its comment: the server's mode decides.
+    assert.strictEqual(isCwSpot({ ...cwRaw, mode: 'RTTY', comment: '' }), false);
+    // A server from before `mode` was sent: the comment's mode word, or CW.
+    const { mode, ...old } = cwRaw;
+    assert.strictEqual(cwSpotMode({ ...old, comment: 'CQ RTTY' }), 'RTTY');
+    assert.strictEqual(cwSpotMode({ ...old, comment: 'CQ' }), 'CW');
+    assert.strictEqual(cwSpotMode({ ...old, comment: '' }), 'CW');
+});
+
+t('CW markers follow the Calls setting: CQ by default, CQ and DE on request', () => {
+    const win = { startFreq: 7000000, endFreq: 7100000, now: NOW };
+    const spots = [
+        mk({ comment: 'CQ', dx_call: 'W1AW', frequency: 7025000 }),
+        mk({ comment: 'DE', dx_call: 'K2XX', frequency: 7030000 }),
+        mk({ comment: '', dx_call: 'K3XX', frequency: 7035000 }),
+    ];
+    const calls = (c) => markerSpots({ spots, kind: 'cw', ...win, ...(c ? { cwCalls: c } : {}) }).map((s) => s.callsign);
+    assert.deepStrictEqual(calls(), ['W1AW']);
+    assert.deepStrictEqual(calls('cq'), ['W1AW']);
+    assert.deepStrictEqual(calls('cq_de'), ['W1AW', 'K2XX']);
+    // A later heard spot of the same station on the same frequency does not hide its CQ.
+    const cq = mk({ comment: 'CQ', time: iso(60000) });
+    const heard = mk({ comment: '', time: iso(0) });
+    const [only] = markerSpots({ spots: [heard, cq], kind: 'cw', ...win, cwCalls: 'cq_de' });
+    assert.strictEqual(only.spotClass, 'CQ');
 });
 
 t('the beacon rule applies only to CW spots', () => {

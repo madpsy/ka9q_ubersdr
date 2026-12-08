@@ -311,11 +311,43 @@ export function onLookupRequest(fn) {
     return () => listeners.delete(fn);
 }
 
+// --- mirrors: the full lookup page -----------------------------------------
+//
+// Every lookup also goes to the full lookup page (callsign_lookup.html) if one
+// is open, whether or not the Callsign panel answered it. It used to be one or
+// the other — the popup only heard about a lookup when no panel was listening —
+// so a popup opened from the panel's own Full Lookup button, with the panel
+// right there, never followed anything after the callsign it opened on.
+//
+// Registered rather than imported, so this module stays free of windows and
+// channels (compat/LegacyBridge.jsx registers the broadcast). A mirror is not
+// an answer: it does not count towards requestLookup's return value, and it
+// does not consume a retained request.
+const mirrors = new Set();
+
+export function onLookupMirror(fn) {
+    mirrors.add(fn);
+    return () => mirrors.delete(fn);
+}
+
+/**
+ * Sends a lookup to the mirrors only. For a lookup the Callsign panel has run
+ * itself — typed into its box — which no panel needs telling about.
+ */
+export function mirrorLookup(callsign, { auto = false } = {}) {
+    const call = normaliseCallsign(callsign);
+    if (!call) return;
+    for (const fn of mirrors) {
+        try { fn(call, { auto }); } catch (e) { console.error('lookup mirror threw', e); }
+    }
+}
+
 /**
  * Ask whatever is listening to look a callsign up.
  *
- * Returns true if anything was listening, so a caller can fall back (the voice
- * activity panel routes to the v1 popup when the panel is closed).
+ * Returns true if a panel was listening, so a caller can fall back (FT8 and
+ * Morse open the full lookup page when the panel is closed). The full lookup
+ * page, if open, is told either way — see the mirrors above.
  *
  * `auto` marks a request nobody typed or clicked — the Markers panel asking
  * about whatever the dial has landed on. The difference matters at the far end:
@@ -334,6 +366,7 @@ export function onLookupRequest(fn) {
 export function requestLookup(callsign, { auto = false, retain = false } = {}) {
     const call = normaliseCallsign(callsign);
     if (!call) return false;
+    mirrorLookup(call, { auto });
     if (listeners.size === 0) {
         pending = retain ? { call, auto, at: Date.now() } : null;
         return false;

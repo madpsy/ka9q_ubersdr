@@ -10,6 +10,26 @@ import (
 	"time"
 )
 
+// cwSpotClass sorts a skimmer spot by what the station was doing, from its
+// comment or the feed's spot_type: "CQ" (calling CQ), "DE" (signing its call)
+// or "" for anything else (heard in a QSO, a beacon).  The mode word the
+// telnet client keeps after the type ("CQ RTTY") does not change the class.
+//
+// Repeats are held back per class, not per call: the CW spot UIs offer CQ, or
+// CQ and DE, so a station's CQ must not be swallowed because it was heard
+// working somebody a minute before.
+func cwSpotClass(comment string) string {
+	fields := strings.Fields(comment)
+	if len(fields) == 0 {
+		return ""
+	}
+	switch w := strings.ToUpper(fields[0]); w {
+	case "CQ", "DE":
+		return w
+	}
+	return ""
+}
+
 // CWSkimmerSpot represents a CW spot from the skimmer
 type CWSkimmerSpot struct {
 	Frequency float64   `json:"frequency"` // Frequency in Hz

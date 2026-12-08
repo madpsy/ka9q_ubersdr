@@ -101,12 +101,53 @@ export function normaliseDigital(raw) {
     };
 }
 
+// --- what a skimmer spot is ------------------------------------------------
+//
+// The CW stream is the skimmer's, and the skimmer spots RTTY (and, from the
+// skimmer addon, JTTY) on it too. The server sends `mode`; a server from
+// before it did still says so in the comment, where the telnet client keeps
+// the mode word ("CQ RTTY"), and no word there is CW.
+export function cwSpotMode(raw) {
+    const mode = String((raw && raw.mode) || '').trim().toUpperCase();
+    if (mode) return mode;
+    const words = String((raw && raw.comment) || '').toUpperCase().split(/\s+/);
+    if (words.includes('RTTY')) return 'RTTY';
+    if (words.includes('JTTY')) return 'JTTY';
+    return 'CW';
+}
+
+/** Whether a raw skimmer spot is CW: the CW feed keeps nothing else. */
+export const isCwSpot = (raw) => cwSpotMode(raw) === 'CW';
+
+// What the station was doing, from the comment's first word: 'CQ', 'DE', or
+// '' for anything else — heard in somebody else's QSO, a beacon, NCDXF. The
+// server sorts spots the same way (cwskimmer.go cwSpotClass).
+export function cwSpotClass(comment) {
+    const first = String(comment || '').trim().split(/\s+/)[0].toUpperCase();
+    return first === 'CQ' || first === 'DE' ? first : '';
+}
+
+// The CW tab's "Calls" filter. CQ alone by default: a station calling CQ is
+// one you can work. DE adds stations signing their call, usually at the end of
+// a QSO. Heard spots — a call picked out of somebody else's exchange — are
+// not offered: they say a station was there, not that it is looking for you.
+export const CW_CALLS = [
+    { value: 'cq', label: 'CQ' },
+    { value: 'cq_de', label: 'CQ + DE' },
+];
+
+export function cwCallsAccept(calls, spotClass) {
+    if (spotClass === 'CQ') return true;
+    return calls === 'cq_de' && spotClass === 'DE';
+}
+
 export function normaliseCW(raw) {
     return {
         ...base('cw', raw),
         callsign: raw.dx_call || '',
         spotter: raw.spotter || '',
         comment: raw.comment || '',
+        spotClass: cwSpotClass(raw.comment),
         wpm: num(raw.wpm),
         // Present only when the skimmer runs with QRZ callsign lookup on.
         grid: raw.grid || '',
@@ -186,6 +227,7 @@ export const DEFAULT_FILTERS = {
     minWpm: null,       // CW only
     minDistance: null,
     tenMeterBeacons: false,   // CW only; v1 hides them by default
+    cwCalls: 'cq',      // CW only: 'cq' or 'cq_de' (CW_CALLS)
 };
 
 // The band picker's 'auto' lives in lib/bands.js, because the voice skimmer's picker has to
@@ -214,6 +256,7 @@ export function filterSpots(spots, filters, now = Date.now(), dialBand = null) {
         if (f.minWpm != null && (s.wpm == null || s.wpm < f.minWpm)) return false;
         if (f.minDistance != null && (s.distanceKm == null || s.distanceKm < f.minDistance)) return false;
         if (s.kind === 'cw' && !f.tenMeterBeacons && s.frequency >= TEN_M_BEACON_HZ) return false;
+        if (s.kind === 'cw' && !cwCallsAccept(f.cwCalls, s.spotClass)) return false;
         return true;
     });
 }
@@ -248,11 +291,18 @@ export const MARKER_AGE_MIN = { dx: DEFAULT_AGE_MIN.dx, cw: DEFAULT_AGE_MIN.cw }
 // most one per frequency — the skimmer re-spots the same station every few
 // minutes, and stacking those would be a pile of identical pills. The newest
 // wins, which is the one whose age is worth reading.
-export function markerSpots({ spots, kind, startFreq, endFreq, now = Date.now() }) {
+//
+// CW markers follow the Spots panel's Calls setting (`cwCalls`, lib/cwCalls.js):
+// CQ, or CQ and DE, and never heard. Unlike the age window that one is shared,
+// because a marker for a station the list hides, or the reverse, reads as a
+// bug. Dropped before the per-frequency pick, so a later spot of the same
+// station that the setting hides does not hide one it shows.
+export function markerSpots({ spots, kind, startFreq, endFreq, now = Date.now(), cwCalls = DEFAULT_FILTERS.cwCalls }) {
     const maxAgeMs = MARKER_AGE_MIN[kind] * 60000;
     const byFreq = new Map();
     for (const s of spots) {
         if (now - s.at > maxAgeMs) continue;
+        if (kind === 'cw' && !cwCallsAccept(cwCalls, s.spotClass)) continue;
         if (s.frequency < startFreq || s.frequency > endFreq) continue;
         // 100 Hz buckets: the same station re-spotted drifts by a few tens of
         // Hz between reports, and two genuinely different stations that close

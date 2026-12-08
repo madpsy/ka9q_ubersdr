@@ -212,8 +212,23 @@ t('frequency reads as MHz.kHz.Hz with every group padded', () => {
 
 // --- marker matching --------------------------------------------------------
 
-const spot = (frequency, callsign, kind) => ({ frequency, callsign, kind });
+// CW spots as a CQ, the class every Calls setting shows (lib/spots.js).
+const spot = (frequency, callsign, kind, spotClass = kind === 'cw' ? 'CQ' : undefined) =>
+    ({ frequency, callsign, kind, spotClass });
 const mark = (frequency, name, mode) => ({ frequency, name, mode });
+
+t('CW markers are the spots the Calls setting shows: CQ, or CQ and DE, never heard', () => {
+    const cw = [
+        spot(7005000, 'G4ABC', 'cw', 'CQ'),
+        spot(7010000, 'K2XX', 'cw', 'DE'),
+        spot(7015000, 'K3XX', 'cw', ''),
+    ];
+    const names = (opts) => collectMarkers({ cw, ...opts }).map((m) => m.name);
+    assert.deepStrictEqual(names({ cwCalls: 'cq' }), ['G4ABC']);
+    assert.deepStrictEqual(names({ cwCalls: 'cq_de' }), ['G4ABC', 'K2XX']);
+    // No setting passed: the stored one, which with no storage is the default, CQ.
+    assert.deepStrictEqual(names({}), ['G4ABC']);
+});
 
 t('a spot inside the tolerance is the current marker, outside it is not', () => {
     const m = collectMarkers({ cw: [spot(7005000, 'G4ABC', 'cw')] });

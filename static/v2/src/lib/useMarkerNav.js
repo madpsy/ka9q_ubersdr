@@ -18,6 +18,7 @@ import { subscribeVoiceActivity } from './voiceActivity.js';
 import { subscribeConfirmedVoice } from './voiceConfirmed.js';
 import { voiceSkimmerAvailable } from './voiceSkimmer.js';
 import { collectMarkers, findMarkers } from './markerNav.js';
+import { useCwCalls } from './useCwCalls.js';
 import { markerReachable, markerTarget } from './bookmarkTune.js';
 import { onNavTypes, saveNavTypes, savedNavTypes } from './markerNavSettings.js';
 
@@ -79,6 +80,8 @@ export default function useMarkerNav(radio, types) {
         if (!wantsCw) { setCw([]); return undefined; }
         return subscribeSpots('cw', setCw);
     }, [wantsCw]);
+    // Which CW spots are markers: the Spots panel's Calls setting.
+    const cwCalls = useCwCalls();
 
     useEffect(() => {
         if (!wantsVoice) { setVoice([]); return undefined; }
@@ -102,11 +105,12 @@ export default function useMarkerNav(radio, types) {
     const all = useMemo(() => collectMarkers({
         dx,
         cw,
+        cwCalls,
         voice,
         confirmed,
         bookmarks: types.includes('bookmark-server') ? (catalog.bookmarks || []) : [],
         local: types.includes('bookmark-local') ? (catalog.local || []) : [],
-    }), [dx, cw, voice, confirmed, catalog.bookmarks, catalog.local, types]);
+    }), [dx, cw, cwCalls, voice, confirmed, catalog.bookmarks, catalog.local, types]);
 
     // ...and searched per dial position, which is a scan of that list and
     // allocates three references. `all` comes back with it: the drum's ends

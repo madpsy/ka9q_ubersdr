@@ -24,16 +24,17 @@ import { Button, Empty, Icon, Segmented, ShowMore, Switch } from '../components/
 import SpotMap from '../components/SpotMap.jsx';
 import SpotsWorldMap, { placeable } from '../components/SpotsWorldMap.jsx';
 import { countryFlag, freqInRange } from '../lib/format.js';
-import { lookupCallsign } from '../compat/legacyBridge.js';
 import { requestLookup } from '../lib/callsign.js';
 import { getSessionId } from '../radio/session.js';
 import { dxcluster } from '../radio/dxcluster-connection.js';
 import { clearSpots, subscribeSpots } from '../lib/spotStore.js';
+import { setCwCalls } from '../lib/cwCalls.js';
+import { useCwCalls } from '../lib/useCwCalls.js';
 import {
     cwGraphBand, cwGraphCleared, cwGraphFrequency, openCwGraph, setCwGraphContext,
 } from '../compat/cwGraph.js';
 import {
-    AGE_OPTIONS, AUTO_BAND, DEFAULT_AGE_MIN, DEFAULT_FILTERS, DIGITAL_MODES,
+    AGE_OPTIONS, AUTO_BAND, CW_CALLS, DEFAULT_AGE_MIN, DEFAULT_FILTERS, DIGITAL_MODES,
     DISTANCE_OPTIONS, SNR_OPTIONS, WPM_OPTIONS,
     ageLabel, countriesIn, filterSpots, modeForSpot, resolveBandFilter, spotMapUrl,
 } from '../lib/spots.js';
@@ -167,6 +168,12 @@ function Filters({ tab, filters, set, countries, dialBand }) {
                 <Select label="Mode" value={filters.mode} onChange={(v) => set({ mode: v })}>
                     <option value="all">All modes</option>
                     {DIGITAL_MODES.map((m) => <option key={m} value={m}>{m}</option>)}
+                </Select>
+            )}
+
+            {tab === 'cw' && (
+                <Select label="Calls" value={filters.cwCalls} onChange={(v) => set({ cwCalls: v })}>
+                    {CW_CALLS.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
                 </Select>
             )}
 
@@ -359,6 +366,9 @@ export default function SpotsPanel({ minimal }) {
         digital: { ...DEFAULT_FILTERS, age: DEFAULT_AGE_MIN.digital },
         cw: { ...DEFAULT_FILTERS, age: DEFAULT_AGE_MIN.cw },
     }));
+    // The CW Calls filter is not in `filters`: the CW markers follow it too, and
+    // they are drawn while this panel is unmounted. See lib/cwCalls.js.
+    const cwCalls = useCwCalls();
     const [shown, setShown] = useState(PAGE);
     const [now, setNow] = useState(() => Date.now());
     const [state, setState] = useState(dxcluster.state);
@@ -410,7 +420,7 @@ export default function SpotsPanel({ minimal }) {
         lookups: () => !!(serverInfo && serverInfo.lookup_service),
         uuid: () => getSessionId(),
         tune: (t) => { if (t && freqInRange(t.frequency)) actions.tuneTo(t); },
-        lookup: (call) => { if (!requestLookup(call)) lookupCallsign(call); },
+        lookup: (call) => { requestLookup(call); },
         clear: () => clearSpots('cw'),
     });
 
@@ -426,7 +436,7 @@ export default function SpotsPanel({ minimal }) {
     if (!tabs.length) return <Empty>This receiver publishes no spots.</Empty>;
 
     const list = spots;
-    const f = filters[active];
+    const f = active === 'cw' ? { ...filters.cw, cwCalls } : filters[active];
     // The band the dial is in, for the 'auto' band filter — see bandFilter. Worked out
     // here rather than inside the filter so the picker can say which band auto has
     // landed on, which is the difference between a filter you trust and one that seems
@@ -436,7 +446,10 @@ export default function SpotsPanel({ minimal }) {
     const countries = countriesIn(list);
     const page = matched.slice(0, shown);
 
-    const set = (patch) => setFilters((prev) => ({ ...prev, [active]: { ...prev[active], ...patch } }));
+    const set = ({ cwCalls: calls, ...patch }) => {
+        if (calls !== undefined) setCwCalls(calls);
+        setFilters((prev) => ({ ...prev, [active]: { ...prev[active], ...patch } }));
+    };
 
     // Whether a click on a digital row opens the map modal as well as looking the
     // callsign up. On, because the map is the answer to the question a digital
@@ -489,13 +502,13 @@ export default function SpotsPanel({ minimal }) {
     // exist at all.
     const lookups = !!(serverInfo && serverInfo.lookup_service);
 
-    // Where a spot's callsign goes. The in-app panel wins when it is open;
-    // otherwise the v1 popup gets it, if *that* is open. Neither is ever opened
+    // Where a spot's callsign goes: the in-app panel, and the full lookup page,
+    // each if it is open. Neither is ever opened
     // by a click here — a row press that spawned a window would be a row press
     // nobody would risk twice.
     const lookup = (call) => {
         if (!lookups || !call) return;
-        if (!requestLookup(call)) lookupCallsign(call);
+        requestLookup(call);
     };
 
     // Whether this tab's rows can open a map at all: a position from a lookup, or

@@ -30,7 +30,7 @@ import { countryFlag, freqInRange } from '../lib/format.js';
 import { onPhotoShown, photoShown, photoUrl, setPhotoShown } from '../lib/operatorPhoto.js';
 import {
     displayName, distanceBearing, identified, isValidCallsign, lookupCallsignData,
-    normaliseCallsign, onLookupRequest, positionOf,
+    mirrorLookup, normaliseCallsign, onLookupRequest, positionOf,
 } from '../lib/callsign.js';
 import { openCallsignLookup } from '../compat/legacyBridge.js';
 import {
@@ -558,7 +558,14 @@ export default function CallsignPanel({ minimal }) {
             {!minimal && (
                 <form
                     className="cs-form"
-                    onSubmit={(e) => { e.preventDefault(); run(entry); }}
+                    onSubmit={(e) => {
+                        e.preventDefault();
+                        run(entry);
+                        // And the full lookup page, if open. Lookups that come
+                        // in through onLookupRequest have been sent there
+                        // already; this one started here.
+                        mirrorLookup(entry);
+                    }}
                 >
                     <input
                         ref={inputRef}

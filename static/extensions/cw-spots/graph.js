@@ -30,6 +30,30 @@ function cwGraphIso2ToFlag(code) {
     ) + ' ';
 }
 
+// What a skimmer spot is. The CW stream also carries the skimmer's RTTY and
+// JTTY spots; this page is CW only. The server sends `mode`; an older one
+// still names the mode in the comment ("CQ RTTY"), and no word there is CW.
+// The same rules as v2's lib/spots.js (cwSpotMode, cwSpotClass).
+function cwGraphIsCW(spot) {
+    const mode = String((spot && spot.mode) || '').trim().toUpperCase();
+    if (mode) return mode === 'CW';
+    const words = String((spot && spot.comment) || '').toUpperCase().split(/\s+/);
+    return !words.includes('RTTY') && !words.includes('JTTY');
+}
+
+// 'CQ', 'DE', or '' for anything else (heard in a QSO, beacon, NCDXF).
+function cwGraphSpotClass(spot) {
+    const first = String((spot && spot.comment) || '').trim().split(/\s+/)[0].toUpperCase();
+    return first === 'CQ' || first === 'DE' ? first : '';
+}
+
+// The Calls filter: 'cq' (the default) shows stations calling CQ, 'cq_de'
+// adds stations signing DE. Heard spots are never shown.
+function cwGraphCallsAccept(calls, spot) {
+    const cls = cwGraphSpotClass(spot);
+    return cls === 'CQ' || (calls === 'cq_de' && cls === 'DE');
+}
+
 class CWSpotsGraph {
     constructor() {
         this.spots = [];
@@ -37,12 +61,14 @@ class CWSpotsGraph {
         this.ageFilter = 10; // minutes
         this.bandFilter = 'all'; // band filter
         this.snrFilter = -999; // no filter
+        this.callsFilter = 'cq'; // 'cq' or 'cq_de'
         this.lastSpotTime = null;
         this.showLabels = true; // Show callsign labels by default
         this.hoverTune = true; // Tune when hovering over spots
         this.autoTune = false; // Auto-tune to new spots
         this.autoLookup = false; // Update lookup popup on click and frequency change
         this.sessionUuid = ''; // UUID received from parent for lookup popup authentication
+        this.lookupScope = ''; // The receiver tab whose lookups the popup follows (v2)
         this._lookupWindow = null; // Reference to the lookup popup opened from this window
         this._lastAutoLookupCallsign = null; // Track last auto-looked-up callsign to avoid repeated lookups
         this.parentCheckInterval = null;
@@ -154,6 +180,11 @@ class CWSpotsGraph {
                 if (event.data.uuid != null) {
                     this.sessionUuid = event.data.uuid;
                 }
+                // The lookup page follows the receiver tab's lookups on a
+                // channel scoped to that tab; it learns which tab from its URL.
+                if (event.data.lookupScope != null) {
+                    this.lookupScope = event.data.lookupScope;
+                }
                 // Enable/disable the Lookup checkbox based on server capability
                 if (event.data.lookupServiceAvailable != null) {
                     const lookupCheckbox = document.getElementById('lookup-checkbox');
@@ -240,7 +271,7 @@ class CWSpotsGraph {
     
     loadInitialSpots(spots, bandFilter) {
         console.log('CW Spots Graph: Loading', spots.length, 'initial spots');
-        this.spots = spots.map(spot => ({
+        this.spots = spots.filter(cwGraphIsCW).map(spot => ({
             ...spot,
             timestamp: new Date(spot.time)
         }));
@@ -256,6 +287,9 @@ class CWSpotsGraph {
     }
     
     addSpot(spot) {
+        // CW only: the stream's RTTY and JTTY spots are not kept at all
+        if (!cwGraphIsCW(spot)) return;
+
         // Add timestamp
         spot.timestamp = new Date(spot.time);
         
@@ -269,7 +303,8 @@ class CWSpotsGraph {
 
         // Only update latest spot display and auto-tune if spot passes current filters
         const passesFilter = (!this.bandFilter || this.bandFilter === 'all' || spot.band === this.bandFilter)
-            && (this.snrFilter <= -999 || spot.snr >= this.snrFilter);
+            && (this.snrFilter <= -999 || spot.snr >= this.snrFilter)
+            && cwGraphCallsAccept(this.callsFilter, spot);
 
         if (passesFilter) {
             // Update last spot time
@@ -341,6 +376,14 @@ class CWSpotsGraph {
             this.updateViews();
             this.updateUI();
         });
+
+        // Calls filter (CQ, or CQ + DE)
+        document.getElementById('graph-calls-filter').addEventListener('change', (e) => {
+            this.callsFilter = e.target.value === 'cq_de' ? 'cq_de' : 'cq';
+            this.updateViews();
+            this.updateUI();
+            this.updateLatestSpotForBand();
+        });
         
         // Clear button
         document.getElementById('clear-btn').addEventListener('click', () => {
@@ -372,22 +415,24 @@ class CWSpotsGraph {
             this.autoTune = e.target.checked;
         });
 
-        // Lookup checkbox — open lookup window directly (user gesture here); notify parent to get reference
+        // Lookup checkbox — open the lookup window directly (the user gesture is here)
         document.getElementById('lookup-checkbox').addEventListener('change', (e) => {
             this.autoLookup = e.target.checked;
             if (!this.autoLookup) {
                 this._lastAutoLookupCallsign = null; // Reset so next enable fires immediately
             }
             if (this.autoLookup) {
-                const url = `/callsign_lookup.html?uuid=${encodeURIComponent(this.sessionUuid)}`;
+                // Opened here because this is where the click is (a popup opened
+                // from the receiver's window would be blocked). It does not need
+                // to be handed back: every lookup the receiver makes — including
+                // the ones a click here asks for (tune_to_spot_click) — reaches
+                // it on the receiver's lookup channel, scoped to its tab.
+                let url = `/callsign_lookup.html?uuid=${encodeURIComponent(this.sessionUuid)}`;
+                if (this.lookupScope) url += `&scope=${encodeURIComponent(this.lookupScope)}`;
                 if (this._lookupWindow && !this._lookupWindow.closed) {
                     this._lookupWindow.focus();
                 } else {
                     this._lookupWindow = window.open(url, 'callsign_lookup', 'width=520,height=800,resizable=yes,scrollbars=yes');
-                    // Notify parent so it can probe the named window and store its own reference
-                    if (window.opener && !window.opener.closed) {
-                        window.opener.postMessage({ type: 'lookup_window_opened' }, '*');
-                    }
                 }
             }
         });
@@ -998,6 +1043,11 @@ class CWSpotsGraph {
 
             // SNR filter
             if (this.snrFilter > -999 && spot.snr < this.snrFilter) {
+                return false;
+            }
+
+            // Calls filter: CQ, or CQ and DE; never heard
+            if (!cwGraphCallsAccept(this.callsFilter, spot)) {
                 return false;
             }
 

@@ -452,6 +452,16 @@
             font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Tahoma, Geneva, Verdana, 'Twemoji Flags', sans-serif;
         }
 
+        /* The operator's live clock, wherever it is shown, at a constant width.
+           Leaflet sizes the map popup once, when it opens, to the text as it was
+           then, and the clock is rewritten every second: with proportional
+           digits "08:08:08" is wider than "11:11:11", so whenever the time came
+           out wider than at opening the line wrapped. Tabular digits are all the
+           same width, so the width measured at opening holds. */
+        .local-time-live {
+            font-variant-numeric: tabular-nums;
+        }
+
         /* Responsive: stack on narrow windows */
         @media (max-width: 480px) {
             .operator-card {
@@ -1125,7 +1135,10 @@
 
             leafletMarker = L.marker([lat, lon], { icon })
                 .addTo(leafletMap)
-                .bindPopup(`<div style="line-height:1.4;"><b>${flag}${esc(callsign)}</b>${countryLine}${localTimeLine}${popupExtra}</div>`, {
+                // nowrap: each line is one fact, and Leaflet fixes the popup's
+                // width when it opens, so anything that later makes a line wider
+                // (a late font, the day/night emoji flipping) would wrap it.
+                .bindPopup(`<div style="line-height:1.4;white-space:nowrap;"><b>${flag}${esc(callsign)}</b>${countryLine}${localTimeLine}${popupExtra}</div>`, {
                     autoPanPaddingTopLeft: L.point(10, 60)
                 })
                 .openPopup();
@@ -1800,23 +1813,54 @@
                 return;
             }
             if (event.data.type === 'callsign_lookup') {
-                if (event.data.uuid) currentUUID = event.data.uuid;
-                if (event.data.callsign) {
-                    input.value = event.data.callsign.toUpperCase();
-                    doLookup(event.data.callsign);
-                }
-                // Ask the main page to push the current ant switch status immediately
-                // (avoids waiting up to 30 s for the next poll cycle)
-                if (window.opener && !window.opener.closed) {
-                    try {
-                        window.opener.postMessage(
-                            { type: 'request_ant_switch_status' },
-                            window.location.origin
-                        );
-                    } catch (_) {}
-                }
+                handleLookupRequest(event.data);
             }
         });
+
+        // One lookup arriving two ways — the opener's postMessage and the
+        // channel below — or twice in a moment runs once.
+        const REPEAT_MS = 1500;
+        let lastRequest = { call: '', at: 0 };
+
+        function handleLookupRequest(data) {
+            if (data.uuid) currentUUID = data.uuid;
+            if (data.callsign) {
+                const call = String(data.callsign).toUpperCase();
+                const now = Date.now();
+                if (call === lastRequest.call && now - lastRequest.at < REPEAT_MS) return;
+                lastRequest = { call, at: now };
+                input.value = call;
+                doLookup(call);
+            }
+            // Ask the main page to push the current ant switch status immediately
+            // (avoids waiting up to 30 s for the next poll cycle)
+            if (window.opener && !window.opener.closed) {
+                try {
+                    window.opener.postMessage(
+                        { type: 'request_ant_switch_status' },
+                        window.location.origin
+                    );
+                } catch (_) {}
+            }
+        }
+
+        // Every lookup made in the receiver tab, wherever it was made — a spot,
+        // a marker, the Callsign panel — on a same-origin channel, so this page
+        // follows them whoever opened it (the receiver, or the CW graph, which
+        // the receiver holds no window reference for). Only the tab this page
+        // was opened for: `scope` in the URL. A page opened with no scope
+        // follows any tab. The session id comes with each message, and is taken
+        // up, since stopping and starting the receiver changes it.
+        const lookupScope = urlParams.get('scope') || '';
+        if (typeof BroadcastChannel !== 'undefined') {
+            const lookupChannel = new BroadcastChannel('ubersdr.callsign-lookup');
+            lookupChannel.onmessage = (event) => {
+                const data = event.data;
+                if (!data || data.type !== 'callsign_lookup') return;
+                if (lookupScope && data.scope && data.scope !== lookupScope) return;
+                handleLookupRequest(data);
+            };
+        }
 
         // On first load (popup opened via URL), immediately ask the main page for
         // the current ant switch status — don't wait for the next 30 s poll cycle.

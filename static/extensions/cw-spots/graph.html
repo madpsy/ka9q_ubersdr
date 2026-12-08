@@ -6,7 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>CW Spots Graph</title>
     <link rel="stylesheet" href="/leaflet.css">
-    <link rel="stylesheet" href="graph.css?v=14">
+    <link rel="stylesheet" href="graph.css?v=16">
     <script src="/leaflet.js"></script>
     <script src="/chart.umd.min.js"></script>
     <script src="/chartjs-adapter-date-fns.bundle.min.js"></script>
@@ -171,6 +171,13 @@
             <p id="map-footer-text">Click a marker to tune to that spot. Same filters as the chart. Colours indicate SNR: <span class="snr-legend snr-high">Excellent (>26dB)</span> <span class="snr-legend snr-good">Good (13-26dB)</span> <span class="snr-legend snr-fair">Fair (6-12dB)</span> <span class="snr-legend snr-weak">Weak (<6dB)</span> — hollow markers are approximate (country centroid, no QRZ position). Newly arrived spots pulse for a few seconds.</p>
         </div>
 
+        <!-- Drag to share the height between the view above and the decoder's
+             console (CwGraphSplit in graph.js). Hidden while the decoder is
+             collapsed. -->
+        <div class="split-handle" id="decoder-split" role="separator" aria-orientation="horizontal"
+             aria-label="Resize the decoder" tabindex="0"
+             title="Drag to give the waterfall or the decoder more room. Double-click to reset."></div>
+
         <!-- CW Decoder: built here by the v2 bundle below
              (static/v2/src/compat/cwGraphDecoder/), which decodes the
              receiver's audio in this window with the CW neural network. -->
@@ -192,6 +199,6 @@
     
     <script src="graph-waterfall.js?v=9"></script>
     <script src="/v2/dist/cw-graph-decoder.js"></script>
-    <script src="graph.js?v=23"></script>
+    <script src="graph.js?v=24"></script>
 </body>
 </html>

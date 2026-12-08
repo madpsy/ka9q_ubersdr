@@ -346,6 +346,109 @@ function cwGraphCallsAccept(calls, spot) {
     return cls === 'CQ' || (calls === 'cq_de' && cls === 'DE');
 }
 
+// The split between the view (chart, waterfall or map) and the decoder: the
+// handle between them sets the height of the decoder's console, and the view
+// takes the rest. Dragged, moved with the arrow keys (Shift for bigger
+// steps), or reset by a double-click; remembered. Kept between at least three
+// lines of console and CW_SPLIT_MIN_VIEW of view, and pulled back in when the
+// window shrinks.
+const CW_SPLIT_KEY = 'ubersdr.cwgraph.decoderHeight';
+const CW_SPLIT_DEFAULT = 150;      // the console's height, px
+const CW_SPLIT_MIN_CONSOLE = 60;   // three lines
+const CW_SPLIT_MIN_VIEW = 200;
+
+class CwGraphSplit {
+    constructor(handle, panel, onResize) {
+        this.handle = handle;
+        this.panel = panel;
+        this.onResize = onResize;
+        let saved = NaN;
+        try { saved = Number(localStorage.getItem(CW_SPLIT_KEY)); } catch (e) { /* private mode */ }
+        this.height = saved > 0 ? saved : CW_SPLIT_DEFAULT;
+        this.apply(this.height, false);
+
+        handle.addEventListener('pointerdown', (e) => this._down(e));
+        handle.addEventListener('dblclick', () => this.apply(CW_SPLIT_DEFAULT, true));
+        handle.addEventListener('keydown', (e) => {
+            const step = e.shiftKey ? 60 : 15;
+            if (e.key === 'ArrowUp') this.apply(this.height + step, true);
+            else if (e.key === 'ArrowDown') this.apply(this.height - step, true);
+            else if (e.key === 'Home') this.apply(Infinity, true);
+            else if (e.key === 'End') this.apply(0, true);
+            else return;
+            e.preventDefault();
+        });
+        // Kept within its limits as the room changes: the window, the view
+        // switched (the map has a footer), the decoder unfolded.
+        window.addEventListener('resize', () => this.refit());
+        new MutationObserver(() => this.refit()).observe(panel, { attributes: true, attributeFilter: ['class'] });
+    }
+
+    refit() {
+        this.apply(this.height, false);
+    }
+
+    // The view on show: the chart's or the map's box.
+    _view() {
+        for (const id of ['chart-wrapper', 'map-wrapper']) {
+            const node = document.getElementById(id);
+            if (node && node.offsetParent !== null) return node;
+        }
+        return null;
+    }
+
+    // The tallest the console can be with the view kept at its least.
+    _max() {
+        const view = this._view();
+        const consoleBox = this.panel.querySelector('.tp__console');
+        if (!view || !consoleBox || !consoleBox.offsetHeight) return Infinity;
+        return Math.max(CW_SPLIT_MIN_CONSOLE, view.offsetHeight + consoleBox.offsetHeight - CW_SPLIT_MIN_VIEW);
+    }
+
+    // Set the console's height, within its limits; `save` keeps it for next
+    // time. (A height only clamped because the window is small is not saved,
+    // so the window growing again gives it back.)
+    apply(px, save) {
+        const h = Math.round(Math.max(CW_SPLIT_MIN_CONSOLE, Math.min(this._max(), px)));
+        this.panel.style.setProperty('--cwd-console-h', `${h}px`);
+        this.handle.setAttribute('aria-valuenow', String(h));
+        if (save) {
+            this.height = h;
+            try { localStorage.setItem(CW_SPLIT_KEY, String(h)); } catch (e) { /* private mode */ }
+        }
+        if (this.onResize) this.onResize();
+    }
+
+    _down(e) {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        const startY = e.clientY;
+        const start = this.panel.querySelector('.tp__console');
+        const startH = start ? start.offsetHeight : this.height;
+        this.handle.setPointerCapture(e.pointerId);
+        this.handle.classList.add('is-dragging');
+        document.body.classList.add('is-splitting');
+        let frame = 0, y = startY;
+        // Up gives the decoder more, down the view.
+        const move = (ev) => {
+            y = ev.clientY;
+            if (!frame) frame = requestAnimationFrame(() => { frame = 0; this.apply(startH + (startY - y), true); });
+        };
+        const up = () => {
+            this.handle.removeEventListener('pointermove', move);
+            this.handle.removeEventListener('pointerup', up);
+            this.handle.removeEventListener('pointercancel', up);
+            this.handle.classList.remove('is-dragging');
+            document.body.classList.remove('is-splitting');
+            if (frame) cancelAnimationFrame(frame);
+            this.apply(startH + (startY - y), true);
+        };
+        this.handle.addEventListener('pointermove', move);
+        this.handle.addEventListener('pointerup', up);
+        this.handle.addEventListener('pointercancel', up);
+    }
+}
+
 class CWSpotsGraph {
     constructor() {
         this.spots = [];
@@ -1042,6 +1145,7 @@ class CWSpotsGraph {
             // while display:none was wrong. Recalculate now that it is visible.
             if (this.map) this.map.invalidateSize();
         }
+        if (this.split) this.split.refit();
 
         // Render whichever view just became visible with the current filter set.
         this.updateViews();
@@ -1693,6 +1797,15 @@ class CWSpotsGraph {
             uuid: () => this.sessionUuid,
             scope: () => this.lookupScope,
         });
+        // The handle between the view and the decoder. The chart and the
+        // waterfall follow their boxes by themselves; Leaflet has to be told.
+        const handle = document.getElementById('decoder-split');
+        if (handle) {
+            this.split = new CwGraphSplit(handle, root, () => {
+                const mapWrapper = document.getElementById('map-wrapper');
+                if (this.map && mapWrapper && mapWrapper.offsetParent !== null) this.map.invalidateSize();
+            });
+        }
     }
 }
 

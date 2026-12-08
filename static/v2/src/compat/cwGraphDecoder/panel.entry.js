@@ -163,10 +163,21 @@ export function mount(root, opts = {}) {
     const collapseBtn = button({ icon: 'chevron', variant: 'ghost', title: 'Show the decoder', onclick: () => setCollapsed(!s.collapsed) });
     collapseBtn.classList.add('cwd__collapse');
 
+    // Everything in one bar, the console's own switches included, so the
+    // console starts straight under it.
     const head = el('div', { class: 'tp__bar cwd__head' }, [
         el('span', { class: 'cwd__title', text: 'CW Decoder' }),
         status,
         el('span', { class: 'tp__bar-gap' }),
+        toggle({
+            label: 'Timestamp', checked: s.timestamps,
+            title: 'Show the UTC time each line started. Applies to what is already on screen, and to what you copy or save',
+            onchange: (v) => { s.timestamps = v; redraw(); },
+        }),
+        toggle({
+            label: 'Auto-scroll', checked: s.autoScroll, title: 'Keep the newest line in view',
+            onchange: (v) => { s.autoScroll = v; redraw(); },
+        }),
         el('label', {
             class: 'tp__field tp__field--inline',
             title: 'Hide copy the decoder is not confident about. Applies to what is already on screen, and to what you copy or save',
@@ -188,17 +199,6 @@ export function mount(root, opts = {}) {
     const qualityStat = stat('Quality', 'How sure the decoder was of the last text');
 
     const body = el('div', { class: 'cwd__body' }, [
-        el('div', { class: 'tp__controls' }, [
-            toggle({
-                label: 'Timestamp', checked: s.timestamps,
-                title: 'Show the UTC time each line started. Applies to what is already on screen, and to what you copy or save',
-                onchange: (v) => { s.timestamps = v; redraw(); },
-            }),
-            toggle({
-                label: 'Auto-scroll', checked: s.autoScroll, title: 'Keep the newest line in view',
-                onchange: (v) => { s.autoScroll = v; redraw(); },
-            }),
-        ]),
         hint, warn, consoleBox,
         el('div', { class: 'tp__foot' }, [pitchStat.node, speedStat.node, qualityStat.node]),
     ]);

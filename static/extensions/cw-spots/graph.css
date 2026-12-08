@@ -283,6 +283,53 @@ body {
     cursor: crosshair;
 }
 
+/* The line between the view and the decoder, to drag. It takes the place of
+   the 6px gap either side of it, so it costs no height; only the bar in its
+   middle shows, and brightens to say it can be moved. */
+.split-handle {
+    flex-shrink: 0;
+    height: 10px;
+    margin: -5px 0;
+    position: relative;
+    z-index: 1;
+    cursor: row-resize;
+    touch-action: none;
+}
+
+.split-handle::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 3px;
+    width: 40px;
+    height: 4px;
+    margin-left: -20px;
+    border-radius: 2px;
+    background: #444;
+    transition: background 0.15s;
+}
+
+.split-handle:hover::after,
+.split-handle:focus-visible::after,
+.split-handle.is-dragging::after {
+    background: #4CAF50;
+}
+
+.split-handle:focus-visible {
+    outline: none;
+}
+
+/* Nothing to share while the decoder is folded away. */
+.split-handle:has(+ .cwd.is-collapsed) {
+    display: none;
+}
+
+body.is-splitting,
+body.is-splitting * {
+    cursor: row-resize !important;
+    user-select: none;
+}
+
 /* A toggle that does not apply right now (the Waterfall, on All Bands) */
 .control-group label.disabled {
     opacity: 0.5;
@@ -296,7 +343,7 @@ body {
     background: #1a1a1a;
     border-radius: 6px;
     overflow: hidden;
-    min-height: 300px;
+    min-height: 200px;
 }
 
 #spots-map {
@@ -611,7 +658,7 @@ body {
 .cwd__body { display: flex; flex-direction: column; gap: 7px; margin-top: 7px; }
 .cwd__collapse svg { transition: transform var(--dur) var(--ease); transform: rotate(180deg); }
 .cwd.is-collapsed .cwd__collapse svg { transform: none; }
-.cwd .tp__console { height: 150px; flex: none; border-radius: 0 0 var(--radius-sm) var(--radius-sm); }
+.cwd .tp__console { height: var(--cwd-console-h, 150px); flex: none; border-radius: 0 0 var(--radius-sm) var(--radius-sm); }
 
 /* ── v2: the teleprinter layout the CW panel borrows ── */
 .cwd.tp { display: flex; flex-direction: column; }
@@ -619,6 +666,7 @@ body {
 .cwd .tp__controls,
 .cwd .tp__foot { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .cwd .tp__controls { gap: 10px; }
+.cwd .cwd__head { gap: 6px 10px; }
 .cwd .tp__bar-gap { flex: 1; }
 .cwd .tp__status {
     padding: 2px 8px;

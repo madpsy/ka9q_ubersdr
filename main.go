@@ -1368,6 +1368,9 @@ func main() {
 		receiverLon := config.Admin.GPS.Lon
 
 		cwSkimmer = NewCWSkimmerClient(cwskimmerConfig, globalCTY, receiverLat, receiverLon, config.Receiver.MaxFreq())
+		// With the skimmer's feed on, CW spots come from it alone: no telnet
+		// connection, even with cwskimmer.yaml enabled (spot_delivery.go).
+		cwSkimmer.SetFeedOnly(config.SkimmerFeed.Enabled)
 
 		// Initialize metrics tracker if enabled
 		if cwskimmerConfig.MetricsLogEnabled {
@@ -1415,7 +1418,7 @@ func main() {
 
 		// Initialize PSKReporter if enabled: for the telnet connection's spots
 		// only, never for the skimmer feed's (the skimmer reports its own).
-		if cwskimmerConfig.Enabled && cwskimmerConfig.PSKReporterEnabled {
+		if cwSkimmer.TelnetEnabled() && cwskimmerConfig.PSKReporterEnabled {
 			programName := fmt.Sprintf("%s %s", "UberSDR", Version)
 			pskReporter, err := NewPSKReporter(
 				cwskimmerConfig.PSKReporterCallsign,

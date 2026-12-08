@@ -102,6 +102,10 @@ type CWSkimmerClient struct {
 	receiverLon       float64
 	prometheusMetrics *PrometheusMetrics
 	metrics           *CWSkimmerMetrics
+	// feedOnly is set when the skimmer's feed is on: CW spots then come from
+	// the feed alone, and the telnet connection is not made even with
+	// cwskimmer.yaml enabled (see SetFeedOnly).
+	feedOnly bool
 }
 
 // NewCWSkimmerClient creates a new CW Skimmer client
@@ -117,6 +121,15 @@ func NewCWSkimmerClient(config *CWSkimmerConfig, ctyDatabase *CTYDatabase, recei
 		receiverLat:     receiverLat,
 		receiverLon:     receiverLon,
 	}
+}
+
+// SetFeedOnly makes the skimmer's feed this client's only source of spots:
+// Start then makes no telnet connection, whatever cwskimmer.yaml says.  Two
+// sources would spot every station twice, with copies that differ in time
+// (the telnet client stamps its own) and frequency (telnet gives 100 Hz), so
+// nothing downstream could tell them apart.  Call before Start.
+func (c *CWSkimmerClient) SetFeedOnly(on bool) {
+	c.feedOnly = on
 }
 
 // SetSpotsLogger sets the spots logger for CSV logging
@@ -143,6 +156,10 @@ func (c *CWSkimmerClient) SetMetrics(m *CWSkimmerMetrics) {
 func (c *CWSkimmerClient) Start() error {
 	if !c.config.Enabled {
 		log.Println("CW Skimmer: telnet client disabled in configuration")
+		return nil
+	}
+	if c.feedOnly {
+		log.Println("CW Skimmer: telnet client not started: CW spots come from the skimmer feed alone")
 		return nil
 	}
 
@@ -602,10 +619,11 @@ func (c *CWSkimmerClient) IngestSpot(spot CWSkimmerSpot) {
 }
 
 // TelnetEnabled reports whether this client connects to a CW Skimmer server
-// of its own (cwskimmer.yaml enabled).  When it does not, it only delivers
-// ingested spots, and has no connection to be healthy or not.
+// of its own (cwskimmer.yaml enabled, and the skimmer feed off).  When it
+// does not, it only delivers ingested spots, and has no connection to be
+// healthy or not.
 func (c *CWSkimmerClient) TelnetEnabled() bool {
-	return c != nil && c.config != nil && c.config.Enabled
+	return c != nil && c.config != nil && c.config.Enabled && !c.feedOnly
 }
 
 // parseCWSpot attempts to parse a CW spot from a line

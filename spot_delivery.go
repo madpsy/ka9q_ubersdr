@@ -12,6 +12,9 @@ package main
 //	digital: decoder.enabled  or skimmer_feed.enabled
 //	CW:      cwskimmer.enabled or skimmer_feed.enabled
 //
+// The feed takes over CW entirely: with it on, cwskimmer.yaml's telnet
+// connection is not made (CWSkimmerClient.SetFeedOnly), as it would spot
+// every station a second time.
 // With only the feed, the MultiDecoder runs ingest-only (no bands, no
 // reporters) and the CWSkimmerClient has no telnet connection; their store
 // settings come from decoder.yaml and cwskimmer.yaml when present (enabled
@@ -121,8 +124,9 @@ func prepareCWSkimmerStoreConfig(cw *CWSkimmerConfig, feedEnabled bool, configDi
 }
 
 // skimmerFeedOverlapWarnings are the reasons to warn when the skimmer's feed
-// is on alongside UberSDR's own sources: the same stations would be spotted
-// twice, and UberSDR would report its own copies as the skimmer reports its.
+// is on alongside UberSDR's own sources: the decoders' stations would be
+// spotted twice, and reported as the skimmer reports its own; the CW telnet
+// client is set aside, which its owner should know.
 func skimmerFeedOverlapWarnings(cfg *Config, cw *CWSkimmerConfig, md *MultiDecoder, cwc *CWSkimmerClient) []string {
 	if !cfg.SkimmerFeed.Enabled {
 		return nil
@@ -134,11 +138,9 @@ func skimmerFeedOverlapWarnings(cfg *Config, cw *CWSkimmerConfig, md *MultiDecod
 			"reports its. Set decoder.enabled: false to take digital spots from the skimmer alone.")
 	}
 	if cw != nil && cw.Enabled {
-		msg := "cwskimmer.yaml's CW Skimmer client is on as well as the skimmer feed: its CW spots come twice"
-		if strings.EqualFold(cw.Host, "skimmer") {
-			msg += " (it reads the skimmer's own telnet port, so every one)"
-		}
-		w = append(w, msg+". Set enabled: false in cwskimmer.yaml to take CW spots from the skimmer feed alone.")
+		w = append(w, "cwskimmer.yaml's CW Skimmer client is enabled, but with the skimmer feed on CW spots come "+
+			"from the feed alone: the telnet connection to "+cw.Host+" is not made, and its spots are not "+
+			"reported to PSK Reporter. Set enabled: false in cwskimmer.yaml to silence this.")
 	}
 	if md == nil {
 		w = append(w, "no decoder spot delivery could be made: the skimmer feed's digital spots will be dropped")

@@ -367,6 +367,33 @@ func TestCWClientIngestOnly(t *testing.T) {
 	}
 }
 
+// With the skimmer feed on, a cwskimmer.yaml telnet client is set aside: the
+// feed is the only source, or every station would be spotted twice.
+func TestCWClientFeedOnlyIgnoresTelnet(t *testing.T) {
+	cfg := &CWSkimmerConfig{Enabled: true, Host: "127.0.0.1", Port: 1, Callsign: "N0CALL", PSKReporterEnabled: true}
+	c := NewCWSkimmerClient(cfg, nil, 0, 0, 30_000_000)
+	if !c.TelnetEnabled() {
+		t.Fatal("telnet not enabled before SetFeedOnly")
+	}
+	c.SetFeedOnly(true)
+	if c.TelnetEnabled() {
+		t.Fatal("telnet enabled with the feed on")
+	}
+	if err := c.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer c.Stop()
+	time.Sleep(50 * time.Millisecond)
+	if c.IsConnected() || c.conn.Load() != nil {
+		t.Fatal("a telnet connection was attempted")
+	}
+	var mu sync.Mutex
+	n := 0
+	c.OnSpot(func(CWSkimmerSpot) { mu.Lock(); n++; mu.Unlock() })
+	c.IngestSpot(skimmerFeedCWSpot(parseFeedSpot(t, feedCWQRZ)))
+	waitForFeed(t, "the feed's spot delivered", func() bool { mu.Lock(); defer mu.Unlock(); return n == 1 })
+}
+
 func TestCWIngestNilSafe(t *testing.T) {
 	var c *CWSkimmerClient
 	c.IngestSpot(CWSkimmerSpot{Frequency: 7e6})
@@ -472,12 +499,12 @@ func TestSkimmerFeedOverlapWarnings(t *testing.T) {
 	}
 	cfg.Decoder.Enabled = true
 	w := skimmerFeedOverlapWarnings(cfg, &CWSkimmerConfig{Enabled: true, Host: "Skimmer"}, md, cwc)
-	if len(w) != 2 || !strings.Contains(w[0], "decoder.enabled: false") || !strings.Contains(w[1], "telnet port") {
+	if len(w) != 2 || !strings.Contains(w[0], "decoder.enabled: false") || !strings.Contains(w[1], "connection to Skimmer is not made") {
 		t.Errorf("warnings = %q", w)
 	}
 	cfg.Decoder.Enabled = false
 	w = skimmerFeedOverlapWarnings(cfg, &CWSkimmerConfig{Enabled: true, Host: "cwskimmer"}, nil, nil)
-	if len(w) != 3 || strings.Contains(w[0], "telnet port") || !strings.Contains(w[1], "digital spots will be dropped") ||
+	if len(w) != 3 || !strings.Contains(w[0], "feed alone") || !strings.Contains(w[1], "digital spots will be dropped") ||
 		!strings.Contains(w[2], "CW spots will be dropped") {
 		t.Errorf("warnings = %q", w)
 	}

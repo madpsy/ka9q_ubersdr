@@ -672,6 +672,14 @@ class CWSpotsGraph {
             });
         }
 
+        // Waterfall contrast
+        const contrastSelect = document.getElementById('waterfall-contrast');
+        if (contrastSelect) {
+            contrastSelect.addEventListener('change', (e) => {
+                if (this.waterfallView) this.waterfallView.setContrast(e.target.value);
+            });
+        }
+
         // Waterfall view
         document.getElementById('waterfall-checkbox').addEventListener('change', (e) => {
             this.waterfallOn = e.target.checked;
@@ -1063,11 +1071,19 @@ class CWSpotsGraph {
             else if (!band) this.waterfallView.dropBand();
             else this.waterfallView.stopStream();
         }
-        const paletteGroup = document.getElementById('waterfall-palette-group');
-        if (paletteGroup) paletteGroup.style.display = active ? '' : 'none';
+        for (const id of ['waterfall-palette-group', 'waterfall-contrast-group']) {
+            const group = document.getElementById(id);
+            if (group) group.style.display = active ? '' : 'none';
+        }
+        // The selects show what the view uses: its saved choices, which the
+        // browser's own form restore could otherwise contradict.
         const paletteSelect = document.getElementById('waterfall-palette');
         if (paletteSelect && this.waterfallView && paletteSelect.value !== this.waterfallView.palette) {
             paletteSelect.value = this.waterfallView.palette;
+        }
+        const contrastSelect = document.getElementById('waterfall-contrast');
+        if (contrastSelect && this.waterfallView && contrastSelect.value !== this.waterfallView.contrast) {
+            contrastSelect.value = this.waterfallView.contrast;
         }
         const chartCanvas = document.getElementById('spotsChart');
         const wfCanvas = document.getElementById('waterfallCanvas');

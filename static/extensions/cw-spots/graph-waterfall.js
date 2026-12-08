@@ -208,6 +208,44 @@ function cwWfSavePalette(name) {
     try { localStorage.setItem(CW_WF_PALETTE_KEY, name); } catch (e) { /* private mode */ }
 }
 
+// Contrast: where the colour scale starts and ends, against the two levels
+// the waterfall tracks — the noise (its 10th percentile, and its median) and
+// the strongest signals (the 99.9th percentile; a CW band is mostly noise).
+//
+//   low     starts well under the noise, so the noise is a dim texture, and
+//           ends above the strongest signal, so nothing saturates.
+//   medium  just under the noise, just over the strongest signal.
+//   high    starts above most of the noise, so the background is black, and
+//           ends short of the strongest signal, so a modest one reaches the
+//           bright end of the palette: what makes a weak CW trace stand out.
+//
+// floor: from the 10th percentile, or for high from the median, since it is
+// the bulk of the noise that has to go black. ceil: from the peak. span: the
+// least the scale may cover, in dB, so a quiet band is not stretched until
+// its noise looks like signals. gamma: below 1 lifts the bottom of the scale —
+// high uses it so a signal a few dB out of the noise lands well up the
+// palette, and since everything under the floor is already black, lifting the
+// rest cannot bring the noise back.
+const CW_WF_CONTRASTS = {
+    low:    { from: 'p10', floor: -8, ceil: 6,   span: 45, gamma: 1 },
+    medium: { from: 'p10', floor: -3, ceil: 3,   span: 30, gamma: 1 },
+    high:   { from: 'p50', floor: 5,  ceil: -10, span: 18, gamma: 0.6 },
+};
+const CW_WF_CONTRAST_DEFAULT = 'medium';
+const CW_WF_CONTRAST_KEY = 'ubersdr.cwgraph.contrast';
+
+function cwWfContrastName(name) {
+    return Object.prototype.hasOwnProperty.call(CW_WF_CONTRASTS, name) ? name : CW_WF_CONTRAST_DEFAULT;
+}
+
+function cwWfSavedContrast() {
+    try { return cwWfContrastName(localStorage.getItem(CW_WF_CONTRAST_KEY)); } catch (e) { return CW_WF_CONTRAST_DEFAULT; }
+}
+
+function cwWfSaveContrast(name) {
+    try { localStorage.setItem(CW_WF_CONTRAST_KEY, name); } catch (e) { /* private mode */ }
+}
+
 // RGB at position f (0–1) along a palette's stops.
 function cwWfColourAt(stops, f) {
     if (f <= stops[0][0]) return stops[0].slice(1);
@@ -222,9 +260,10 @@ function cwWfColourAt(stops, f) {
 }
 
 class CwWaterfallHistory {
-    constructor(meta, palette) {
+    constructor(meta, palette, contrast) {
         this.meta = meta;
         this.palette = cwWfPaletteName(palette);
+        this.contrast = cwWfContrastName(contrast);
         this.n = meta.bin_count;
         this.bw = meta.bin_bandwidth;
         // radiod's bins after the unwrap: bin n/2 is the centre frequency.
@@ -240,11 +279,13 @@ class CwWaterfallHistory {
         this.written = [];
 
         // Colour range, dB. colourVersion moves when it does, and the view
-        // then recolours everything.
+        // then recolours everything. The levels it is set from are tracked
+        // whatever the contrast, so changing contrast needs no relearning.
         this.lo = null;
         this.hi = null;
-        this.loEma = null;
-        this.hiEma = null;
+        this.p10Ema = null;
+        this.p50Ema = null;
+        this.peakEma = null;
         this.rangeChangedAt = 0;
         this.lut = new Uint32Array(256);
         this.lutView = new Uint8Array(this.lut.buffer);
@@ -334,14 +375,44 @@ class CwWaterfallHistory {
         this.colourVersion++;
     }
 
+    // A new contrast moves the range at once, from the levels already known.
+    setContrast(name) {
+        this.contrast = cwWfContrastName(name);
+        if (this.p10Ema === null) return;
+        const t = this._target();
+        this.lo = t.lo;
+        this.hi = t.hi;
+        this.rangeChangedAt = Date.now();
+        this._buildLut();
+        this.colourVersion++;
+    }
+
+    // The range the levels and the contrast ask for, unrounded.
+    _targetExact() {
+        const c = CW_WF_CONTRASTS[this.contrast];
+        const lo = (c.from === 'p50' ? this.p50Ema : this.p10Ema) + c.floor;
+        return { lo, hi: Math.max(this.peakEma + c.ceil, lo + c.span) };
+    }
+
+    // ...in whole 2 dB steps, which is what is applied.
+    _target() {
+        const t = this._targetExact();
+        const step = v => Math.round(v / 2) * 2;
+        const lo = step(t.lo);
+        return { lo, hi: Math.max(step(t.hi), lo + CW_WF_CONTRASTS[this.contrast].span) };
+    }
+
     _buildLut() {
         const lo = this.lo, hi = this.hi;
         const stops = CW_WF_PALETTES[this.palette];
+        const gamma = CW_WF_CONTRASTS[this.contrast].gamma;
         const bytes = this.lutView;
         bytes[0] = bytes[1] = bytes[2] = bytes[3] = 0;   // no reading: transparent
         for (let v = 1; v < 256; v++) {
             const db = v - CW_WF_DB_OFFSET;
-            const [r, g, b] = cwWfColourAt(stops, (db - lo) / (hi - lo));
+            let t = (db - lo) / (hi - lo);
+            if (gamma !== 1) t = t <= 0 ? 0 : Math.pow(Math.min(1, t), gamma);
+            const [r, g, b] = cwWfColourAt(stops, t);
             bytes[v * 4] = r;
             bytes[v * 4 + 1] = g;
             bytes[v * 4 + 2] = b;
@@ -365,28 +436,28 @@ class CwWaterfallHistory {
         if (vals.length < n * 0.1 || vals.length < 2) return;
         vals.sort((a, b) => a - b);
         const pct = f => vals[Math.min(vals.length - 1, Math.round(f * (vals.length - 1)))];
-        // The ceiling from the very top: a CW band is mostly noise, and a
-        // dozen signals in 1750 bins are under 1% of them, so even the 99.5th
+        // The peak from the very top: a CW band is mostly noise, and a dozen
+        // signals in 1750 bins are under 1% of them, so even the 99.5th
         // percentile is still noise and every signal would saturate.
-        const floor = pct(0.10) - 3;
-        const ceil = pct(0.999) + 3;
+        const p10 = pct(0.10), p50 = pct(0.50), peak = pct(0.999);
 
-        if (this.loEma === null) {
-            this.loEma = floor;
-            this.hiEma = ceil;
+        if (this.p10Ema === null) {
+            this.p10Ema = p10;
+            this.p50Ema = p50;
+            this.peakEma = peak;
         } else {
-            this.loEma += (floor - this.loEma) * 0.05;
-            this.hiEma += (ceil - this.hiEma) * (ceil > this.hiEma ? 0.3 : 0.02);
+            this.p10Ema += (p10 - this.p10Ema) * 0.05;
+            this.p50Ema += (p50 - this.p50Ema) * 0.05;
+            this.peakEma += (peak - this.peakEma) * (peak > this.peakEma ? 0.3 : 0.02);
         }
-        const step = v => Math.round(v / 2) * 2;
-        const lo = step(this.loEma);
-        const hi = Math.max(step(this.hiEma), lo + 30);
+        const exact = this._targetExact();
+        const t = this._target();
         const now = Date.now();
         const first = this.lo === null;
-        const drift = first ? Infinity : Math.max(Math.abs(this.loEma - this.lo), Math.abs(Math.max(this.hiEma, this.lo + 30) - this.hi));
+        const drift = first ? Infinity : Math.max(Math.abs(exact.lo - this.lo), Math.abs(exact.hi - this.hi));
         if (!first && (drift < 4 || now - this.rangeChangedAt < 5000)) return;
-        this.lo = lo;
-        this.hi = hi;
+        this.lo = t.lo;
+        this.hi = t.hi;
         this.rangeChangedAt = now;
         this._buildLut();
         this.colourVersion++;
@@ -555,9 +626,9 @@ class CwWaterfallImage {
 // ── The stream ──────────────────────────────────────────────────────────────
 
 class CwWaterfallStream {
-    constructor(meta, palette, onUpdate) {
+    constructor(meta, palette, contrast, onUpdate) {
         this.meta = meta;
-        this.history = new CwWaterfallHistory(meta, palette);
+        this.history = new CwWaterfallHistory(meta, palette, contrast);
         this.onUpdate = onUpdate;
         this.codes = null;
         this.scale = null;
@@ -676,6 +747,7 @@ class CwWaterfallView {
         this.plot = null;
         this.image = new CwWaterfallImage();
         this.palette = cwWfSavedPalette();
+        this.contrast = cwWfSavedContrast();
         this.looping = false;
         this.drawnAt = 0;            // the time at the right edge, last draw
 
@@ -697,7 +769,7 @@ class CwWaterfallView {
             return;
         }
         this.stopStream();
-        this.stream = new CwWaterfallStream(meta, this.palette, () => this.render());
+        this.stream = new CwWaterfallStream(meta, this.palette, this.contrast, () => this.render());
         this.stream.start();
         this.image = new CwWaterfallImage();
         this.render();
@@ -707,6 +779,13 @@ class CwWaterfallView {
         this.palette = cwWfPaletteName(name);
         cwWfSavePalette(this.palette);
         if (this.stream) this.stream.history.setPalette(this.palette);
+        this.render();
+    }
+
+    setContrast(name) {
+        this.contrast = cwWfContrastName(name);
+        cwWfSaveContrast(this.contrast);
+        if (this.stream) this.stream.history.setContrast(this.contrast);
         this.render();
     }
 

@@ -114,6 +114,15 @@
                 <select id="waterfall-palette"></select>
             </div>
 
+            <div class="control-group" id="waterfall-contrast-group" style="display: none;">
+                <label for="waterfall-contrast">Contrast:</label>
+                <select id="waterfall-contrast" title="High: the noise goes black and weak signals stand out. Low: the noise shows, and strong signals do not saturate.">
+                    <option value="low">Low</option>
+                    <option value="medium" selected>Medium</option>
+                    <option value="high">High</option>
+                </select>
+            </div>
+
             <div class="control-group">
                 <label>
                     <input type="checkbox" id="hover-tune-checkbox" checked>
@@ -219,7 +228,7 @@
         </div>
     </div>
     
-    <script src="graph-waterfall.js?v=3"></script>
-    <script src="graph.js?v=15"></script>
+    <script src="graph-waterfall.js?v=4"></script>
+    <script src="graph.js?v=16"></script>
 </body>
 </html>

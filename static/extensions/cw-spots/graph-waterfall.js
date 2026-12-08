@@ -137,42 +137,94 @@ function cwWfLoadBands() {
 const CW_WF_DB_OFFSET = 200;
 // The longest Max Age is an hour; a minute more so its left edge is filled.
 const CW_WF_MAX_SECONDS = 3660;
-// Bounds the memory a wide band costs: seconds × bins, in bytes for the values
-// and four times that for the image. 10 M cells is 40 MB of image at most — the
-// widest default band, 80m at 2500 bins, still gets the full hour.
+// Bounds the memory a wide band costs: seconds × bins, a byte each. 10 M cells
+// is 10 MB — the widest default band, 80m at 2500 bins, still gets the hour.
 const CW_WF_MAX_CELLS = 10e6;
 
-// The colour scale. The palette runs dark blue at the noise floor through cyan
-// and yellow to red; the range follows the band, slowly, so the picture does
-// not breathe (the same idea as v2's band spectrum, simpler).
-const CW_WF_PALETTE = [
-    [0.00, [4, 8, 24]],
-    [0.20, [10, 40, 110]],
-    [0.45, [0, 150, 200]],
-    [0.65, [90, 220, 120]],
-    [0.80, [250, 225, 30]],
-    [0.92, [255, 120, 0]],
-    [1.00, [255, 30, 30]],
-];
+// The palettes: a copy of the main v2 interface's (static/v2/src/lib/palettes.js
+// — STOPS, and each palette's dial colour from MARKS), which this plain page
+// cannot import. That file is the definition. Each stop is [position, r, g, b].
+const CW_WF_PALETTES = {
+    turbo: [
+        [0.00, 48, 18, 59], [0.13, 70, 107, 227], [0.25, 54, 168, 237],
+        [0.38, 42, 217, 184], [0.50, 118, 244, 112], [0.63, 200, 246, 56],
+        [0.75, 253, 197, 39], [0.88, 245, 111, 25], [1.00, 122, 4, 3],
+    ],
+    viridis: [
+        [0.00, 68, 1, 84], [0.25, 59, 82, 139], [0.50, 33, 145, 140],
+        [0.75, 94, 201, 98], [1.00, 253, 231, 37],
+    ],
+    inferno: [
+        [0.00, 0, 0, 4], [0.25, 87, 16, 110], [0.50, 188, 55, 84],
+        [0.75, 249, 142, 9], [1.00, 252, 255, 164],
+    ],
+    magma: [
+        [0.00, 0, 0, 4], [0.25, 81, 18, 124], [0.50, 183, 55, 121],
+        [0.75, 252, 137, 97], [1.00, 252, 253, 191],
+    ],
+    classic: [
+        [0.00, 0, 0, 0], [0.20, 0, 0, 140], [0.40, 0, 160, 220],
+        [0.62, 240, 230, 60], [0.82, 240, 90, 30], [1.00, 255, 255, 255],
+    ],
+    mono: [
+        [0.00, 4, 5, 8], [1.00, 245, 248, 255],
+    ],
+    ice: [
+        [0.00, 4, 8, 16], [0.35, 12, 66, 104], [0.7, 62, 180, 208],
+        [1.00, 226, 250, 255],
+    ],
+    radar: [
+        [0.00, 2, 10, 5], [0.30, 6, 54, 24], [0.55, 12, 122, 46],
+        [0.78, 46, 200, 78], [0.92, 130, 240, 132], [1.00, 226, 255, 226],
+    ],
+};
 
-function cwWfColourAt(f) {
-    const p = CW_WF_PALETTE;
-    if (f <= 0) return p[0][1];
-    if (f >= 1) return p[p.length - 1][1];
-    for (let i = 1; i < p.length; i++) {
-        if (f <= p[i][0]) {
-            const [f0, c0] = p[i - 1];
-            const [f1, c1] = p[i];
-            const t = (f - f0) / (f1 - f0);
-            return [0, 1, 2].map(k => Math.round(c0[k] + (c1[k] - c0[k]) * t));
+// The tuned-frequency line, in a hue each palette never reaches (v2's dial).
+const CW_WF_PALETTE_MARK = {
+    turbo: '#ff2ec4', viridis: '#ff4d4d', inferno: '#34e5ff', magma: '#34e5ff',
+    classic: '#ff2ec4', mono: '#ffd166', ice: '#ffb020', radar: '#ffd166',
+};
+
+const CW_WF_PALETTE_DEFAULT = 'classic';   // v2's first-run palette
+const CW_WF_PALETTE_KEY = 'ubersdr.cwgraph.palette';
+
+function cwWfPaletteName(name) {
+    return Object.prototype.hasOwnProperty.call(CW_WF_PALETTES, name) ? name : CW_WF_PALETTE_DEFAULT;
+}
+
+// The palette to start with: the one last chosen here, or else the one the
+// main interface is using, so the two waterfalls look alike until told not to.
+function cwWfSavedPalette() {
+    try {
+        const own = localStorage.getItem(CW_WF_PALETTE_KEY);
+        if (own) return cwWfPaletteName(own);
+        const display = JSON.parse(localStorage.getItem('ubersdr.v2.display') || 'null');
+        if (display && display.palette) return cwWfPaletteName(display.palette);
+    } catch (e) { /* private mode, or not JSON */ }
+    return CW_WF_PALETTE_DEFAULT;
+}
+
+function cwWfSavePalette(name) {
+    try { localStorage.setItem(CW_WF_PALETTE_KEY, name); } catch (e) { /* private mode */ }
+}
+
+// RGB at position f (0–1) along a palette's stops.
+function cwWfColourAt(stops, f) {
+    if (f <= stops[0][0]) return stops[0].slice(1);
+    for (let i = 1; i < stops.length; i++) {
+        if (f <= stops[i][0]) {
+            const a = stops[i - 1], b = stops[i];
+            const t = (f - a[0]) / ((b[0] - a[0]) || 1);
+            return [1, 2, 3].map(k => Math.round(a[k] + (b[k] - a[k]) * t));
         }
     }
-    return p[p.length - 1][1];
+    return stops[stops.length - 1].slice(1);
 }
 
 class CwWaterfallHistory {
-    constructor(meta) {
+    constructor(meta, palette) {
         this.meta = meta;
+        this.palette = cwWfPaletteName(palette);
         this.n = meta.bin_count;
         this.bw = meta.bin_bandwidth;
         // radiod's bins after the unwrap: bin n/2 is the centre frequency.
@@ -183,17 +235,12 @@ class CwWaterfallHistory {
         this.values = new Uint8Array(this.cap * this.n);
         this.seconds = new Float64Array(this.cap).fill(-1);
         this.newest = -1;            // the latest second written
+        // The seconds written or blanked since the view last looked — it
+        // redraws only those (CwWaterfallImage.update).
+        this.written = [];
 
-        // The image: one pixel column per second, one row per bin, highest
-        // frequency at the top. A ring like the values, x = second mod cap.
-        this.image = document.createElement('canvas');
-        this.image.width = this.cap;
-        this.image.height = this.n;
-        this.imageCtx = this.image.getContext('2d');
-        this.column = this.imageCtx.createImageData(1, this.n);
-        this.columnU32 = new Uint32Array(this.column.data.buffer);
-
-        // Colour range, dB.
+        // Colour range, dB. colourVersion moves when it does, and the view
+        // then recolours everything.
         this.lo = null;
         this.hi = null;
         this.loEma = null;
@@ -201,11 +248,18 @@ class CwWaterfallHistory {
         this.rangeChangedAt = 0;
         this.lut = new Uint32Array(256);
         this.lutView = new Uint8Array(this.lut.buffer);
+        this.colourVersion = 0;
     }
 
-    // Where a frequency sits in the image, in rows from the top (fractional).
-    rowOf(hz) {
-        return (this.topHz - hz) / this.bw;
+    // The bin whose centre is nearest a frequency (not clamped to the band).
+    binOf(hz) {
+        return Math.round((hz - this.firstHz) / this.bw);
+    }
+
+    // The ring slot of a second still held, or -1.
+    slotOf(second) {
+        const idx = ((second % this.cap) + this.cap) % this.cap;
+        return this.seconds[idx] === second ? idx : -1;
     }
 
     // The dB reading at a second and frequency, or null.
@@ -246,7 +300,7 @@ class CwWaterfallHistory {
             v = v < 1 ? 0 : v > 255 ? 255 : v;
             if (fresh || v > this.values[base + i]) this.values[base + i] = v;
         }
-        if (this.lo !== null) this._paint(idx);
+        this._wrote(second);
         return true;
     }
 
@@ -254,30 +308,40 @@ class CwWaterfallHistory {
         const idx = second % this.cap;
         this.seconds[idx] = -1;
         this.values.fill(0, idx * this.n, (idx + 1) * this.n);
-        this.imageCtx.clearRect(idx, 0, 1, this.n);
+        this._wrote(second);
     }
 
-    _paint(idx) {
-        const n = this.n;
-        const base = idx * n;
-        const out = this.columnU32;
-        for (let i = 0; i < n; i++) out[n - 1 - i] = this.lut[this.values[base + i]];
-        this.imageCtx.putImageData(this.column, idx, 0);
+    _wrote(second) {
+        const w = this.written;
+        if (w[w.length - 1] !== second) w.push(second);
+        // Nobody drained it (the view is hidden): it only needs to say
+        // "everything", which an overflow does by its length.
+        if (w.length > this.cap) w.splice(0, w.length - this.cap);
     }
 
-    _repaintAll() {
-        for (let idx = 0; idx < this.cap; idx++) {
-            if (this.seconds[idx] >= 0) this._paint(idx);
-        }
+    // The seconds written since the last call.
+    drainWritten() {
+        const w = this.written;
+        this.written = [];
+        return w;
+    }
+
+    // A new palette recolours everything, as a new range does.
+    setPalette(name) {
+        this.palette = cwWfPaletteName(name);
+        if (this.lo === null) return;
+        this._buildLut();
+        this.colourVersion++;
     }
 
     _buildLut() {
         const lo = this.lo, hi = this.hi;
+        const stops = CW_WF_PALETTES[this.palette];
         const bytes = this.lutView;
         bytes[0] = bytes[1] = bytes[2] = bytes[3] = 0;   // no reading: transparent
         for (let v = 1; v < 256; v++) {
             const db = v - CW_WF_DB_OFFSET;
-            const [r, g, b] = cwWfColourAt((db - lo) / (hi - lo));
+            const [r, g, b] = cwWfColourAt(stops, (db - lo) / (hi - lo));
             bytes[v * 4] = r;
             bytes[v * 4 + 1] = g;
             bytes[v * 4 + 2] = b;
@@ -325,16 +389,175 @@ class CwWaterfallHistory {
         this.hi = hi;
         this.rangeChangedAt = now;
         this._buildLut();
-        this._repaintAll();
+        this.colourVersion++;
+    }
+}
+
+// ── The picture at screen size ──────────────────────────────────────────────
+//
+// What is drawn is not the history itself but a copy of it shrunk to the
+// plot's own pixels, for two reasons:
+//
+//  * No trace is lost when zoomed out. Where several bins share a row of
+//    pixels, the row takes the strongest of them, and where several seconds
+//    share a column, so does the column. Shrinking the history with drawImage
+//    instead keeps one bin in so many, and a one-bin CW trace can fall
+//    between them and vanish.
+//  * The scroll is smooth. The main waterfall slides each new row in rather
+//    than stepping by whole pixels; here the picture moves continuously with
+//    the clock, a fraction of a pixel at a time, which only shows if those
+//    fractions are blended. Rows match the screen's pixel rows exactly, so the
+//    blending only ever acts along time: frequency stays sharp, and a carrier
+//    stays a one-pixel line.
+//
+// Columns are buckets of whole seconds fixed to the clock (bucket b holds
+// seconds b·k … b·k+k−1), at least a pixel wide, so a bucket keeps its
+// contents as it scrolls — only the newest one changes. They are laid out in
+// one unbroken run, x = b − base, not a ring: the blend reads the columns
+// either side of each one, and at a ring's wrap point it reads past the
+// canvas edge and draws a dark seam. The run is twice the window long, so it
+// is moved back (base advanced, and redrawn) about once per window length.
+class CwWaterfallImage {
+    constructor() {
+        this.canvas = document.createElement('canvas');
+        this.ctx = this.canvas.getContext('2d');
+        this.key = '';
+        this.k = 1;
+        this.width = 0;
+        this.rows = 0;
+        this.rowLo = null;           // per pixel row, the bins it covers
+        this.rowHi = null;
+        this.built = null;           // per column, the bucket it holds (or -1)
+        this.base = null;            // the bucket in column 0
+        this.colourVersion = -1;
+        this.column = null;
+        this.columnU32 = null;
+        this.columnMax = null;
+    }
+
+    // Brings the picture up to date for a plot `rows` device pixels tall
+    // spanning f.lo–f.hi, showing `windowS` seconds across `colsPx` device
+    // pixels. Rebuilds everything when any of that changed; otherwise redraws
+    // only buckets with seconds written since.
+    update(hist, f, rows, colsPx, windowS, bStart, bEnd, kOverride) {
+        const k = kOverride || this.bucketSeconds(windowS, colsPx);
+        const width = 2 * (Math.ceil(windowS / k) + 2);
+        const key = [f.lo, f.hi, rows, k, width, hist.firstHz, hist.n].join('|');
+        const written = hist.drainWritten();
+        let all = false;
+        if (key !== this.key) {
+            this.key = key;
+            this.k = k;
+            this._resize(hist, f, rows, width);
+            all = true;
+        }
+        if (this.colourVersion !== hist.colourVersion) {
+            this.colourVersion = hist.colourVersion;
+            all = true;
+        }
+        // Room for the newest bucket and one more after it (see below).
+        if (this.base === null || bStart < this.base || bEnd + 1 >= this.base + this.width) {
+            this.base = bStart - 1;
+            all = true;
+        }
+        if (all || written.length >= hist.cap) {
+            this.built.fill(-1);
+            this.ctx.clearRect(0, 0, this.width, this.rows);
+        } else {
+            for (const second of written) {
+                const x = Math.floor(second / k) - this.base;
+                if (x >= 0 && x < this.width) this.built[x] = -1;
+            }
+        }
+        for (let b = bStart; b <= bEnd; b++) {
+            if (this.built[b - this.base] !== b) this._paint(hist, b, b - this.base);
+        }
+        // The column after the newest holds a copy of it until its own
+        // seconds arrive, so the blend at the right edge mixes the newest
+        // with itself rather than with nothing.
+        const next = bEnd + 1 - this.base;
+        this.ctx.clearRect(next, 0, 1, this.rows);
+        this.ctx.drawImage(this.canvas, next - 1, 0, 1, this.rows, next, 0, 1, this.rows);
+        this.built[next] = -1;
+    }
+
+    // Where bucket b is in the picture.
+    xOf(b) {
+        return b - this.base;
+    }
+
+    // Seconds per column: the fewest whole seconds that make a column at
+    // least a device pixel wide.
+    bucketSeconds(windowS, colsPx) {
+        return Math.max(1, Math.ceil(windowS / Math.max(1, colsPx)));
+    }
+
+    _resize(hist, f, rows, width) {
+        this.width = width;
+        this.rows = rows;
+        this.canvas.width = width;
+        this.canvas.height = rows;
+        this.built = new Float64Array(width).fill(-1);
+        this.base = null;
+        this.column = this.ctx.createImageData(1, rows);
+        this.columnU32 = new Uint32Array(this.column.data.buffer);
+        this.columnMax = new Uint8Array(rows);
+
+        // Row y covers the frequencies between its top and bottom edges; it
+        // takes every bin whose centre lies there, or — zoomed in, where a bin
+        // spans several rows — the one bin nearest its middle.
+        this.rowLo = new Int32Array(rows);
+        this.rowHi = new Int32Array(rows);
+        const hzAt = y => f.hi - (y / rows) * (f.hi - f.lo);
+        for (let y = 0; y < rows; y++) {
+            const top = hzAt(y), bottom = hzAt(y + 1);
+            let lo = Math.ceil((bottom - hist.firstHz) / hist.bw);
+            let hi = Math.floor((top - hist.firstHz) / hist.bw);
+            if (hi < lo) lo = hi = hist.binOf((top + bottom) / 2);
+            lo = Math.max(0, lo);
+            hi = Math.min(hist.n - 1, hi);
+            this.rowLo[y] = lo;
+            this.rowHi[y] = hi;          // hi < lo: outside the band, left empty
+        }
+    }
+
+    _paint(hist, b, slot) {
+        const rows = this.rows, n = hist.n;
+        const max = this.columnMax;
+        max.fill(0);
+        let any = false;
+        for (let s = b * this.k, end = s + this.k; s < end; s++) {
+            const idx = hist.slotOf(s);
+            if (idx < 0) continue;
+            any = true;
+            const base = idx * n;
+            const vals = hist.values;
+            for (let y = 0; y < rows; y++) {
+                let m = max[y];
+                for (let i = this.rowLo[y], hi = this.rowHi[y]; i <= hi; i++) {
+                    const v = vals[base + i];
+                    if (v > m) m = v;
+                }
+                max[y] = m;
+            }
+        }
+        if (any && hist.lo !== null) {
+            const out = this.columnU32, lut = hist.lut;
+            for (let y = 0; y < rows; y++) out[y] = lut[max[y]];
+            this.ctx.putImageData(this.column, slot, 0);
+        } else {
+            this.ctx.clearRect(slot, 0, 1, rows);
+        }
+        this.built[slot] = b;
     }
 }
 
 // ── The stream ──────────────────────────────────────────────────────────────
 
 class CwWaterfallStream {
-    constructor(meta, onUpdate) {
+    constructor(meta, palette, onUpdate) {
         this.meta = meta;
-        this.history = new CwWaterfallHistory(meta);
+        this.history = new CwWaterfallHistory(meta, palette);
         this.onUpdate = onUpdate;
         this.codes = null;
         this.scale = null;
@@ -451,6 +674,10 @@ class CwWaterfallView {
         this.labelBoxes = [];
         this.runnerBoxes = [];
         this.plot = null;
+        this.image = new CwWaterfallImage();
+        this.palette = cwWfSavedPalette();
+        this.looping = false;
+        this.drawnAt = 0;            // the time at the right edge, last draw
 
         canvas.addEventListener('mousemove', e => this._onMove(e));
         canvas.addEventListener('mouseleave', () => this._onLeave());
@@ -462,6 +689,7 @@ class CwWaterfallView {
 
     // Start showing a band's spectrum, or carry on with the one running.
     setBand(meta) {
+        this._loop();
         if (this.stream && this.stream.meta.name === meta.name) {
             // A refused stream stays refused until the toggle is used (retry),
             // or every spot arriving would ask again.
@@ -469,8 +697,16 @@ class CwWaterfallView {
             return;
         }
         this.stopStream();
-        this.stream = new CwWaterfallStream(meta, () => this.render());
+        this.stream = new CwWaterfallStream(meta, this.palette, () => this.render());
         this.stream.start();
+        this.image = new CwWaterfallImage();
+        this.render();
+    }
+
+    setPalette(name) {
+        this.palette = cwWfPaletteName(name);
+        cwWfSavePalette(this.palette);
+        if (this.stream) this.stream.history.setPalette(this.palette);
         this.render();
     }
 
@@ -490,14 +726,39 @@ class CwWaterfallView {
         this.stream = null;
     }
 
+    // Something changed: draw on the next animation frame.
     render() {
-        if (this.pending) return;
         this.pending = true;
-        requestAnimationFrame(() => {
+        this._loop();
+    }
+
+    // While the view is showing, every animation frame asks whether the
+    // picture has moved far enough to be worth drawing — a fifth of a device
+    // pixel — so a one-minute window scrolls at the display's rate and an
+    // hour, which moves a pixel every few seconds, is drawn about once a
+    // second. Anything else that changes calls render().
+    _loop() {
+        if (this.looping) return;
+        this.looping = true;
+        const tick = () => {
+            if (!this.graph.waterfallActive() || !this.stream) {
+                this.looping = false;
+                return;
+            }
+            requestAnimationFrame(tick);
+            if (this.canvas.offsetParent === null) return;   // hidden: map view
+            const plot = this.plot;
+            const now = this.stream.now();
+            let due = this.pending || !plot;
+            if (!due) {
+                const pxPerMs = (plot.right - plot.left) * (window.devicePixelRatio || 1) / (this.graph.ageFilter * 60e3);
+                due = (now - this.drawnAt) * pxPerMs >= 0.2;
+            }
+            if (!due) return;
             this.pending = false;
-            if (this.canvas.offsetParent === null) return;   // hidden
             this._draw();
-        });
+        };
+        requestAnimationFrame(tick);
     }
 
     // ── Geometry ────────────────────────────────────────────────────────────
@@ -559,6 +820,7 @@ class CwWaterfallView {
         const plot = this._layout(w, h);
         this.plot = plot;
         const now = this.stream ? this.stream.now() : Date.now();
+        this.drawnAt = now;
         const t1 = now;
         const t0 = now - graph.ageFilter * 60e3;
         const f = this._freqRange(spots);
@@ -576,7 +838,7 @@ class CwWaterfallView {
         ctx.beginPath();
         ctx.rect(plot.left, plot.top, plot.right - plot.left, plot.bottom - plot.top);
         ctx.clip();
-        this._drawWaterfall(ctx, plot, t0, t1, f);
+        this._drawWaterfall(ctx, plot, t0, t1, f, dpr);
         this._drawGrid(ctx, plot, t0, t1, f, xOf, yOf);
         this._drawTuned(ctx, plot, yOf);
         ctx.restore();
@@ -589,6 +851,7 @@ class CwWaterfallView {
                 yOf,
                 area: plot,
                 x0: w - CW_RUNNER_COL_W + 4,
+                maxRight: w,
                 headY: CW_RUNNER_HEAD_H / 2,
                 activeSpot: this.hovered,
                 tuned: graph.currentFrequency,
@@ -602,40 +865,37 @@ class CwWaterfallView {
         if (this.hovered) this._drawTooltip(ctx, w, h);
     }
 
-    _drawWaterfall(ctx, plot, t0, t1, f) {
+    _drawWaterfall(ctx, plot, t0, t1, f, dpr) {
         const hist = this.stream && this.stream.history;
         if (!hist || hist.newest < 0 || hist.lo === null) return;
 
-        // Rows of the image for the frequency range, clamped to the band; the
-        // destination is moved to match, so off-band space stays empty.
-        const rTop = hist.rowOf(f.hi), rBottom = hist.rowOf(f.lo);
-        const sy0 = Math.max(0, rTop), sy1 = Math.min(hist.n, rBottom);
-        if (sy1 <= sy0) return;
-        const yAt = r => plot.top + (r - rTop) / (rBottom - rTop) * (plot.bottom - plot.top);
-        const dy0 = yAt(sy0), dy1 = yAt(sy1);
+        const rows = Math.max(1, Math.round((plot.bottom - plot.top) * dpr));
+        const colsPx = Math.max(1, Math.round((plot.right - plot.left) * dpr));
+        const windowS = (t1 - t0) / 1000;
+        const img = this.image;
+        const k = img.bucketSeconds(windowS, colsPx);
+        // The buckets on screen, back to the oldest second still held.
+        const oldest = Math.max(Math.floor(t0 / 1000), hist.newest - hist.cap + 1);
+        const bStart = Math.floor(oldest / k);
+        const bEnd = Math.floor(hist.newest / k);
+        if (bEnd < bStart) return;
+        img.update(hist, f, rows, colsPx, windowS, bStart, bEnd, k);
 
-        // Seconds on screen that the ring still holds. One pixel column a
-        // second; a run that wraps round the ring's end is drawn in two.
-        const s0 = Math.max(Math.floor(t0 / 1000), hist.newest - hist.cap + 1);
-        const s1 = hist.newest;
-        if (s1 < s0) return;
-        const xAt = s => plot.left + (s * 1000 - t0) / (t1 - t0) * (plot.right - plot.left);
-
-        ctx.imageSmoothingEnabled = false;
-        let s = s0;
-        while (s <= s1) {
-            const idx = s % hist.cap;
-            const run = Math.min(s1 - s + 1, hist.cap - idx);
-            ctx.drawImage(hist.image, idx, sy0, run, sy1 - sy0, xAt(s), dy0, xAt(s + run) - xAt(s), dy1 - dy0);
-            s += run;
-        }
-        // The next frame is always a moment away; the newest second is held
+        const xAt = sec => plot.left + (sec * 1000 - t0) / (t1 - t0) * (plot.right - plot.left);
+        const h = plot.bottom - plot.top;
+        // Blended along time only: the rows are the screen's own, drawn at
+        // scale 1, so the blend has nothing to mix between them.
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        const run = bEnd - bStart + 1;
+        ctx.drawImage(img.canvas, img.xOf(bStart), 0, run, rows, xAt(bStart * k), plot.top, xAt((bEnd + 1) * k) - xAt(bStart * k), h);
+        // The next frame is always a moment away; the newest bucket is held
         // out to now rather than leaving an empty strip at the edge — unless
         // the stream has stalled, which should show.
-        const edge = xAt(s1 + 1), nowX = plot.right;
-        if (nowX > edge && t1 - (s1 + 1) * 1000 < 5000) {
-            const idx = s1 % hist.cap;
-            ctx.drawImage(hist.image, idx, sy0, 1, sy1 - sy0, edge, dy0, nowX - edge, dy1 - dy0);
+        const edge = xAt((bEnd + 1) * k);
+        if (plot.right > edge && t1 - (hist.newest + 1) * 1000 < 5000) {
+            ctx.imageSmoothingEnabled = false;
+            ctx.drawImage(img.canvas, img.xOf(bEnd), 0, 1, rows, edge, plot.top, plot.right - edge, h);
         }
     }
 
@@ -663,7 +923,8 @@ class CwWaterfallView {
         const y = yOf(hz);
         if (y < plot.top || y > plot.bottom) return;
         ctx.save();
-        ctx.strokeStyle = 'rgba(0, 230, 118, 0.7)';
+        ctx.strokeStyle = CW_WF_PALETTE_MARK[this.palette] || '#00e676';
+        ctx.globalAlpha = 0.8;
         ctx.setLineDash([6, 4]);
         ctx.beginPath();
         ctx.moveTo(plot.left, Math.round(y) + 0.5);

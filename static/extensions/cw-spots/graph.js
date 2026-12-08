@@ -92,7 +92,7 @@ const cwGraphLabelArea = {
 // apart and a leader joins each back to its true frequency, so the column
 // stays readable without losing the alignment. If more runners are on screen
 // than lines fit, the most recently spotted are kept.
-const CW_RUNNER_COL_W = 104;     // the column, including its leaders
+const CW_RUNNER_COL_W = 124;     // the column, including its leaders
 const CW_RUNNER_ROW_H = 13;      // one name
 const CW_RUNNER_LEADER = 12;     // from the frequency to the name
 const CW_RUNNER_TUNED_HZ = 10;   // the same window as the tuned label colour
@@ -112,7 +112,7 @@ function cwRunnerPadding(on) {
 // into a y on that canvas; `area` is the plot's top and bottom; `x0` is where
 // the column starts. Returns the boxes it drew, for hit-testing — the leader is
 // part of each, since it points at the frequency.
-function cwGraphDrawRunners(ctx, { list, yOf, area, x0, headY, activeSpot, tuned, font }) {
+function cwGraphDrawRunners(ctx, { list, yOf, area, x0, headY, activeSpot, tuned, font, maxRight }) {
     const boxes = [];
     if (!list || !list.length) return boxes;
 
@@ -151,7 +151,18 @@ function cwGraphDrawRunners(ctx, { list, yOf, area, x0, headY, activeSpot, tuned
 
     const textX = x0 + CW_RUNNER_LEADER + 4;
     for (const r of rows) {
-        const text = cwGraphIso2ToFlag(r.spot.country_code) + (r.spot.dx_call || '?');
+        // The call, and the speed he is sending at: "M1NG (22)".
+        const wpm = Number(r.spot.wpm) > 0 ? ` (${Math.round(Number(r.spot.wpm))})` : '';
+        // A call too long for the column (VP2E/K1ABCD) is shortened, not the
+        // speed: the column cannot grow, and the canvas ends at maxRight.
+        const flag = cwGraphIso2ToFlag(r.spot.country_code);
+        let call = r.spot.dx_call || '?';
+        let text = flag + call + wpm;
+        const room = (maxRight || Infinity) - textX - 4;
+        while (call.length > 3 && ctx.measureText(text).width > room) {
+            call = call.slice(0, -1);
+            text = flag + call + '…' + wpm;
+        }
         const w = ctx.measureText(text).width;
         // The leader: a tick at the frequency, then to the name.
         ctx.strokeStyle = '#777';
@@ -195,6 +206,7 @@ const cwGraphRunners = {
             yOf: hz => yScale.getPixelForValue(hz / 1e6),
             area,
             x0: chart.width - CW_RUNNER_COL_W + 4,
+            maxRight: chart.width,
             headY: CW_RUNNER_HEAD_H / 2,
             activeSpot: active,
             tuned: state.currentFrequency,
@@ -646,6 +658,20 @@ class CWSpotsGraph {
             this.updateViews();
         });
 
+        // Waterfall palette: the main interface's eight, named as it names them
+        const paletteSelect = document.getElementById('waterfall-palette');
+        if (paletteSelect) {
+            for (const name of Object.keys(CW_WF_PALETTES)) {
+                const opt = document.createElement('option');
+                opt.value = name;
+                opt.textContent = name.charAt(0).toUpperCase() + name.slice(1);
+                paletteSelect.appendChild(opt);
+            }
+            paletteSelect.addEventListener('change', (e) => {
+                if (this.waterfallView) this.waterfallView.setPalette(e.target.value);
+            });
+        }
+
         // Waterfall view
         document.getElementById('waterfall-checkbox').addEventListener('change', (e) => {
             this.waterfallOn = e.target.checked;
@@ -1036,6 +1062,12 @@ class CWSpotsGraph {
             if (active) this.waterfallView.setBand(band);
             else if (!band) this.waterfallView.dropBand();
             else this.waterfallView.stopStream();
+        }
+        const paletteGroup = document.getElementById('waterfall-palette-group');
+        if (paletteGroup) paletteGroup.style.display = active ? '' : 'none';
+        const paletteSelect = document.getElementById('waterfall-palette');
+        if (paletteSelect && this.waterfallView && paletteSelect.value !== this.waterfallView.palette) {
+            paletteSelect.value = this.waterfallView.palette;
         }
         const chartCanvas = document.getElementById('spotsChart');
         const wfCanvas = document.getElementById('waterfallCanvas');

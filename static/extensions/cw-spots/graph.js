@@ -330,11 +330,8 @@ class CWSpotsGraph {
         this.description = null; // Cached /api/description payload (gating + receiver marker)
         this.rxMarker = null; // This instance's own location marker
 
-        // CW decoder state
-        this.morseRunning = false;
-        this.morseTextBuffer = '';
-        this.morseCollapsed = true; // Start collapsed; expands on Start or toggle
-        this.morseMinQuality = 'all'; // Minimum quality filter: all | low | medium | high
+        // The CW decoder (see setupDecoder)
+        this.decoder = null;
 
         this.init();
     }
@@ -349,14 +346,11 @@ class CWSpotsGraph {
 
         // Setup UI event handlers
         this.setupEventHandlers();
-        this.setupDecoderHandlers();
+        this.setupDecoder();
 
         // Ask the server whether CW spots are enriched with QRZ positions.
         // Only then is a map worth offering (see checkMapAvailability).
         this.checkMapAvailability();
-
-        // Apply initial collapsed state to decoder body
-        this._morseApplyCollapsedState();
 
         // Sync checkbox states (Firefox remembers form state across refreshes)
         this.syncCheckboxStates();
@@ -401,12 +395,8 @@ class CWSpotsGraph {
             overlay.style.display = 'flex';
         }
         this.updateStatus('disconnected');
-        // Stop the morse decoder if it was running — parent is gone
-        if (this.morseRunning) {
-            this.morseRunning = false;
-            this._morseSetStatus('Connection lost — decoder stopped', 'error');
-            this._morseUpdateButton();
-        }
+        // The decoder's audio came from the parent, which is gone
+        if (this.decoder) this.decoder.stop('The receiver window closed: decoding stopped.');
     }
 
     hideDisconnectedOverlay() {
@@ -493,20 +483,6 @@ class CWSpotsGraph {
                 if (bandSelect) bandSelect.value = data;
                 this.updateViews();
                 this.updateUI();
-                break;
-            case 'morse_attached':
-                // Backend confirmed the morse decoder is running
-                this._morseSetStatus('Running — listening for CW…', 'ok');
-                break;
-            case 'morse_frame':
-                // Binary frame from the cw-decoder subprocess (relayed by parent)
-                if (event.data.data instanceof ArrayBuffer) {
-                    this._morseHandleBinary(event.data.data);
-                }
-                break;
-            case 'morse_error':
-                // Decoder error (WebSocket issue, subprocess crash, etc.)
-                this._morseHandleError(event.data.msg || 'Unknown error');
                 break;
             default:
                 // Ignore unknown message types
@@ -1620,208 +1596,25 @@ class CWSpotsGraph {
         }
     }
 
-    // ── CW Decoder (relay from parent window) ────────────────────────────────
+    // ── CW Decoder ───────────────────────────────────────────────────────────
 
-    setupDecoderHandlers() {
-        const startBtn    = document.getElementById('cw-decoder-start-btn');
-        const clearBtn    = document.getElementById('cw-decoder-clear-btn');
-        const copyBtn     = document.getElementById('cw-decoder-copy-btn');
-        const toggleBtn   = document.getElementById('cw-decoder-toggle-btn');
-        const qualitySel  = document.getElementById('cw-decoder-min-quality');
-
-        if (startBtn)   startBtn.addEventListener('click',  () => this._morseToggle());
-        if (clearBtn)   clearBtn.addEventListener('click',  () => this._morseClear());
-        if (copyBtn)    copyBtn.addEventListener('click',   () => this._morseCopy());
-        if (toggleBtn)  toggleBtn.addEventListener('click', () => this._morseToggleCollapse());
-        if (qualitySel) qualitySel.addEventListener('change', (e) => {
-            this.morseMinQuality = e.target.value;
+    // v2's CW decoder panel, decoding the receiver's audio in this window with
+    // the CW neural network: /v2/dist/cw-graph-decoder.js, built from
+    // static/v2/src/compat/cwGraphDecoder/. The audio comes from the window
+    // that opened this one (static/v2/src/compat/cwGraph.js); the bundle talks
+    // to it directly.
+    setupDecoder() {
+        const root = document.getElementById('cw-decoder-panel');
+        if (!root || !window.CwGraphDecoder) return;
+        this.decoder = window.CwGraphDecoder.mount(root, {
+            opener: () => window.opener,
+            lookups: () => {
+                const box = document.getElementById('lookup-checkbox');
+                return !!box && !box.disabled;
+            },
+            uuid: () => this.sessionUuid,
+            scope: () => this.lookupScope,
         });
-    }
-
-    _morseToggle() {
-        if (this.morseRunning) {
-            this._morseStop();
-        } else {
-            this._morseStart();
-        }
-    }
-
-    _morseStart() {
-        if (!window.opener || window.opener.closed) {
-            this._morseSetStatus('Error: parent window not available', 'error');
-            return;
-        }
-        window.opener.postMessage({ type: 'morse_start' }, '*');
-        this.morseRunning = true;
-        this._morseSetStatus('Connecting…');
-        this._morseUpdateButton();
-        // Auto-expand the decoder body when starting
-        if (this.morseCollapsed) {
-            this.morseCollapsed = false;
-            this._morseApplyCollapsedState();
-        }
-    }
-
-    _morseStop() {
-        if (window.opener && !window.opener.closed) {
-            window.opener.postMessage({ type: 'morse_stop' }, '*');
-        }
-        this.morseRunning = false;
-        this._morseSetStatus('Stopped');
-        this._morseClearStats();
-        this._morseUpdateButton();
-    }
-
-    _morseUpdateButton() {
-        const btn = document.getElementById('cw-decoder-start-btn');
-        if (!btn) return;
-        if (this.morseRunning) {
-            btn.textContent = 'Stop';
-            btn.classList.add('running');
-        } else {
-            btn.textContent = 'Start';
-            btn.classList.remove('running');
-        }
-    }
-
-    // ── Binary frame parsing (mirrors morse/main.js _handleBinary) ────────────
-
-    _morseHandleBinary(buf) {
-        const view = new DataView(buf);
-        if (buf.byteLength < 1) return;
-        const type = view.getUint8(0);
-        switch (type) {
-            case 0x10: this._morseHandleDecode(view, buf); break;
-            case 0x11: this._morseHandleStats(view);       break;
-            case 0x12: this._morseHandleBinaryError(view, buf); break;
-            default:
-                console.warn('[CW Decoder popup] unknown binary message type:', type);
-        }
-    }
-
-    // 0x10 decode event
-    // [type:1][confidence:1][cost:4 f32 BE][pitch:4 f32 BE][speed:4 f32 BE][text_len:4][text]
-    _morseHandleDecode(view, buf) {
-        if (buf.byteLength < 18) return;
-        const confByte = view.getUint8(1);
-        const pitch    = view.getFloat32(6,  false);
-        const speed    = view.getFloat32(10, false);
-        const textLen  = view.getUint32(14,  false);
-        if (buf.byteLength < 18 + textLen) return;
-        const text     = new TextDecoder().decode(new Uint8Array(buf, 18, textLen));
-        const confName = ['high', 'medium', 'low', 'poor'][confByte] ?? 'poor';
-        this._morseAppendText(text, confName);
-        this._morseUpdateStats(pitch, speed, confName);
-    }
-
-    // 0x11 stats event
-    // [type:1][pitch:4 f32 BE][speed:4 f32 BE]
-    _morseHandleStats(view) {
-        if (view.byteLength < 9) return;
-        const pitch = view.getFloat32(1, false);
-        const speed = view.getFloat32(5, false);
-        this._morseUpdateStats(pitch, speed, null);
-    }
-
-    // 0x12 binary error event
-    // [type:1][msg_len:4][msg]
-    _morseHandleBinaryError(view, buf) {
-        if (buf.byteLength < 5) return;
-        const msgLen = view.getUint32(1, false);
-        if (buf.byteLength < 5 + msgLen) return;
-        const msg = new TextDecoder().decode(new Uint8Array(buf, 5, msgLen));
-        this._morseHandleError(msg);
-    }
-
-    _morseHandleError(msg) {
-        console.error('[CW Decoder popup] error:', msg);
-        this._morseSetStatus('Error: ' + msg, 'error');
-        this.morseRunning = false;
-        this._morseClearStats();
-        this._morseUpdateButton();
-    }
-
-    // ── UI helpers ────────────────────────────────────────────────────────────
-
-    _morseAppendText(text, conf) {
-        // Quality rank: poor=0, low=1, medium=2, high=3
-        const rank = { poor: 0, low: 1, medium: 2, high: 3 };
-        const minRank = { all: 0, low: 1, medium: 2, high: 3 }[this.morseMinQuality] ?? 0;
-        if ((rank[conf] ?? 0) < minRank) return; // filtered out
-
-        const el = document.getElementById('cw-decoder-text');
-        if (!el) return;
-        this.morseTextBuffer += text;
-        const span = document.createElement('span');
-        span.className = 'conf-' + conf;
-        span.textContent = text;
-        el.appendChild(span);
-        // Auto-scroll
-        const area = document.getElementById('cw-decoder-output');
-        if (area) area.scrollTop = area.scrollHeight;
-    }
-
-    _morseUpdateStats(pitch, speed, conf) {
-        const pitchEl   = document.getElementById('cw-decoder-pitch');
-        const speedEl   = document.getElementById('cw-decoder-speed');
-        const qualityEl = document.getElementById('cw-decoder-quality');
-        if (pitchEl) pitchEl.textContent = pitch != null ? Math.round(pitch) : '---';
-        if (speedEl) speedEl.textContent = speed != null ? speed.toFixed(1)  : '---';
-        if (qualityEl && conf != null) {
-            const labels = { high: 'High', medium: 'Medium', low: 'Low', poor: 'Poor' };
-            qualityEl.textContent = labels[conf] ?? conf;
-        }
-    }
-
-    _morseClearStats() {
-        const pitchEl   = document.getElementById('cw-decoder-pitch');
-        const speedEl   = document.getElementById('cw-decoder-speed');
-        const qualityEl = document.getElementById('cw-decoder-quality');
-        if (pitchEl)   pitchEl.textContent   = '---';
-        if (speedEl)   speedEl.textContent   = '---';
-        if (qualityEl) qualityEl.textContent = '---';
-    }
-
-    _morseSetStatus(text, cls) {
-        const el = document.getElementById('cw-decoder-status');
-        if (!el) return;
-        el.textContent = text;
-        el.className = cls || '';
-    }
-
-    _morseClear() {
-        this.morseTextBuffer = '';
-        const el = document.getElementById('cw-decoder-text');
-        if (el) el.innerHTML = '';
-    }
-
-    _morseCopy() {
-        if (!this.morseTextBuffer) return;
-        navigator.clipboard.writeText(this.morseTextBuffer).then(() => {
-            this._morseSetStatus('Copied to clipboard', 'ok');
-            setTimeout(() => {
-                this._morseSetStatus(
-                    this.morseRunning ? 'Running — listening for CW…' : 'Stopped'
-                );
-            }, 2000);
-        }).catch(err => {
-            console.error('[CW Decoder popup] copy failed:', err);
-        });
-    }
-
-    _morseToggleCollapse() {
-        this.morseCollapsed = !this.morseCollapsed;
-        this._morseApplyCollapsedState();
-    }
-
-    _morseApplyCollapsedState() {
-        const body      = document.getElementById('cw-decoder-body');
-        const toggleBtn = document.getElementById('cw-decoder-toggle-btn');
-        if (body)      body.classList.toggle('collapsed', this.morseCollapsed);
-        if (toggleBtn) {
-            toggleBtn.classList.toggle('collapsed', this.morseCollapsed);
-            toggleBtn.title = this.morseCollapsed ? 'Expand decoder' : 'Collapse decoder';
-        }
     }
 }
 

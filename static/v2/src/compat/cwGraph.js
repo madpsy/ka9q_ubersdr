@@ -19,6 +19,21 @@
 //         tune_to_spot_click      clicking: tune *and* look the callsign up
 //         clear_spots_from_graph  empty the list on our side too
 //
+// and for the page's CW decoder (compat/cwGraphDecoder/), which decodes in the
+// page with the CW neural network and needs the receiver's audio:
+//
+//   in    cw_audio_start          start sending the audio
+//         cw_audio_stop           stop sending it
+//         lookup_callsign         look up a call clicked in the copy
+//   out   cw_audio                { rate, samples }: mono Float32, -1..1,
+//                                 about a tenth of a second at a time
+//         lookup_result           { callsign, taken }: whether a lookup
+//                                 panel here showed it (else the page opens one)
+//
+// The audio is AudioPlayer.onAudio's: the stream as the server sends it, so
+// after any server-side DSP and before everything done here (the client noise
+// blanker and NR, the filters, volume, mute).
+//
 // The page is given the *raw* server spots, not our normalised ones: it reads
 // `dx_call`, `distance_km` and the rest by their server names, and hands the
 // same objects back when you click one.
@@ -41,6 +56,7 @@ let release = null;      // the spot subscription, held while the window is open
 let latest = [];         // what the store holds, from that subscription
 let sent = null;         // keys already forwarded; null until the page asks
 let ctx = null;          // supplied by the panel; see setCwGraphContext
+let audio = null;        // the decoder's audio feed while the page wants it
 
 export function cwGraphWindow() {
     return win && !win.closed ? win : null;
@@ -116,7 +132,77 @@ function sendNew(spots) {
     for (let i = fresh.length - 1; i >= 0; i--) post('cw_spot', { data: fresh[i].raw });
 }
 
+// ── the decoder's audio ─────────────────────────────────────────────────────
+
+// Samples sent at a time: about a tenth of a second at the usual rates. The
+// decoder reads every two seconds, so more often would only be more messages.
+const AUDIO_BLOCK_SEC = 0.1;
+
+// The player can be replaced (the receiver restarted), and the panel that
+// supplies it unmounted: the tap is checked against the current one this often.
+const AUDIO_RECHECK_MS = 1000;
+
+function startAudio() {
+    if (audio) return;
+    audio = { player: null, untap: null, rate: 0, buf: null, n: 0, timer: null };
+    retapAudio();
+    audio.timer = setInterval(retapAudio, AUDIO_RECHECK_MS);
+}
+
+function retapAudio() {
+    if (!audio) return;
+    const player = ctx && ctx.player ? ctx.player() : null;
+    if (player === audio.player) return;
+    if (audio.untap) audio.untap();
+    audio.untap = null;
+    audio.player = player;
+    audio.n = 0;
+    if (player && typeof player.onAudio === 'function') {
+        audio.untap = player.onAudio((planes, frames, sampleRate) => pushAudio(planes, frames, sampleRate));
+    }
+}
+
+// Mono (the channels averaged; in IQ that is a sum of I and Q, which carries
+// no CW worth reading, but IQ is not a CW mode) and batched.
+function pushAudio(planes, frames, rate) {
+    if (!audio || !planes || !planes.length || !(frames > 0) || !(rate > 0)) return;
+    if (!cwGraphWindow()) { stopAudio(); return; }
+    const size = Math.max(256, Math.round(rate * AUDIO_BLOCK_SEC));
+    if (rate !== audio.rate || !audio.buf || audio.buf.length !== size) {
+        flushAudio();
+        audio.rate = rate;
+        audio.buf = new Float32Array(size);
+        audio.n = 0;
+    }
+    const ch = planes.length;
+    for (let i = 0; i < frames; i++) {
+        let v = planes[0][i];
+        for (let c = 1; c < ch; c++) v += planes[c][i];
+        audio.buf[audio.n++] = ch > 1 ? v / ch : v;
+        if (audio.n === audio.buf.length) flushAudio();
+    }
+}
+
+function flushAudio() {
+    if (!audio || !audio.buf || !audio.n) return;
+    const samples = audio.buf.slice(0, audio.n);
+    audio.n = 0;
+    const w = cwGraphWindow();
+    if (!w) return;
+    try {
+        w.postMessage({ type: 'cw_audio', rate: audio.rate, samples }, window.location.origin, [samples.buffer]);
+    } catch (e) { /* closed between the check and the send */ }
+}
+
+function stopAudio() {
+    if (!audio) return;
+    if (audio.untap) audio.untap();
+    clearInterval(audio.timer);
+    audio = null;
+}
+
 function stop() {
+    stopAudio();
     if (release) release();
     release = null;
     win = null;
@@ -144,6 +230,17 @@ function onMessage(event) {
             break;
         case 'clear_spots_from_graph':
             ctx.clear();
+            break;
+        case 'cw_audio_start':
+            startAudio();
+            break;
+        case 'cw_audio_stop':
+            stopAudio();
+            break;
+        case 'lookup_callsign':
+            if (typeof msg.callsign === 'string' && msg.callsign) {
+                post('lookup_result', { callsign: msg.callsign, taken: !!ctx.lookup(msg.callsign) });
+            }
             break;
         default:
             // Anything else the page grows later: nothing here has to act on it.

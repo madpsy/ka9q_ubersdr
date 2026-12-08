@@ -126,6 +126,30 @@ HAMNOISE=(
     --outfile=dist/hamnoise-worker.js
 )
 
+# The CW graph's decoder (src/compat/cwGraphDecoder/): the panel, for
+# extensions/cw-spots/graph.html, which is not part of the app and loads it by
+# URL; and its worker, which runs the CW neural network. The worker is an ES
+# module, because the network's loader (cwnn/cwnn.mjs, committed rather than
+# built here; cwnn/README.md says where from) is one: it is imported where it
+# is served rather than bundled, so it finds its .wasm beside itself.
+CWGRAPH=(
+    src/compat/cwGraphDecoder/panel.entry.js
+    --bundle
+    --format=iife
+    --target=es2020
+    --log-level=warning
+    --outfile=dist/cw-graph-decoder.js
+)
+CWNN=(
+    src/compat/cwGraphDecoder/worker.entry.js
+    --bundle
+    --format=esm
+    --target=es2020
+    --external:/v2/cwnn/*
+    --log-level=warning
+    --outfile=dist/cwnn-worker.js
+)
+
 # The names a manifest may use, for the admin editor to check one against.
 #
 # Generated from the source rather than written out again: the icon keys and the
@@ -161,8 +185,10 @@ case "$MODE" in
         esbuild "${WHISPER[@]}" --minify
         esbuild "${AUDIOCLASS[@]}" --minify
         esbuild "${HAMNOISE[@]}" --minify
+        esbuild "${CWGRAPH[@]}" --minify
+        esbuild "${CWNN[@]}" --minify
         panel_meta
-        echo "built $OUT ($(numfmt --to=iec < <(wc -c < "$OUT"))), dist/panel-runtime.js, dist/playground-worker.js, dist/whisper-worker.js, dist/audioclass-worker.js, dist/hamnoise-worker.js and dist/v2.css"
+        echo "built $OUT ($(numfmt --to=iec < <(wc -c < "$OUT"))), dist/panel-runtime.js, dist/playground-worker.js, dist/whisper-worker.js, dist/audioclass-worker.js, dist/hamnoise-worker.js, dist/cw-graph-decoder.js, dist/cwnn-worker.js and dist/v2.css"
         ;;
     dev)
         esbuild "${COMMON[@]}" --sourcemap=inline
@@ -171,8 +197,10 @@ case "$MODE" in
         esbuild "${WHISPER[@]}" --sourcemap=inline
         esbuild "${AUDIOCLASS[@]}" --sourcemap=inline
         esbuild "${HAMNOISE[@]}" --sourcemap=inline
+        esbuild "${CWGRAPH[@]}" --sourcemap=inline
+        esbuild "${CWNN[@]}" --sourcemap=inline
         panel_meta
-        echo "built $OUT, dist/panel-runtime.js, dist/playground-worker.js, dist/whisper-worker.js, dist/audioclass-worker.js and dist/hamnoise-worker.js (dev)"
+        echo "built $OUT, dist/panel-runtime.js, dist/playground-worker.js, dist/whisper-worker.js, dist/audioclass-worker.js, dist/hamnoise-worker.js, dist/cw-graph-decoder.js and dist/cwnn-worker.js (dev)"
         ;;
     watch)
         esbuild "${RUNTIME[@]}" --sourcemap=inline
@@ -180,6 +208,8 @@ case "$MODE" in
         esbuild "${WHISPER[@]}" --sourcemap=inline
         esbuild "${AUDIOCLASS[@]}" --sourcemap=inline
         esbuild "${HAMNOISE[@]}" --sourcemap=inline
+        esbuild "${CWGRAPH[@]}" --sourcemap=inline
+        esbuild "${CWNN[@]}" --sourcemap=inline
         panel_meta
         esbuild "${COMMON[@]}" --sourcemap=inline --watch
         ;;

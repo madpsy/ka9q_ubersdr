@@ -838,7 +838,9 @@ if [[ "$SKIP_UI" -eq 0 ]]; then
     # audioclass/README.md): fetched by the page, so it has to be beside it.
     # hamnoise/ is the same for the HamNoise engine's models (static/v2/hamnoise/
     # README.md): without it, choosing the engine in an app is a 404.
-    cp -r "$V2/dist" "$V2/fonts" "$V2/vendor" "$V2/audioclass" "$V2/hamnoise" www/v2/
+    # cwnn/ is the CW neural network (static/v2/cwnn/README.md): the CW graph's
+    # decoder loads its module and model from /v2/cwnn/ (dist/cwnn-worker.js).
+    cp -r "$V2/dist" "$V2/fonts" "$V2/vendor" "$V2/audioclass" "$V2/hamnoise" "$V2/cwnn" www/v2/
 
     printf '%s (%s)\n' \
         "$(git -C "$V2" rev-parse --short HEAD 2>/dev/null || echo unknown)" \

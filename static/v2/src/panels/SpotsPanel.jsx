@@ -351,7 +351,7 @@ function Head({ tab, minimal }) {
 // above the list keeps reading "N of M" whenever they are narrowing anything,
 // so a short list is never a mystery. See the registry's `minimal`.
 export default function SpotsPanel({ minimal }) {
-    const { serverInfo, tuning, actions, running } = useRadio();
+    const { serverInfo, tuning, actions, running, player } = useRadio();
     const { sections } = useLayout();
 
     const tabs = useMemo(() => spotTabs(serverInfo), [serverInfo]);
@@ -420,7 +420,11 @@ export default function SpotsPanel({ minimal }) {
         lookups: () => !!(serverInfo && serverInfo.lookup_service),
         uuid: () => getSessionId(),
         tune: (t) => { if (t && freqInRange(t.frequency)) actions.tuneTo(t); },
-        lookup: (call) => { requestLookup(call); },
+        // Whether a lookup panel here took it: the graph's decoder opens the
+        // lookup page itself when none did.
+        lookup: (call) => requestLookup(call),
+        // The graph's CW decoder takes the receiver's audio from this.
+        player: () => player,
         clear: () => clearSpots('cw'),
     });
 

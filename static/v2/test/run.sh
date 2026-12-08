@@ -570,6 +570,15 @@ esbuild audioclass.entry.js --bundle --format=cjs --platform=node \
     --outfile=.build/audioclass.cjs --log-level=warning
 esbuild hamnoise.entry.js --bundle --format=cjs --platform=node \
     --outfile=.build/hamnoise.cjs --log-level=warning
+# The CW graph's decoder (cwnn.test.mjs): its reading of the network's output,
+# its worker (left importing /v2/cwnn/cwnn.mjs; the test points that at the
+# committed file) and the graph opener that feeds it audio.
+esbuild ../src/compat/cwGraphDecoder/reading.js --bundle --format=cjs --platform=node \
+    --outfile=.build/cwreading.cjs --log-level=warning
+esbuild ../src/compat/cwGraphDecoder/worker.entry.js --bundle --format=esm --platform=neutral \
+    '--external:/v2/cwnn/*' --outfile=.build/cwnn-worker.mjs --log-level=warning
+esbuild ../src/compat/cwGraph.js --bundle --format=cjs --platform=node \
+    --outfile=.build/cwgraph.cjs --log-level=warning
 esbuild ../src/extensions/whisper/wasm/worker.entry.js --bundle --format=iife \
     --outfile=.build/whisper-worker.js --log-level=warning
 esbuild ../src/lib/measure.js --bundle --format=cjs --platform=node \
@@ -655,6 +664,7 @@ node whisperpanel.test.js
 node whisperwasm.test.js
 node audioclass.test.js
 node hamnoise.test.js
+node cwnn.test.mjs
 node ../native/audioclass/test.js
 node waterfall.test.js
 node waterfalltimes.test.js

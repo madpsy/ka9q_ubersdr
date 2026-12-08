@@ -6,7 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>CW Spots Graph</title>
     <link rel="stylesheet" href="/leaflet.css">
-    <link rel="stylesheet" href="graph.css?v=8">
+    <link rel="stylesheet" href="graph.css?v=9">
     <script src="/leaflet.js"></script>
     <script src="/chart.umd.min.js"></script>
     <script src="/chartjs-adapter-date-fns.bundle.min.js"></script>
@@ -167,52 +167,10 @@
             <p id="map-footer-text" style="display: none;">Click a marker to tune to that spot. Same filters as the chart. Colours indicate SNR: <span class="snr-legend snr-high">Excellent (>26dB)</span> <span class="snr-legend snr-good">Good (13-26dB)</span> <span class="snr-legend snr-fair">Fair (6-12dB)</span> <span class="snr-legend snr-weak">Weak (<6dB)</span> — hollow markers are approximate (country centroid, no QRZ position). Newly arrived spots pulse for a few seconds.</p>
         </div>
 
-        <!-- CW Decoder Panel -->
-        <div class="cw-decoder-panel" id="cw-decoder-panel">
-            <div class="cw-decoder-header">
-                <div class="cw-decoder-title">
-                    <span class="cw-decoder-icon">⚡</span>
-                    <span>CW Decoder</span>
-                </div>
-                <div class="cw-decoder-stats" id="cw-decoder-stats">
-                    <span class="cw-decoder-stat">
-                        <span class="cw-decoder-stat-label">Pitch</span>
-                        <span class="cw-decoder-stat-value" id="cw-decoder-pitch">---</span>
-                        <span class="cw-decoder-stat-unit">Hz</span>
-                    </span>
-                    <span class="cw-decoder-stat">
-                        <span class="cw-decoder-stat-label">Speed</span>
-                        <span class="cw-decoder-stat-value" id="cw-decoder-speed">---</span>
-                        <span class="cw-decoder-stat-unit">WPM</span>
-                    </span>
-                    <span class="cw-decoder-stat">
-                        <span class="cw-decoder-stat-label">Quality</span>
-                        <span class="cw-decoder-stat-value" id="cw-decoder-quality">---</span>
-                    </span>
-                </div>
-                <div class="cw-decoder-controls">
-                    <label class="cw-decoder-quality-label" for="cw-decoder-min-quality">Min quality</label>
-                    <select id="cw-decoder-min-quality" class="cw-decoder-quality-select">
-                        <option value="all">All</option>
-                        <option value="low">Low+</option>
-                        <option value="medium">Medium+</option>
-                        <option value="high">High</option>
-                    </select>
-                    <button id="cw-decoder-start-btn" class="btn cw-decoder-btn-start">Start</button>
-                    <button id="cw-decoder-clear-btn" class="btn cw-decoder-btn-secondary">Clear</button>
-                    <button id="cw-decoder-copy-btn" class="btn cw-decoder-btn-secondary">Copy</button>
-                    <button id="cw-decoder-toggle-btn" class="btn cw-decoder-btn-secondary cw-decoder-collapse-btn collapsed" title="Expand decoder">▼</button>
-                </div>
-            </div>
-            <div class="cw-decoder-body collapsed" id="cw-decoder-body">
-                <div class="cw-decoder-output" id="cw-decoder-output">
-                    <div class="cw-decoder-text" id="cw-decoder-text"></div>
-                </div>
-                <div class="cw-decoder-status-bar">
-                    <span id="cw-decoder-status">Ready — press Start to begin decoding</span>
-                </div>
-            </div>
-        </div>
+        <!-- CW Decoder: built here by the v2 bundle below
+             (static/v2/src/compat/cwGraphDecoder/), which decodes the
+             receiver's audio in this window with the CW neural network. -->
+        <div class="cw-decoder-panel" id="cw-decoder-panel"></div>
 
         <!-- Disconnected overlay -->
         <div id="disconnected-overlay" class="disconnected-overlay" style="display: none;">
@@ -229,6 +187,7 @@
     </div>
     
     <script src="graph-waterfall.js?v=4"></script>
-    <script src="graph.js?v=16"></script>
+    <script src="/v2/dist/cw-graph-decoder.js"></script>
+    <script src="graph.js?v=17"></script>
 </body>
 </html>

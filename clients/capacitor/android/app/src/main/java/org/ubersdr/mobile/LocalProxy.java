@@ -350,7 +350,9 @@ final class LocalProxy {
     private static String mime(String name) {
         String lower = name.toLowerCase(Locale.ROOT);
         if (lower.endsWith(".html")) return "text/html; charset=utf-8";
-        if (lower.endsWith(".js")) return "text/javascript; charset=utf-8";
+        // .mjs too: a module import served as anything but JavaScript is
+        // refused (the CW network's loader, cwnn/cwnn.mjs).
+        if (lower.endsWith(".js") || lower.endsWith(".mjs")) return "text/javascript; charset=utf-8";
         if (lower.endsWith(".css")) return "text/css; charset=utf-8";
         if (lower.endsWith(".json") || lower.endsWith(".map")) return "application/json";
         if (lower.endsWith(".svg")) return "image/svg+xml";
@@ -359,6 +361,9 @@ final class LocalProxy {
         if (lower.endsWith(".woff2")) return "font/woff2";
         if (lower.endsWith(".woff")) return "font/woff";
         if (lower.endsWith(".md")) return "text/plain; charset=utf-8";
+        // Streaming compilation needs this type; without it the loaders fall
+        // back to a slower whole-file compile.
+        if (lower.endsWith(".wasm")) return "application/wasm";
         return "application/octet-stream";
     }
 

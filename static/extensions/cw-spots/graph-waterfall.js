@@ -1247,8 +1247,11 @@ class CwWaterfallView {
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
         ctx.lineWidth = 1;
         ctx.beginPath();
+        // The time lines move with the waterfall, so they are not snapped to
+        // the pixel grid: snapped, they would step a pixel at a time while it
+        // glides. The frequency lines stand still and are snapped, to be crisp.
         for (const t of this._timeTicks(plot, t0, t1).ticks) {
-            const x = Math.round(xOf(t)) + 0.5;
+            const x = xOf(t);
             ctx.moveTo(x, plot.top);
             ctx.lineTo(x, plot.bottom);
         }
@@ -1307,9 +1310,14 @@ class CwWaterfallView {
             const label = cwWfTimeLabel(t, tt.step);
             const half = ctx.measureText(label).width / 2;
             const x = xOf(t);
-            if (x - half < 0 || x + half > plot.width) continue;   // no half labels at the edges
+            // No half labels at the edges: one fades in as it comes in and out
+            // as it leaves, rather than popping.
+            const room = Math.min(x - half, plot.width - (x + half));
+            if (room <= 0) continue;
+            ctx.globalAlpha = Math.min(1, room / 16);
             ctx.fillText(label, x, plot.bottom + 5);
         }
+        ctx.globalAlpha = 1;
         const ft = this._freqTicks(plot, f);
         const dp = cwGraphFreqDecimals(ft.step / 1e6);
         ctx.textAlign = 'right';

@@ -36,23 +36,151 @@ function cwGraphLabelAt(chart, e) {
     return null;
 }
 
+// A runner in the Runners column under the pointer, as the chart element of
+// the spot it shows (see cwGraphRunners below). Runners are built from the
+// same filtered spots as the chart, so that spot is always one of its points.
+function cwGraphRunnerAt(chart, e) {
+    const boxes = chart.$cwRunnerBoxes;
+    if (!boxes || !boxes.length) return null;
+    const pos = Chart.helpers.getRelativePosition(e, chart);
+    const box = boxes.find(b => pos.x >= b.x && pos.x <= b.x + b.w && pos.y >= b.y && pos.y <= b.y + b.h);
+    if (!box) return null;
+    const datasets = chart.data.datasets;
+    for (let di = 0; di < datasets.length; di++) {
+        const index = datasets[di].data.findIndex(p => p.spot === box.spot);
+        if (index < 0) continue;
+        const element = chart.getDatasetMeta(di).data[index];
+        if (element) return { element, datasetIndex: di, index };
+    }
+    return null;
+}
+
+function cwGraphHitAt(chart, e) {
+    return cwGraphLabelAt(chart, e) || cwGraphRunnerAt(chart, e);
+}
+
 Chart.Interaction.modes.cwSpotOrLabel = function (chart, e, options, useFinalPosition) {
     const hits = Chart.Interaction.modes.point(chart, e, { intersect: true }, useFinalPosition);
     if (hits.length) return hits;
-    const hit = cwGraphLabelAt(chart, e);
+    const hit = cwGraphHitAt(chart, e);
     return hit ? [hit] : [];
 };
 
 // The newest spots sit at the right edge, so their labels are drawn in the
-// padding beyond the plot (scales.x afterFit). Outside the plot Chart.js does
-// not hit-test at all — it keeps whatever was hovered and calls neither onHover
-// nor onClick — so those labels, the ones you most want, stayed dead. A label
-// under the pointer counts as inside: Chart.js reads `inChartArea` back after
-// beforeEvent, for its own hover handling and for the tooltip.
+// padding beyond the plot (scales.x afterFit), and the Runners column is beyond
+// that. Outside the plot Chart.js does not hit-test at all — it keeps whatever
+// was hovered and calls neither onHover nor onClick — so both stayed dead. A
+// label or runner under the pointer counts as inside: Chart.js reads
+// `inChartArea` back after beforeEvent, for its own hover handling and for the
+// tooltip.
 const cwGraphLabelArea = {
     id: 'cwGraphLabelArea',
     beforeEvent(chart, args) {
-        if (!args.inChartArea && cwGraphLabelAt(chart, args.event)) args.inChartArea = true;
+        if (!args.inChartArea && cwGraphHitAt(chart, args.event)) args.inChartArea = true;
+    },
+};
+
+// ── Runners column ──────────────────────────────────────────────────────────
+//
+// In a CW contest a runner holds a frequency and calls CQ; callers answer him
+// there. The column down the right names who is running on each frequency now:
+// the latest CQ callsign spotted there, at that frequency's height on the
+// frequency axis. Built in CWSpotsGraph.getRunners; drawn here, after the
+// chart, in the room layout.padding.right reserves for it.
+//
+// Where runners are closer together than a line of text, the names are pushed
+// apart and a leader joins each back to its true frequency, so the column
+// stays readable without losing the alignment. If more runners are on screen
+// than lines fit, the most recently spotted are kept.
+const CW_RUNNER_COL_W = 104;     // the column, including its leaders
+const CW_RUNNER_ROW_H = 13;      // one name
+const CW_RUNNER_LEADER = 12;     // from the frequency to the name
+const CW_RUNNER_TUNED_HZ = 10;   // the same window as the tuned label colour
+const CW_RUNNER_HEAD_H = 20;     // room above the plot for the column's heading
+// Room between the plot and the column for the newest spots' own labels, which
+// sit just right of the plot. Chart.js takes the larger of the layout padding
+// and the x axis's afterFit padding, not their sum, so this is part of the
+// padding the column reserves.
+const CW_RUNNER_LABEL_ROOM = 84;
+
+function cwRunnerPadding(on) {
+    return { right: on ? CW_RUNNER_COL_W + CW_RUNNER_LABEL_ROOM : 0, top: on ? CW_RUNNER_HEAD_H : 0 };
+}
+
+const cwGraphRunners = {
+    id: 'cwGraphRunners',
+    afterDraw(chart) {
+        const state = chart.$cwRunners;
+        chart.$cwRunnerBoxes = [];
+        if (!state || !state.list || !state.list.length) return;
+        const yScale = chart.scales.y;
+        const area = chart.chartArea;
+        if (!yScale || !area) return;
+
+        const top = area.top + CW_RUNNER_ROW_H / 2;
+        const bottom = area.bottom - CW_RUNNER_ROW_H / 2;
+        const capacity = Math.max(0, Math.floor((bottom - top) / CW_RUNNER_ROW_H) + 1);
+        // Newest first, so a cut keeps who has been heard most recently.
+        const rows = state.list.slice(0, capacity)
+            .map(spot => ({ spot, target: yScale.getPixelForValue(spot.frequency / 1e6) }))
+            .filter(r => Number.isFinite(r.target) && r.target >= area.top - 1 && r.target <= area.bottom + 1)
+            .sort((a, b) => a.target - b.target);
+        if (!rows.length) return;
+
+        // Each name as near its frequency as the ones above allow, then the
+        // stack pulled back up where it ran off the bottom.
+        let prev = -Infinity;
+        for (const r of rows) {
+            r.y = Math.max(r.target, top, prev + CW_RUNNER_ROW_H);
+            prev = r.y;
+        }
+        let next = Infinity;
+        for (let i = rows.length - 1; i >= 0; i--) {
+            rows[i].y = Math.min(rows[i].y, bottom, next - CW_RUNNER_ROW_H);
+            next = rows[i].y;
+        }
+
+        const ctx = chart.ctx;
+        const x0 = chart.width - CW_RUNNER_COL_W + 4;
+        const textX = x0 + CW_RUNNER_LEADER + 4;
+        const font = Chart.helpers.toFont({ size: 10, family: Chart.defaults.font.family });
+        const active = new Set(chart.getActiveElements().map(a => {
+            const p = chart.data.datasets[a.datasetIndex] && chart.data.datasets[a.datasetIndex].data[a.index];
+            return p && p.spot;
+        }));
+        const tuned = state.currentFrequency;
+
+        ctx.save();
+        ctx.font = font.string;
+        ctx.textBaseline = 'middle';
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#888';
+        ctx.fillText('Runners', x0, CW_RUNNER_HEAD_H / 2);
+        for (const r of rows) {
+            const text = cwGraphIso2ToFlag(r.spot.country_code) + (r.spot.dx_call || '?');
+            const w = ctx.measureText(text).width;
+            // The leader: a tick at the frequency, then to the name.
+            ctx.strokeStyle = '#777';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(x0, r.target);
+            ctx.lineTo(x0 + 4, r.target);
+            ctx.lineTo(x0 + CW_RUNNER_LEADER, r.y);
+            ctx.stroke();
+            const bx = textX - 3, by = r.y - CW_RUNNER_ROW_H / 2 + 0.5, bw = w + 6, bh = CW_RUNNER_ROW_H - 1;
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
+            ctx.fillRect(bx, by, bw, bh);
+            if (active.has(r.spot)) {
+                ctx.strokeStyle = '#fff';
+                ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
+            }
+            const isTuned = tuned != null && Math.abs(r.spot.frequency - tuned) <= CW_RUNNER_TUNED_HZ;
+            ctx.fillStyle = isTuned ? '#00e676' : '#ffffff';
+            ctx.fillText(text, textX, r.y);
+            // The leader is part of the target: it points at the frequency.
+            chart.$cwRunnerBoxes.push({ x: x0, y: by, w: bx + bw - x0, h: bh, spot: r.spot });
+        }
+        ctx.restore();
     },
 };
 
@@ -116,6 +244,7 @@ class CWSpotsGraph {
         this.callsFilter = 'cq'; // 'cq' or 'cq_de'
         this.lastSpotTime = null;
         this.showLabels = true; // Show callsign labels by default
+        this.showRunners = true; // The Runners column, on by default
         this.hoverTune = true; // Tune when hovering over spots
         this.autoTune = false; // Auto-tune to new spots
         this.autoLookup = false; // Update lookup popup on click and frequency change
@@ -452,6 +581,12 @@ class CWSpotsGraph {
             this.updateViews();
         });
 
+        // Runners column
+        document.getElementById('runners-checkbox').addEventListener('change', (e) => {
+            this.showRunners = e.target.checked;
+            this.updateViews();
+        });
+
         // Hover-tune checkbox
         document.getElementById('hover-tune-checkbox').addEventListener('change', (e) => {
             this.hoverTune = e.target.checked;
@@ -498,6 +633,8 @@ class CWSpotsGraph {
     syncCheckboxStates() {
         // Sync JavaScript properties with checkbox states
         // (Firefox remembers form state across refreshes)
+        const runnersCheckbox = document.getElementById('runners-checkbox');
+        if (runnersCheckbox) this.showRunners = runnersCheckbox.checked;
         const showLabelsCheckbox = document.getElementById('show-labels-checkbox');
         if (showLabelsCheckbox) {
             this.showLabels = showLabelsCheckbox.checked;
@@ -542,9 +679,13 @@ class CWSpotsGraph {
             data: {
                 datasets: []
             },
-            plugins: [cwGraphLabelArea],
+            plugins: [cwGraphLabelArea, cwGraphRunners],
             options: {
                 responsive: true,
+                // Room for the Runners column, while it is shown (updateChart).
+                layout: {
+                    padding: cwRunnerPadding(this.showRunners)
+                },
                 maintainAspectRatio: false,
                 // The dot or its callsign label — see cwSpotOrLabel above.
                 interaction: {
@@ -650,7 +791,9 @@ class CWSpotsGraph {
                             color: '#444'
                         },
                         afterFit: (scale) => {
-                            // Add padding to the right to accommodate labels
+                            // Add padding to the right to accommodate labels.
+                            // (With the Runners column, layout.padding.right
+                            // takes over: Chart.js uses the larger of the two.)
                             scale.paddingRight = 60;
                         }
                     },
@@ -1083,12 +1226,50 @@ class CWSpotsGraph {
         // Group by SNR for color coding
         const datasets = this.createDatasets(filtered);
 
+        // The Runners column (cwGraphRunners draws it)
+        this.chart.options.layout.padding = cwRunnerPadding(this.showRunners);
+        this.chart.$cwRunners = this.showRunners
+            ? { list: this.getRunners(), currentFrequency: this.currentFrequency }
+            : null;
+
         // Update chart
         this.chart.data.datasets = datasets;
         this.chart.update('none'); // Use 'none' mode for better performance
     }
 
-    getFilteredSpots() {
+    // Who is running where: for each frequency, the latest CQ callsign spotted
+    // on it. CQ only, whatever the Calls filter says — a station signing DE or
+    // heard in a QSO is not running — but the same age, band and SNR filters
+    // as the chart, so the column describes what is on screen, and every runner
+    // is one of the chart's points.
+    //
+    // Newest first — by the spot's own time, not the list's order, which for
+    // the initial load is whatever the sender sent: the first CQ seen on a
+    // frequency holds it, so a different call spotted there later replaces
+    // the earlier one. "A frequency" is
+    // within CW_RUNNER_SAME_HZ: the skimmer reports in 100 Hz steps and a
+    // runner's spots wander by a step, while runners sit 200 Hz and more apart.
+    // A call is listed once, at its newest frequency, so a runner who moves
+    // does not leave his old frequency claimed behind him.
+    getRunners() {
+        const CW_RUNNER_SAME_HZ = 150;
+        const runners = [];
+        const calls = new Set();
+        const cq = this.getFilteredSpots({ anyCalls: true })
+            .filter(spot => cwGraphSpotClass(spot) === 'CQ' && spot.dx_call)
+            .sort((a, b) => b.timestamp - a.timestamp);
+        for (const spot of cq) {
+            const call = spot.dx_call.toUpperCase();
+            if (calls.has(call)) continue;
+            if (runners.some(r => Math.abs(r.frequency - spot.frequency) <= CW_RUNNER_SAME_HZ)) continue;
+            calls.add(call);
+            runners.push(spot);
+        }
+        return runners;
+    }
+
+    // `anyCalls` skips the Calls filter, for the Runners column (CQ regardless).
+    getFilteredSpots({ anyCalls = false } = {}) {
         const now = new Date();
         const maxAge = this.ageFilter * 60 * 1000; // Convert to milliseconds
 
@@ -1109,7 +1290,7 @@ class CWSpotsGraph {
             }
 
             // Calls filter: CQ, or CQ and DE; never heard
-            if (!cwGraphCallsAccept(this.callsFilter, spot)) {
+            if (!anyCalls && !cwGraphCallsAccept(this.callsFilter, spot)) {
                 return false;
             }
 

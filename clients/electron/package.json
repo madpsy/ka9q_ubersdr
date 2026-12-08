@@ -41,6 +41,7 @@
     "files": [
       "main.js",
       "proxy.js",
+      "cacheversion.js",
       "monitorserver.js",
       "mdns.js",
       "discovery.js",

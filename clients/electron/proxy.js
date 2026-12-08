@@ -190,23 +190,9 @@ class InstanceProxy {
      * resolves outside `dir` — so the caller can pass the request on.
      */
     serveFile(dir, rel, req, res) {
-        try {
-            rel = decodeURIComponent(rel);
-        } catch {
-            return false;
-        }
-        const root = path.normalize(dir);
-        const file = path.normalize(path.join(root, rel));
-        // Checked after resolving, so `..` however spelt lands outside and is
-        // refused rather than reading the rest of the disk.
-        if (!file.startsWith(root + path.sep)) return false;
-        let stat;
-        try {
-            stat = fs.statSync(file);
-        } catch {
-            return false;
-        }
-        if (!stat.isFile()) return false;
+        const found = this.fileIn(dir, rel);
+        if (!found) return false;
+        const { file, stat } = found;
 
         res.writeHead(200, {
             'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
@@ -218,6 +204,35 @@ class InstanceProxy {
         if (req && req.method === 'HEAD') { res.end(); return true; }
         fs.createReadStream(file).pipe(res);
         return true;
+    }
+
+    /**
+     * The file `rel` names inside `dir`, with its stat, or null — missing, a
+     * directory, a malformed escape, or a path that resolves outside `dir`.
+     */
+    fileIn(dir, rel) {
+        try {
+            rel = decodeURIComponent(rel);
+        } catch {
+            return null;
+        }
+        const root = path.normalize(dir);
+        const file = path.normalize(path.join(root, rel));
+        // Checked after resolving, so `..` however spelt lands outside and is
+        // refused rather than reading the rest of the disk.
+        if (!file.startsWith(root + path.sep)) return null;
+        let stat;
+        try {
+            stat = fs.statSync(file);
+        } catch {
+            return null;
+        }
+        return stat.isFile() ? { file, stat } : null;
+    }
+
+    /** Whether `pathname` is one of the root-level files staged in ui/root. */
+    isStaged(pathname) {
+        return !!this.rootDir && pathname !== '/' && !!this.fileIn(this.rootDir, pathname.slice(1));
     }
 
     proxyRequest(req, res) {
@@ -244,6 +259,19 @@ class InstanceProxy {
             // proxy or the window ends up genuinely cross-origin.
             if (outHeaders.location && outHeaders.location.startsWith(this.upstreamOrigin)) {
                 outHeaders.location = outHeaders.location.slice(this.upstreamOrigin.length) || '/';
+            }
+            // A staged root-level file has two possible sources at one URL —
+            // this app with its bundled UI, the receiver with its own — so the
+            // browser must never answer it from cache without asking. Left to
+            // the receiver's headers it would: hamlib.wasm comes with only a
+            // Last-Modified, which Chromium turns into days of heuristic
+            // freshness, and a receiver's cached wasm then met the app's
+            // hamlib.js after switching back to the built-in UI ("Import
+            // __syscall_pipe2 ... requires a callable"). The ones served from
+            // ui/root are no-cache already; this is the same for the rest.
+            if (this.isStaged(req.url.split('?')[0])) {
+                outHeaders['cache-control'] = 'no-cache';
+                delete outHeaders.expires;
             }
             res.writeHead(pres.statusCode, outHeaders);
             pres.pipe(res);

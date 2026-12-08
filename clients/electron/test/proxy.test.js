@@ -41,7 +41,11 @@ fs.writeFileSync(path.join(hamlibDir, 'hamlib.wasm'), 'bundled hamlib.wasm');
 fs.writeFileSync(path.join(tmp, 'secret.txt'), 'secret');
 
 const upstream = http.createServer((req, res) => {
-    res.writeHead(200, { 'Content-Type': 'text/plain' });
+    res.writeHead(200, {
+        'Content-Type': 'text/plain',
+        'Cache-Control': 'public, max-age=86400',
+        Expires: 'Wed, 01 Jan 2031 00:00:00 GMT',
+    });
     res.end('upstream:' + req.url);
 });
 
@@ -149,6 +153,25 @@ t('a query string does not stop a staged file being served', () => withProxy({},
 t('only a staged path is served locally, not one that merely starts like it', () => withProxy({}, async (o) => {
     assert.strictEqual((await get(o + '/hamlibx/hamlib.js')).body, 'upstream:/hamlibx/hamlib.js');
     assert.strictEqual((await get(o + '/hamlib')).body, 'upstream:/hamlib');
+}));
+
+// The cache must never answer a staged URL without asking: the same URL is
+// the app's file with the built-in UI and the receiver's with its own, and
+// the receiver sends hamlib.wasm with only a Last-Modified, which Chromium
+// treats as fresh for days. A cached receiver wasm then met the app's
+// hamlib.js after an update (LinkError: "__syscall_pipe2" ... requires a
+// callable). The fake receiver here sends `public, max-age=86400` on purpose.
+t("a staged file from the receiver is no-cache too; anything else keeps the receiver's headers",
+    () => withProxy({ builtin: false }, async (o) => {
+        const staged = await fetch(o + '/hamlib/hamlib.wasm');
+        assert.strictEqual(staged.headers.get('cache-control'), 'no-cache');
+        assert.strictEqual(staged.headers.get('expires'), null);
+        const other = await fetch(o + '/images/logo.png');
+        assert.strictEqual(other.headers.get('cache-control'), 'public, max-age=86400');
+    }));
+
+t('and served from the app it is no-cache', () => withProxy({}, async (o) => {
+    assert.strictEqual((await fetch(o + '/hamlib/hamlib.wasm')).headers.get('cache-control'), 'no-cache');
 }));
 
 // A local file is only ever served to GET or HEAD. Anything else goes to the

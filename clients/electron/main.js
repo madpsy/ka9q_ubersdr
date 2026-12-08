@@ -17,6 +17,7 @@ const fs = require('fs');
 
 const { InstanceProxy } = require('./proxy');
 const { MonitorServer } = require('./monitorserver');
+const { clearCacheOnNewVersion } = require('./cacheversion');
 const { InstanceStore } = require('./store');
 const { SharedPrefs } = require('./prefs');
 const { FlrigLink } = require('./flrig');
@@ -1581,7 +1582,7 @@ function setupIpc() {
     });
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
     // safeStorage rather than the file: an instance password is the operator's,
     // and on every platform with a keychain it belongs in it. Read lazily by the
     // store, because on Linux it is only answerable once the app is ready.
@@ -1589,6 +1590,14 @@ app.whenReady().then(() => {
     prefs = new SharedPrefs(app.getPath('userData'));
     stt = createStt();
     setupSession();
+    // Before any window can load anything: a receiver opened from a link or
+    // on launch must not be served from what an older version cached. See
+    // cacheversion.js.
+    await clearCacheOnNewVersion({
+        dir: app.getPath('userData'),
+        version: app.getVersion(),
+        clear: () => session.defaultSession.clearCache(),
+    });
     setupMenu();
     setupIpc();
     registerProtocol();

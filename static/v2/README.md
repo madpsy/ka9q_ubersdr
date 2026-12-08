@@ -855,9 +855,7 @@ band is part guesswork, and which part matters.
   that one (`applyDspParam`). And `nr_toggle_any` / `nr_next_any` /
   `nr_prev_any` act on the receiver's NR where it has filters and the client's
   where it has none, for a console that should have one NR button that works
-  everywhere. A blind walk of the client engines skips RM Noise where it cannot
-  run (no login, or not SSB/CW); picking it by name selects it, as the panel's
-  button does.
+  everywhere.
   **The catalogue reaches past the receiver.** The four VFOs are mappable, and
   a mapped switch is the same switch the Receiver panel's A B C D buttons make
   — the logic moved to `lib/vfos.js` so both make it, storing what is live into

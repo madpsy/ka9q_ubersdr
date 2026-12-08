@@ -152,7 +152,7 @@ const FIXED3 = new Set(['nbwidth', 'cnrmakeup', 'cnrfloor', 'cnradapt']);
 
 // The client NR engines as six characters can spell them. 'nr2' is labelled
 // plain "NR" in the Noise panel, and is here.
-const CNR_SHORT = { lsa: 'LSA', nr2: 'NR', hn: 'HN', rmn: 'RMN' };
+const CNR_SHORT = { lsa: 'LSA', nr2: 'NR', hn: 'HN' };
 
 function stepText(hz) {
     if (hz >= 1000 && hz % 1000 === 0) return `${hz / 1000}K`;
@@ -302,7 +302,7 @@ const DIM = 0.25;
  *   nbEnabled, nbThresholdDb, nbWidthMs
  *                                    the client noise blanker
  *   cnrEnabled, cnrType, cnrStrength, cnrMakeupDb, cnrFloor, cnrAdaptRate
- *                                    the client NR ('hn' | 'lsa' | 'nr2' | 'rmn')
+ *                                    the client NR ('hn' | 'lsa' | 'nr2')
  *   iq                               IQ mode, where the client stage is bypassed
  *
  * `ui` is the driver's: { e1Page, e2Page, popup, blinkOn }. The click bit is

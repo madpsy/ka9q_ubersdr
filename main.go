@@ -2271,10 +2271,6 @@ func main() {
 	sessionStatsRateLimiter := NewSessionStatsRateLimiter()
 	log.Printf("Session stats endpoint rate limiting: 1 request per 3 seconds per IP")
 
-	// Initialize RMNoise proxy rate limiter (1 request per second per IP)
-	rmNoiseRateLimiter := NewRMNoiseRateLimiter()
-	log.Printf("RMNoise proxy rate limiting: 1 request per second per IP")
-
 	// Initialize lookup endpoint rate limiter (per-UUID token bucket, configurable rate)
 	var lookupRateLimiter *LookupRateLimiter
 	if config.LookupServices.Enabled && config.LookupServices.RateLimitPerMinute > 0 {
@@ -2378,7 +2374,6 @@ func main() {
 			spaceWeatherRateLimiter.Cleanup()
 			summaryRateLimiter.Cleanup()
 			sessionStatsRateLimiter.Cleanup()
-			rmNoiseRateLimiter.Cleanup()
 			maidenheadRateLimiter.Cleanup()
 			// Cleanup SSH proxy rate limiter if enabled
 			if sshProxy != nil && sshProxy.rateLimiter != nil {
@@ -3104,12 +3099,6 @@ func main() {
 		http.HandleFunc("/api/mcp", mcpServer.HandleMCP)
 		log.Printf("MCP endpoint enabled at /api/mcp")
 	}
-
-	// RMNoise CORS proxy — single endpoint: POST {username, password} → {webrtc_token, turn_creds}
-	// Rate limited to 1 request per second per IP.
-	http.HandleFunc("/api/rmnoise/credentials", func(w http.ResponseWriter, r *http.Request) {
-		handleRMNoiseCredentials(w, r, rmNoiseRateLimiter)
-	})
 
 	// Maidenhead grid locator → country lookup (public, rate limited to 1 req/sec per IP)
 	http.HandleFunc("/api/maidenhead/country", handleMaidenheadCountry)

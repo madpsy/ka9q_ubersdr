@@ -40,7 +40,6 @@ import {
     NB_THRESHOLD_MAX, NB_THRESHOLD_MIN, NB_THRESHOLD_STEP, NB_WIDTH_MAX, NB_WIDTH_MIN, NB_WIDTH_STEP,
 } from '../lib/noiseBlanker.js';
 import { NR_RANGES } from '../lib/nr.js';
-import { rmModeSupported } from '../lib/rmnoise.js';
 import {
     boolValue, computeStep, controlKind, formatParamName, isInt, parseEnum, runtimeParams,
 } from '../lib/dsp.js';
@@ -908,43 +907,20 @@ export const CLIENT_NR_ENGINES = [
     { id: 'hn', label: 'HamNoise' },
     { id: 'lsa', label: 'LSA' },
     { id: 'nr2', label: 'NR (spectral subtraction)' },
-    { id: 'rmn', label: 'RM Noise' },
 ];
-
-// Whether RM Noise would actually run now: SSB or CW, and a login that has
-// not been refused. The panel asks the same two questions (rmNeedsLogin).
-// `ctx.state().rmn` is read lazily by useControlContext; a context without it
-// — a test, the bridge — is treated as having no login.
-function rmnUsable(ctx) {
-    const st = ctx.state();
-    if (!rmModeSupported(st.tuning && st.tuning.mode)) return false;
-    return !!(st.rmn && !st.rmn.needsLogin);
-}
 
 function noiseOf(ctx) {
     const n = ctx.state().noise || {};
     return { nb: n.nb || {}, nr: n.nr || {} };
 }
 
-// The next engine round from the one chosen, switched on. A blind walk skips RM
-// Noise where it cannot run — a knob cannot sign anybody in, and landing on it
-// would leave the audio untouched with nothing on screen saying why. Picked by
-// name (cnr_select_rmn) it is selected regardless, as the panel's button does:
-// that is a deliberate choice, and the panel then asks for the login.
+// The next engine round from the one chosen, switched on. From a type not in
+// the list, the walk starts as if from the first.
 function cycleClientNr(ctx, dir) {
     const nr = noiseOf(ctx).nr;
-    const ids = CLIENT_NR_ENGINES.map((e) => e.id).filter((id) => id !== 'rmn' || rmnUsable(ctx));
-    const at = CLIENT_NR_ENGINES.findIndex((e) => e.id === nr.type);
-    // From an engine not in the walk (RM Noise without a login), carry on from
-    // where it sits in the full list rather than restarting at the top.
-    for (let k = 1; k <= CLIENT_NR_ENGINES.length; k += 1) {
-        const i = ((at < 0 ? 0 : at) + dir * k + CLIENT_NR_ENGINES.length * 2) % CLIENT_NR_ENGINES.length;
-        const id = CLIENT_NR_ENGINES[i].id;
-        if (ids.includes(id)) {
-            ctx.actions.setNoise({ nr: { type: id, enabled: true } });
-            return;
-        }
-    }
+    const n = CLIENT_NR_ENGINES.length;
+    const at = Math.max(0, CLIENT_NR_ENGINES.findIndex((e) => e.id === nr.type));
+    ctx.actions.setNoise({ nr: { type: CLIENT_NR_ENGINES[(at + dir + n) % n].id, enabled: true } });
 }
 
 // `key` may be a function of the part's state, for a setting that is a
@@ -1062,7 +1038,7 @@ const NOISE_CLIENT = group('Noise reduction — this client', [
     // belongs to the engine in use. Same range, so the knob feels the same.
     noiseLevel('cnr_strength', 'Client NR strength', 'nr',
         (nr) => (nr.type === 'hn' ? 'hnStrength' : 'strength'), NR_RANGES.strength,
-        'LSA, NR and HamNoise; RM Noise has its own'),
+        'LSA, NR and HamNoise'),
     noiseLevel('cnr_makeup', 'Client NR makeup gain', 'nr', 'makeupDb', NR_RANGES.makeupDb),
     noiseLevel('cnr_floor', 'Client NR spectral floor', 'nr', 'floor', NR_RANGES.floor, 'the NR engine only'),
     noiseLevel('cnr_adapt', 'Client NR adaptation', 'nr', 'adaptRate', NR_RANGES.adaptRate, 'the NR engine only'),

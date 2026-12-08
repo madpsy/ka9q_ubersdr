@@ -120,8 +120,8 @@ export const NR_DEFAULTS = {
     enabled: false,
     // 'hn' is HamNoise (lib/hamnoise/), the default; 'lsa' is this file;
     // 'nr2' is lib/nr2.js, the classic engine kept for narrowband work and for
-    // A/B against this one; 'rmn' is RM Noise (lib/rmnoise.js). A saved type
-    // wins over this, so only an operator who never picked one gets HamNoise.
+    // A/B against this one. A saved type wins over this, so only an operator
+    // who never picked one gets HamNoise.
     type: 'hn',
     strength: 40,       // lsa: gain floor −6…−30 dB; nr2: over-subtraction
     makeupDb: 0,        // plain output gain; LSA loses little level, so 0

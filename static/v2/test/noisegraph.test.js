@@ -131,9 +131,8 @@ t('the blanker comes before NR when both are on', () => {
 });
 
 t('only one NR engine runs at a time, and switching swaps it', () => {
-    // The engines are alternatives, not layers: LSA into NR2 into somebody
-    // else's denoiser would be three noise models arguing about the same
-    // audio. One `type` field decides, so exclusivity is structural — this is
+    // The engines are alternatives, not layers: LSA into NR2 into HamNoise
+    // would be three noise models arguing about the same audio. One `type` field decides, so exclusivity is structural — this is
     // here to keep it that way, and to prove a switch actually swaps the node
     // rather than leaving the old one in the graph beside the new one.
     const engine = (type) => ({
@@ -150,14 +149,14 @@ t('only one NR engine runs at a time, and switching swaps it', () => {
     assert.ok(reaches(p.head, p.nrNode) && reaches(p.nrNode, p.gain));
     assert.ok(!reaches(first, p.gain), 'the old engine is still wired to the output');
 
-    p.setNoise(engine('rmn'));
-    assert.strictEqual(p.nrType, 'rmn');
-    assert.strictEqual(p.nr, null, 'the network engine has no local instances');
+    p.setNoise(engine('hn'));
+    assert.strictEqual(p.nrType, 'hn');
+    assert.strictEqual(p.nr, null, 'HamNoise has no local instances: it runs in a worker');
     assert.ok(reaches(p.head, p.nrNode) && reaches(p.nrNode, p.gain));
 
     // ...and the blanker is not one of the alternatives: it runs alongside.
-    p.setNoise({ nb: { enabled: true, thresholdDb: 19, widthMs: 4 }, nr: { enabled: true, type: 'rmn' } });
-    assert.ok(p.nbNode && p.nrNode, 'the blanker and the network engine must coexist');
+    p.setNoise({ nb: { enabled: true, thresholdDb: 19, widthMs: 4 }, nr: { enabled: true, type: 'hn' } });
+    assert.ok(p.nbNode && p.nrNode, 'the blanker and HamNoise must coexist');
     assert.ok(reaches(p.nbNode, p.nrNode), 'the blanker must still come first');
 });
 

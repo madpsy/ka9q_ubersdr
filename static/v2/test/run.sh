@@ -538,8 +538,6 @@ esbuild ../src/radio/audio-player.js --bundle --format=cjs --platform=node \
     --outfile=.build/audioplayer.cjs --log-level=warning
 esbuild ../src/lib/nr.js --bundle --format=cjs --platform=node \
     --outfile=.build/nr.cjs --log-level=warning
-esbuild ../src/lib/rmnoise.js --bundle --format=cjs --platform=node \
-    --outfile=.build/rmnoise.cjs --log-level=warning
 esbuild ../src/lib/nr2.js --bundle --format=cjs --platform=node \
     --outfile=.build/nr2.cjs --log-level=warning
 esbuild ../src/lib/noiseBlanker.js --bundle --format=cjs --platform=node \
@@ -669,7 +667,6 @@ node backup.test.js
 node radiosettings.test.js
 node format.test.js
 node clientnoise.test.js
-node rmnoise.test.js
 node noisegraph.test.js
 node eventlog.test.js
 node sessionid.test.js

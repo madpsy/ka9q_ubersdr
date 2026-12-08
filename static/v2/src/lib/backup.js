@@ -42,7 +42,7 @@ const PREFIX = 'ubersdr.v2.';
 // decision that holds only because of where a value happens to be stored today
 // is one key move away from being wrong silently. Listing it here also means
 // that if a section ever claims one, keysFor filters it back out.
-// Two kinds, and the difference is *whose* they are.
+// Two kinds: the receiver's own, and logins nothing uses any more.
 //
 // An instance secret is the receiver's: the rotator on that operator's desk,
 // the antenna switch in that operator's garden, the bypass password for that
@@ -56,18 +56,17 @@ export const INSTANCE_SECRETS = [
     'ubersdr.v2.password',      // v2's session bypass — sessionStorage, not local
 ];
 
-// A user secret is the operator's own account with somebody else: it has
-// nothing to do with which receiver is being listened to, and typing it again
-// for every receiver would be a chore with no safety bought by it. These do
-// travel between receivers in the apps — see the clients' shared-settings
-// code — and, like every secret here, still never appear in a backup file.
-export const USER_SECRETS = [
+// Logins for features since removed (RM Noise). A browser that used one may
+// still hold it, and v2's key is under the prefix the sweep collects, so they
+// stay named here: a backup must not start carrying a password just because
+// nothing reads it any more.
+export const RETIRED_SECRETS = [
     'rmnoise_password',         // v1's RM Noise login
     'ubersdr.v2.rmnoise',       // v2's, which carries the password with it
 ];
 
 // What a backup may never contain, which is both kinds.
-export const SECRETS = [...INSTANCE_SECRETS, ...USER_SECRETS];
+export const SECRETS = [...INSTANCE_SECRETS, ...RETIRED_SECRETS];
 
 // `keys` is exhaustive for the section. `rest: true` marks the sweep, and
 // `bookmarks: true` the one section that is not localStorage at all.

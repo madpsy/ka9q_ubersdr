@@ -20,7 +20,7 @@
 
 import React, { useEffect, useRef, useState } from '../react.js';
 import { useRadio } from '../radio/RadioContext.jsx';
-import { Button, Empty, Field, Segmented, Slider, Switch } from '../components/ui.jsx';
+import { Empty, Field, Segmented, Slider, Switch } from '../components/ui.jsx';
 import { isIQ } from '../radio/constants.js';
 import DspControl from './DspControl.jsx';
 import {
@@ -31,10 +31,6 @@ import { NR_RANGES } from '../lib/nr.js';
 import { getHamNoise, LOAD_WARN } from '../lib/hamnoise/client.js';
 import { describeOthr } from '../lib/othr/processor.js';
 import { cssVar } from '../lib/audioWaterfall.js';
-import {
-    RM_REGISTER_URL, getRmNoise, rmCredentials, rmFamilyOfModel, rmModeSupported,
-    saveRmCredentials,
-} from '../lib/rmnoise.js';
 
 // What the blanker is hearing, and where it drew the line.
 //
@@ -132,18 +128,6 @@ function NbScope({ thresholdDb }) {
 // with its filter chips — and drops the sliders and the notes. Which stages
 // are working is what you change while listening; how hard they work is set
 // once against a band and left.
-// rmnoise.com: the account, the model, and whether it is actually connected.
-//
-// This is the only noise reducer here that can fail for reasons which have
-// nothing to do with radio — a password, somebody else's uptime, a network
-// path — so unlike the local engines it has to be able to say so. The bridge
-// (lib/rmnoise.js) owns the connection and outlives this component; a
-// collapsed panel must not drop a session that took a login to make.
-//
-// The password is kept in this browser's storage, in the same place v1 keeps
-// it, so moving between the two interfaces does not mean typing it again. That
-// is a real convenience and a real exposure, and the note under the fields
-// says so rather than leaving somebody to assume otherwise.
 // How the status line names each model (lib/hamnoise/denoiser.js MODEL_IDS).
 const HN_MODEL_LABEL = {
     voice: 'voice', 'voice-light': 'light voice', cw: 'CW', 'cw-light': 'light CW',
@@ -229,176 +213,6 @@ function HamNoiseControls({ nr, setNr }) {
     );
 }
 
-function RmNoiseControls() {
-    const { tuning } = useRadio();
-    const rm = getRmNoise();
-    const saved = rmCredentials();
-    const [, bump] = useState(0);
-    const [username, setUsername] = useState(saved.username);
-    // Deliberately empty even when one is stored. A stored password painted
-    // into the field is a password on screen for no reason: nothing here needs
-    // to read it, the browser offers to fill over it — which on iOS arrives as
-    // a generated string and reads as the saved one having been corrupted —
-    // and leaving the box blank means "keep the one that already works".
-    const [password, setPassword] = useState('');
-
-    useEffect(() => rm.on('change', () => bump((n) => n + 1)), [rm]);
-
-    // The connection *state* arrives as events; the two numbers do not. Latency
-    // is written for every frame that comes back — twenty a second — and the
-    // buffered figure changes on every audio callback, so neither can raise an
-    // event without turning this panel into a render loop. They are polled at
-    // reading speed instead, which is what the blanker's readouts do and for
-    // the same reason. Without this the numbers were live but never redrawn:
-    // whatever they happened to be at the last connection event, frozen.
-    useEffect(() => {
-        if (!rm.ready) return undefined;
-        const t = setInterval(() => bump((n) => n + 1), 500);
-        return () => clearInterval(t);
-    }, [rm, rm.ready]);
-
-    // Connecting when the engine is selected is RadioContext's job — see the
-    // note there. What this button does is the explicit version, with whatever
-    // has just been typed into the fields.
-
-    const status = rm.ready ? 'connected'
-        : rm.connecting ? 'connecting…'
-            : rm.error ? 'failed'
-                : 'not connected';
-
-    // Saved *after* it works, never before. A password that has not been
-    // accepted is not a setting: storing it would put a wrong one into the
-    // credentials that follow the operator to every other receiver, and would
-    // arm the automatic connect above with something already known to fail.
-    const connect = async () => {
-        // Blank means the stored one, which is the only one that has ever been
-        // accepted; typing replaces it.
-        const pass = password || saved.password;
-        try {
-            await rm.connect({ username, password: pass, mode: tuning.mode });
-            saveRmCredentials({ username, password: pass });
-        } catch (e) { /* the bridge keeps the message; the panel reads it */ }
-    };
-
-    return (
-        <>
-            {/* Round trip, then how much denoised audio is in hand — the
-                reserve standing between the network and a gap. Not the jitter
-                buffer, which process() empties on every call and so reads zero
-                whatever is happening. */}
-            <Field
-                label="Status"
-                hint={rm.ready ? `${Math.round(rm.latencyMs)} ms · ${rm.bufferMs} ms buffered` : undefined}
-                inline
-            >
-                <span className={`badge badge--${rm.ready ? 'open' : rm.connecting ? 'idle' : rm.error ? 'closed' : 'idle'}`}>
-                    {status.toUpperCase()}
-                </span>
-            </Field>
-
-            {rm.error && (
-                <div className="note note--warn note--tight">
-                    {rm.authFailed
-                        ? `${rm.error} Check the username and password below and press Connect — nothing is tried again on its own.`
-                        : rm.error}
-                </div>
-            )}
-
-            {/* What it last did, in its own words — which model it chose and
-                why it changed. A service that picks a model on the operator's
-                behalf has to be able to say which one it picked; without this
-                the only way to tell a wrong choice from a choice that never
-                happened was to ask somebody to describe the dropdown. */}
-            {rm.lines.length > 0 && (
-                <div className="param-help">{rm.lines[rm.lines.length - 1].message}</div>
-            )}
-
-            {rm.ready && rm.availableFilters.length > 0 && (
-                <Field label="Model">
-                    <select
-                        className="select"
-                        value={rm.filterNumber}
-                        onChange={(e) => rm.setFilter(e.target.value)}
-                    >
-                        {rm.availableFilters.map((f) => {
-                            const family = rmFamilyOfModel(f.filterDesc);
-                            return (
-                                <option key={f.filterNumber} value={f.filterNumber}>
-                                    {f.filterDesc || `Filter ${f.filterNumber}`}
-                                    {family ? ` · ${family.toUpperCase()}` : ''}
-                                </option>
-                            );
-                        })}
-                    </select>
-                </Field>
-            )}
-
-            {!rm.ready && (
-                <>
-                    {/* AutoFill is switched off on both, and the fields are
-                        not named as a login. They are an account with
-                        rmnoise.com, not with this receiver, and a browser
-                        offering the keychain's entry for *this* origin fills
-                        them with something that has nothing to do with the
-                        service — on iOS that arrives as a generated password
-                        and reads as the stored one having been corrupted. What
-                        was typed here is remembered by this panel anyway, and
-                        only once it has been accepted. */}
-                    <Field label="Username">
-                        <input
-                            className="input"
-                            name="rmnoise-account"
-                            value={username}
-                            autoComplete="off"
-                            autoCapitalize="none"
-                            autoCorrect="off"
-                            spellCheck={false}
-                            onChange={(e) => setUsername(e.target.value)}
-                        />
-                    </Field>
-                    <Field label="Password">
-                        <input
-                            className="input"
-                            name="rmnoise-secret"
-                            type="password"
-                            placeholder={saved.password ? 'stored — leave blank to keep' : ''}
-                            value={password}
-                            autoComplete="off"
-                            autoCapitalize="none"
-                            autoCorrect="off"
-                            spellCheck={false}
-                            onChange={(e) => setPassword(e.target.value)}
-                        />
-                    </Field>
-                    <div className="note note--tight">
-                        An <a href={RM_REGISTER_URL} target="_blank" rel="noopener noreferrer">rmnoise.com account</a> is
-                        needed. The audio goes to their servers and comes back denoised, and the
-                        password is kept in this browser — shared with the classic interface, so it
-                        is only typed once.
-                    </div>
-                </>
-            )}
-
-            <div className="chip-row chip-row--wrap">
-                {rm.ready || rm.connecting ? (
-                    <Button size="sm" variant="ghost" onClick={() => rm.disconnect({ manual: true })}>
-                        Disconnect
-                    </Button>
-                ) : (
-                    <Button
-                        size="sm"
-                        variant="primary"
-                        disabled={!username || !(password || saved.password)}
-                        onClick={connect}
-                    >
-                        Connect
-                    </Button>
-                )}
-            </div>
-        </>
-    );
-}
-
 export default function NoisePanel({ minimal }) {
     const { noise, dsp, player, tuning, actions } = useRadio();
     const { nb, nr } = noise;
@@ -412,15 +226,6 @@ export default function NoisePanel({ minimal }) {
     // the blanker working, a count racing during clean speech means the
     // threshold is low and it is eating syllables. It restarts from zero when
     // the blanker is toggled, because the DSP is rebuilt then.
-    // The engine picker paints the RM Noise chip from the bridge's state, so it
-    // has to hear about that state changing. Only the controls below subscribed
-    // before, which is why the chip stayed red after a successful login: the
-    // login was accepted, the credentials were stored, and nothing asked this
-    // component to look again.
-    const rm = getRmNoise();
-    const [, bumpRm] = useState(0);
-    useEffect(() => rm.on('change', () => bumpRm((n) => n + 1)), [rm]);
-
     // The radar canceller's state, polled while it is on: null until its
     // module has loaded, then what it has found, if anything.
     const [othrStatus, setOthrStatus] = useState(null);
@@ -442,19 +247,6 @@ export default function NoisePanel({ minimal }) {
         );
         return () => clearInterval(t);
     }, [nb.enabled, player]);
-
-    // Chosen, not connected, and waiting on the operator: either there is
-    // nothing stored to connect with, or what is stored was refused. The stage
-    // is selected, the toolbar says NR, and the audio is going through
-    // untouched until somebody signs in.
-    //
-    // Both halves are needed, and the second is the one that caught this out: a
-    // login stored from an earlier session is still a login, so "is there a
-    // password?" answered yes while rmnoise.com was refusing it. A refusal is
-    // exactly the case worth shouting about — nothing retries it on its own.
-    const rmCreds = rmCredentials();
-    const rmNeedsLogin = nr.type === 'rmn' && !rm.ready
-        && (rm.authFailed || !(rmCreds.username && rmCreds.password));
 
     // Hidden only when the server has *answered* that there is nothing —
     // while the answer is pending (or the receiver is not running) DspControl
@@ -619,7 +411,7 @@ export default function NoisePanel({ minimal }) {
             {nr.enabled && (
                 <Segmented
                     size="sm"
-                    value={['lsa', 'nr2', 'rmn'].includes(nr.type) ? nr.type : 'hn'}
+                    value={['lsa', 'nr2'].includes(nr.type) ? nr.type : 'hn'}
                     onChange={(v) => setNr({ type: v })}
                     options={[
                         {
@@ -642,46 +434,12 @@ export default function NoisePanel({ minimal }) {
                             label: 'NR',
                             title: 'Classic spectral subtraction, long window — v1\u2019s engine, suits narrowband',
                         },
-                        {
-                            value: 'rmn',
-                            label: 'RMN',
-                            // Red, in the top bar's Stop colour, when it is the
-                            // engine *chosen* and there is no login to run it
-                            // with. That is the state worth shouting about: the
-                            // stage is selected, the toolbar says NR, and the
-                            // audio is going through untouched until somebody
-                            // signs in. Unchosen it stays an ordinary option —
-                            // colouring a choice nobody has made yet would be
-                            // an alarm about a situation that does not exist.
-                            className: rmNeedsLogin ? 'segmented__item--alert' : undefined,
-                            title: rmCredentials().username
-                                ? 'rmnoise.com — an AI denoiser over the network'
-                                : 'rmnoise.com — an AI denoiser over the network. Needs an account: choose this to enter it',
-                        },
                     ]}
                 />
             )}
-            {/* Outside the `enabled` test on purpose: this is what explains an
-                engine that has just switched *itself* off, so it has to be
-                visible at exactly the moment its controls are not. */}
-            {!minimal && nr.type === 'rmn' && !rmModeSupported(tuning.mode) && (
-                <div className="note note--warn note--tight">
-                    RM Noise only works on SSB and CW — the model is trained on voice
-                    bandwidth, and on {String(tuning.mode).toUpperCase()} what comes back is
-                    not worth hearing. Switch back to USB, LSB or CW to use it again.
-                </div>
-            )}
-
-            {/* Nothing of this in the cut-down view, which is switches and
-                pickers only — the same rule the other two engines follow, where
-                minimal drops their sliders and notes. The connection itself is
-                RadioContext's, so a cut-down panel still starts it; what is
-                dropped here is the reading of it, not the working of it. */}
-            {!minimal && nr.enabled && nr.type === 'rmn' && <RmNoiseControls />}
-
             {!minimal && nr.enabled && nr.type === 'hn' && <HamNoiseControls nr={nr} setNr={setNr} />}
 
-            {!minimal && nr.enabled && nr.type !== 'rmn' && nr.type !== 'hn' && (
+            {!minimal && nr.enabled && nr.type !== 'hn' && (
                 <>
                     <Field label="Strength" hint={`${nr.strength}%`}>
                         <Slider

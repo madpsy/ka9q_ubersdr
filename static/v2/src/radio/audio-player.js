@@ -8,7 +8,6 @@
 import { applyParams, buildChain, frameLevelDb, gateOpen, nextMakeupDb, shapeKey } from './audio-filters.js';
 import { NRProcessor } from '../lib/nr.js';
 import { NR2Processor } from '../lib/nr2.js';
-import { getRmNoise } from '../lib/rmnoise.js';
 import { getHamNoise } from '../lib/hamnoise/client.js';
 import { NoiseBlanker } from '../lib/noiseBlanker.js';
 import { OthrProcessor } from '../lib/othr/processor.js';
@@ -949,16 +948,11 @@ export class AudioPlayer extends Emitter {
         return p ? p.status() : null;
     }
 
-    /** The stream's rate changed under the network denoiser — see its own note. */
-    noiseSampleRateChanged(rate) {
-        if (this.nrType === 'rmn') getRmNoise().onSampleRateChange(rate);
-    }
-
     _applyNoise() {
         const spec = this.iq ? {} : (this.noiseSpec || {});
         const nbOn = !!(spec.nb && spec.nb.enabled);
         const nrOn = !!(spec.nr && spec.nr.enabled);
-        const nrType = spec.nr && ['lsa', 'nr2', 'rmn'].includes(spec.nr.type) ? spec.nr.type : 'hn';
+        const nrType = spec.nr && ['lsa', 'nr2'].includes(spec.nr.type) ? spec.nr.type : 'hn';
         const othrOn = !!(spec.othr && spec.othr.enabled);
         const othrQuality = spec.othr && spec.othr.quality === 'fast' ? 'fast' : 'best';
 
@@ -979,14 +973,6 @@ export class AudioPlayer extends Emitter {
             && !!this.othrNode === othrOn && (!othrOn || this.othrQuality === othrQuality)) {
             this._tuneNoise(spec);
             return;
-        }
-
-        // Leaving the network engine means leaving the service: audio going
-        // to somebody else's servers for a stage nobody is listening through
-        // is their bandwidth and the operator's account, spent on nothing.
-        // Not a manual stop — choosing it again reconnects.
-        if (this.nrType === 'rmn' && !(nrOn && nrType === 'rmn')) {
-            getRmNoise().disconnect();
         }
 
         try { this.head.disconnect(); } catch (e) { /* not connected yet */ }
@@ -1089,8 +1075,8 @@ export class AudioPlayer extends Emitter {
 
             if (nrType === 'hn') {
                 // HamNoise, a neural denoiser run in a worker in this browser
-                // (lib/hamnoise/client.js says why a worker). Mono, as RM Noise
-                // is: channel 0 goes, and what comes back is written to both.
+                // (lib/hamnoise/client.js says why a worker). Mono: channel 0
+                // goes, and what comes back is written to both.
                 // `process` returns null while the model loads and while its
                 // queue primes, and the input plays meanwhile.
                 const hn = getHamNoise();
@@ -1102,42 +1088,6 @@ export class AudioPlayer extends Emitter {
                     let done = null;
                     try {
                         done = hn.process(inL, e.inputBuffer.sampleRate || this.sampleRate);
-                    } catch (err) {
-                        done = null;
-                    }
-                    if (done) { outL.set(done); outR.set(done); } else { outL.set(inL); outR.set(inL); }
-                };
-                node.connect(proc);
-                this.nrMakeup = this.ctx.createGain();
-                proc.connect(this.nrMakeup);
-                node = this.nrMakeup;
-                this.nrNode = proc;
-                this._tuneNoise(spec);
-                node.connect(this.filterHead);
-                this._noiseWired = true;
-                return;
-            }
-
-            if (nrType === 'rmn') {
-                // Somebody else's denoiser, over the network — one mono stream,
-                // not one per channel: the two channels of this stream are the
-                // same audio, and sending both would be twice the bandwidth and
-                // twice the bill for the same answer. Channel 0 goes, and what
-                // comes back is written to both.
-                //
-                // `process` returns null until the far end is ready, which is
-                // "play what you already had" — the whole stage is a passthrough
-                // until the login, the signalling and the data channel are all
-                // done.
-                const rm = getRmNoise();
-                this.nr = null;
-                proc.onaudioprocess = (e) => {
-                    const inL = e.inputBuffer.getChannelData(0);
-                    const outL = e.outputBuffer.getChannelData(0);
-                    const outR = e.outputBuffer.getChannelData(1);
-                    let done = null;
-                    try {
-                        done = rm.process(inL, e.inputBuffer.sampleRate || this.sampleRate);
                     } catch (err) {
                         done = null;
                     }

@@ -29,7 +29,13 @@ import { OTHR_DEFAULTS } from '../lib/othr/processor.js';
 // may still be the old frequency's: what the receiver had sent before it acted
 // on the command, and its filter turning over.
 const RETUNED_GRACE_MS = 80;
-import { getRmNoise, rmCredentials, rmModeSupported } from '../lib/rmnoise.js';
+
+// A saved engine this client no longer has (RM Noise, 'rmn', was removed)
+// comes back as the default rather than as a type nothing will run.
+const NR_TYPES = ['hn', 'lsa', 'nr2'];
+function knownNrType(nr) {
+    return NR_TYPES.includes(nr.type) ? nr : { ...nr, type: NR_DEFAULTS.type };
+}
 import { getHamNoise } from '../lib/hamnoise/client.js';
 import {
     AGC_CONTROLS, MAX_FREQ, MIN_FREQ, MODE_BY_ID, MODES, applyTuningRange, bandwidthLimits, defaultAGC,
@@ -331,7 +337,7 @@ export function RadioProvider({ children }) {
     // rather than biquads.
     const [noise, setNoiseState] = useState(() => ({
         nb: { ...NB_DEFAULTS, ...((saved.noise || {}).nb || {}) },
-        nr: { ...NR_DEFAULTS, ...((saved.noise || {}).nr || {}) },
+        nr: knownNrType({ ...NR_DEFAULTS, ...((saved.noise || {}).nr || {}) }),
         // The OTH radar canceller, a third stage between the two.
         othr: { ...OTHR_DEFAULTS, ...((saved.noise || {}).othr || {}) },
     }));
@@ -1032,29 +1038,6 @@ export function RadioProvider({ children }) {
         audioConn.setMinMargin(next);
     }, [tuning.mode]);   // eslint-disable-line react-hooks/exhaustive-deps
 
-    // RM Noise is trained on voice bandwidth; on AM, FM and the rest what comes
-    // back is not worth hearing, so it takes itself out of the way. Switched
-    // off rather than left running, because a stage that is "on" and doing
-    // nothing useful is a claim the toolbar tag would repeat.
-    //
-    // Here rather than in the Noise panel, where it was: a collapsed dock
-    // section is unmounted, so a gate that lives in a panel is a gate that
-    // stops watching the moment somebody folds the panel away — and the mode
-    // is far more often changed from the Multipad or the top bar than from in
-    // front of this setting.
-    useEffect(() => {
-        if (!noise.nr.enabled || noise.nr.type !== 'rmn') return;
-        if (!rmModeSupported(tuning.mode)) {
-            actions.setNoise({ nr: { enabled: false } });
-            return;
-        }
-        // Supported, so the other half: the service trains a model per kind of
-        // signal, and the mode is what says which of them to ask for. Here for
-        // the same reason the gate above is — the panel that shows the model is
-        // usually not on screen when the mode changes.
-        getRmNoise().matchModel(tuning.mode);
-    }, [tuning.mode, noise.nr.enabled, noise.nr.type]);
-
     // HamNoise runs in a worker that exists only while it is the chosen engine
     // and there is audio it can work on. Here, not in the panel, for the same
     // reason as the two above: the panel is not always mounted. The mode goes
@@ -1064,29 +1047,6 @@ export function RadioProvider({ children }) {
         hn.setMode(tuning.mode);
         hn.setActive(noise.nr.enabled && noise.nr.type === 'hn' && !isIQ(tuning.mode));
     }, [tuning.mode, noise.nr.enabled, noise.nr.type]);
-
-    // Choosing the network engine is the instruction to connect, wherever it
-    // was chosen from: the Noise panel, its cut-down view, or the Multipad's
-    // dropdown. It lives here rather than in the panel because the panel is not
-    // always mounted to do it — the same lesson as the mode gate above, and as
-    // the marker lookup elsewhere.
-    //
-    // Once per selection. Three things stop it trying again, and each was a way
-    // of hammering an endpoint that rate-limits by IP: `rmTried` for the
-    // attempt itself, `stopped` for the operator having pressed Disconnect, and
-    // `authFailed` for rmnoise.com having said no to this password.
-    const rmTried = useRef(false);
-    useEffect(() => {
-        const wanted = noise.nr.enabled && noise.nr.type === 'rmn'
-            && rmModeSupported(tuning.mode);
-        const rm = getRmNoise();
-        if (!wanted) { rmTried.current = false; return; }
-        if (rmTried.current || rm.ready || rm.connecting || rm.stopped || rm.authFailed) return;
-        const { username, password } = rmCredentials();
-        if (!username || !password) return;      // the panel asks for them
-        rmTried.current = true;
-        rm.connect({ mode: tuning.mode }).catch(() => { /* the bridge keeps the message */ });
-    }, [noise.nr.enabled, noise.nr.type, tuning.mode]);
 
     // Persist the parts of the session worth restoring.
     useEffect(() => {

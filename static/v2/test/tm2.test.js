@@ -918,7 +918,7 @@ t('the noise popups, in nine characters', () => {
         ['cnr', {}, 'NR2   OFF'],
         ['cnr', { cnrEnabled: true, cnrType: 'lsa' }, 'NR2   LSA'],
         ['cnr', { cnrEnabled: true, cnrType: 'nr2' }, 'NR2    NR'],
-        ['cnr', { cnrEnabled: true, cnrType: 'rmn' }, 'NR2   RMN'],
+        ['cnr', { cnrEnabled: true, cnrType: 'hn' }, 'NR2    HN'],
         ['cnrstr', { cnrStrength: 100 }, 'STR   100'],
         ['cnrmakeup', { cnrMakeupDb: -3.5 }, 'MKUP-3500'],
         ['cnrfloor', { cnrFloor: 2.5 }, 'FLR  2500'],
@@ -945,7 +945,7 @@ t('each mapped function shows its own popup, and unknown ones none', () => {
     assert.strictEqual(D.functionPopup('nb_threshold'), 'nbthr');
     assert.strictEqual(D.functionPopup('nr_next_any'), 'nrany');
     assert.strictEqual(D.functionPopup('dsp_select_rnnoise'), 'nr');
-    assert.strictEqual(D.functionPopup('cnr_select_rmn'), 'cnr');
+    assert.strictEqual(D.functionPopup('cnr_select_lsa'), 'cnr');
     assert.strictEqual(D.functionPopup('freq_rx_step'), null);
     assert.strictEqual(D.functionPopup(undefined), null);
     // Every function the defaults map to a small knob has a popup.

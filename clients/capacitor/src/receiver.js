@@ -20,7 +20,7 @@
 // exactly what that API exists to replace.
 
 import { createClient } from '../../../static/v2/src/bridge/client.js';
-import { INSTANCE_SECRETS } from '../../../static/v2/src/lib/backup.js';
+import { INSTANCE_SECRETS, RETIRED_SECRETS } from '../../../static/v2/src/lib/backup.js';
 import { installHostSpeech } from './hostspeech.js';
 import { installHostBluetooth } from './hostbluetooth.js';
 
@@ -55,10 +55,8 @@ function tellHost(message) {
 // the one edit. Today they are outside the prefix and could not travel anyway;
 // the point is that this holds when that stops being true.
 //
-// Instance secrets, note, and not every secret: an account the operator holds
-// with somebody else — the RM Noise login — belongs to the person rather than
-// to the receiver, and is meant to follow them between receivers. See
-// USER_SECRETS beside it.
+// RETIRED_SECRETS too: a login for a feature since removed (RM Noise) that a
+// receiver's storage may still hold, and that has no reason to travel.
 
 const PREFIX = 'ubersdr.v2.';
 const SKIP_PREFIX = 'ubersdr.v2.news.cache.';
@@ -90,6 +88,7 @@ const SKIP_EXACT = new Set([
     // client, which see.
     'ubersdr.v2.notices-seen',
     ...INSTANCE_SECRETS,
+    ...RETIRED_SECRETS,
 ]);
 
 // Settings change at human speed; this is a copy of a few kilobytes.

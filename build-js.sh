@@ -102,7 +102,6 @@ HEAD_SRCS=(
     "$STATIC/websdr-nr.js"
     "$STATIC/noise-blanker.js"
     "$STATIC/filters.js"
-    "$STATIC/rmnoise.js"
 )
 
 # ── Body bundle ────────────────────────────────────────────────────────────────

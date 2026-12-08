@@ -745,7 +745,7 @@ const lastNoise = (r) => r.calls.filter((c) => c[0] === 'setNoise').map((c) => c
 t('the client noise controls are mappable on every receiver, receiver filters or none', () => {
     const ids = catalogue([]).map((f) => f.id);
     for (const id of ['nb_toggle', 'nb_threshold', 'nb_width', 'cnr_toggle', 'cnr_next', 'cnr_prev',
-        'cnr_select_lsa', 'cnr_select_nr2', 'cnr_select_rmn', 'cnr_strength', 'cnr_makeup', 'cnr_floor',
+        'cnr_select_lsa', 'cnr_select_nr2', 'cnr_strength', 'cnr_makeup', 'cnr_floor',
         'cnr_adapt', 'nr_toggle_any', 'nr_next_any', 'nr_prev_any']) {
         assert.ok(ids.includes(id), id);
     }
@@ -816,29 +816,21 @@ t('client NR: on/off keeps the engine; picking one switches it on and lights onl
     assert.strictEqual(functionLit('cnr_toggle', on), true);
 });
 
-t('walking the client engines skips RM Noise where it cannot run', () => {
-    const walk = (type, dir, over) => {
-        const r = noiseRadio({}, { type }, over);
+t('walking the client engines goes round all three', () => {
+    const walk = (type, dir) => {
+        const r = noiseRadio({}, { type });
         runFunction(dir > 0 ? 'cnr_next' : 'cnr_prev', TRIG, r);
         return lastNoise(r)[0].nr;
     };
-    // No login: HamNoise → LSA → NR and round. HamNoise needs nothing to run.
+    // HamNoise → LSA → NR and round.
     assert.deepStrictEqual(walk('hn', +1), { type: 'lsa', enabled: true });
     assert.deepStrictEqual(walk('lsa', +1), { type: 'nr2', enabled: true });
     assert.deepStrictEqual(walk('nr2', +1), { type: 'hn', enabled: true });
     assert.deepStrictEqual(walk('hn', -1), { type: 'nr2', enabled: true });
-    // Logged in, on SSB: RM Noise is in the walk, last.
-    const ok = { rmn: { needsLogin: false } };
-    assert.deepStrictEqual(walk('nr2', +1, ok), { type: 'rmn', enabled: true });
-    assert.deepStrictEqual(walk('hn', -1, ok), { type: 'rmn', enabled: true });
-    // Logged in, but on AM, which RM Noise does not do.
-    const am = { ...ok, tuning: { frequency: 909000, mode: 'am', bandwidthLow: -5000, bandwidthHigh: 5000 } };
-    assert.deepStrictEqual(walk('nr2', +1, am), { type: 'hn', enabled: true });
-    // Sitting on RM Noise with no login: on to the next one that runs.
-    assert.deepStrictEqual(walk('rmn', +1), { type: 'hn', enabled: true });
+    // A type it does not know (RM Noise's, from before it was removed) walks
+    // as if from the first.
+    assert.deepStrictEqual(walk('rmn', +1), { type: 'lsa', enabled: true });
     assert.deepStrictEqual(walk('rmn', -1), { type: 'nr2', enabled: true });
-    // A context that cannot say (the bridge, a test) counts as no login.
-    assert.deepStrictEqual(walk('nr2', +1, { rmn: undefined }), { type: 'hn', enabled: true });
 });
 
 t('NR on any receiver: the receiver’s filters where it has them, else the client’s', () => {

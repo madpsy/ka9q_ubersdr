@@ -4558,12 +4558,6 @@ async function handleBinaryMessage(data) {
                 }
             }
 
-            // Flush RMNoise pipeline — stale jitter frames from the old rate
-            // must not contaminate the new-rate upsample path.
-            if (window.rmNoise_onSampleRateChange) {
-                window.rmNoise_onSampleRateChange(sampleRate);
-            }
-
             log(`AudioContext recreated at ${sampleRate} Hz (eliminates Chrome resampling artifacts)`);
         }
 
@@ -4584,41 +4578,10 @@ async function handleBinaryMessage(data) {
             sampleRate  // Use sampleRate from packet header
         );
 
-        // ── RMNoise AI denoising (FIRST — before all other DSP) ──────────────
-        // Always process channel 0 — RMNoise is a mono processor.
-        // The Opus decoder may return 1 or 2 channels for a mono source;
-        // either way we denoise ch0 and write it to all output channels.
-        let monoData = decoded.channelData[0];
-        let rmNoiseActive = false;
-        if (window.rmNoiseBridge && window.rmNoiseBridge.enabled) {
-            try {
-                const denoised = window.rmNoise_process(monoData, sampleRate);
-                if (denoised !== null) {
-                    const mix = window.rmNoiseBridge.mixRatio ?? 1.0;
-                    if (mix >= 1.0) {
-                        monoData = denoised;
-                    } else if (mix > 0.0) {
-                        const blended = new Float32Array(monoData.length);
-                        for (let i = 0; i < monoData.length; i++) {
-                            blended[i] = denoised[i] * mix + monoData[i] * (1 - mix);
-                        }
-                        monoData = blended;
-                    }
-                    // mix === 0.0: keep original monoData unchanged
-                    rmNoiseActive = true;
-                }
-            } catch (rmErr) {
-                console.error('[RMNoise] process error:', rmErr);
-            }
-        }
+        const monoData = decoded.channelData[0];
 
         // Copy decoded data to audio buffer
-        if (rmNoiseActive) {
-            // RMNoise processed mono — write to all output channels
-            for (let ch = 0; ch < numChannels; ch++) {
-                audioBuffer.getChannelData(ch).set(monoData);
-            }
-        } else if (decoded.channelData.length === 1) {
+        if (decoded.channelData.length === 1) {
             // Mono source - duplicate to both channels
             audioBuffer.getChannelData(0).set(monoData);
             audioBuffer.getChannelData(1).set(monoData);
@@ -5413,12 +5376,6 @@ async function handlePCMAudio(msg) {
             }
         }
 
-        // Flush RMNoise pipeline — stale jitter frames from the old rate
-        // must not contaminate the new-rate upsample path.
-        if (window.rmNoise_onSampleRateChange) {
-            window.rmNoise_onSampleRateChange(msg.sampleRate);
-        }
-
         log(`AudioContext recreated at ${msg.sampleRate} Hz (eliminates Chrome resampling artifacts)`);
     }
 
@@ -5446,33 +5403,10 @@ async function handlePCMAudio(msg) {
         floatData[i] = sample / 32767.0;
     }
 
-    // ── RMNoise AI denoising (FIRST — before all other DSP) ──────────────────
-    let pcmMono = floatData;
-    if (window.rmNoiseBridge && window.rmNoiseBridge.enabled) {
-        try {
-            const denoised = window.rmNoise_process(pcmMono, msg.sampleRate);
-            if (denoised !== null) {
-                const mix = window.rmNoiseBridge.mixRatio ?? 1.0;
-                if (mix >= 1.0) {
-                    pcmMono = denoised;
-                } else if (mix > 0.0) {
-                    const blended = new Float32Array(pcmMono.length);
-                    for (let i = 0; i < pcmMono.length; i++) {
-                        blended[i] = denoised[i] * mix + pcmMono[i] * (1 - mix);
-                    }
-                    pcmMono = blended;
-                }
-                // mix === 0.0: keep original pcmMono unchanged
-            }
-        } catch (rmErr) {
-            console.error('[RMNoise] process error (PCM path):', rmErr);
-        }
-    }
-
     // Create stereo audio buffer (duplicate mono to both channels)
-    const audioBuffer = audioContext.createBuffer(2, pcmMono.length, msg.sampleRate);
-    audioBuffer.getChannelData(0).set(pcmMono); // Left channel
-    audioBuffer.getChannelData(1).set(pcmMono); // Right channel (duplicate)
+    const audioBuffer = audioContext.createBuffer(2, floatData.length, msg.sampleRate);
+    audioBuffer.getChannelData(0).set(floatData); // Left channel
+    audioBuffer.getChannelData(1).set(floatData); // Right channel (duplicate)
 
     // Play audio
     playAudioBuffer(audioBuffer);
@@ -6865,11 +6799,6 @@ function setMode(mode, preserveBandwidth = false) {
     // Update snap checkbox state based on new mode
     if (spectrumDisplay && spectrumDisplay.updateSnapCheckboxState) {
         spectrumDisplay.updateSnapCheckboxState();
-    }
-
-    // Update RMNoise mode support (only USB/LSB/CWU/CWL are supported)
-    if (window.rmNoise_updateModeSupport) {
-        window.rmNoise_updateModeSupport(mode);
     }
 
     // Update NR engine mode support (fm/nfm not suitable for entropy VAD)

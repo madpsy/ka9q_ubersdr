@@ -32,7 +32,6 @@ import useMarkerNav, { stepToMarker, useNavTypes } from '../lib/useMarkerNav.js'
 import useMarkerLookup from '../lib/useMarkerLookup.js';
 import { FOCUSABLE, drivenByRemote, focusable, focusAndReveal, focusNeighbour } from '../lib/focusNav.js';
 import { nextStop, stepInRow } from '../lib/padNav.js';
-import { getRmNoise, rmCredentials } from '../lib/rmnoise.js';
 import useTapThrough from '../lib/useTapThrough.js';
 import useHoldPress from '../lib/useHoldPress.js';
 import { haptic } from '../lib/haptics.js';
@@ -636,51 +635,22 @@ function ZoomWheel() {
 // to the ear.
 function NoiseSelect() {
     const { dsp, noise, actions, running, tuning } = useRadio();
-    // The entry below comes and goes with the bridge's state, so this has to
-    // hear about it changing rather than waiting for the next tuning event.
-    const rm = getRmNoise();
-    const [, bumpRm] = useState(0);
-    useEffect(() => rm.on('change', () => bumpRm((n) => n + 1)), [rm]);
     if (!running) return null;
     const server = dsp.schemas && dsp.schemas.length > 0 ? dsp.schemas : [];
-    // Only once there is a login that works. The pad has no room to ask for
-    // one, so an RMN offered here to somebody who cannot use it is an option
-    // that can only fail quietly — the stage would sit passing audio through
-    // while the tag said it was on.
-    //
-    // "Works" and not merely "exists": a login stored from an earlier session
-    // survives being refused, so a password rmnoise.com is currently rejecting
-    // would otherwise keep the entry here, where there is nothing to type into
-    // and nothing that retries. Sorting that out is the Noise panel's job.
-    //
-    // Shown regardless when it is what is actually *running* — a dropdown that
-    // cannot say what the receiver is doing is worse than one with an extra
-    // entry. Running, not merely selected: with a refused login the engine is
-    // chosen and doing nothing, and "it is selected" was enough to keep the
-    // entry on screen through exactly the failure this hides it for.
-    const rmCreds = rmCredentials();
-    const rmUsable = !!rmCreds.username && !!rmCreds.password && !rm.authFailed;
-    const showRmn = rmUsable || rm.ready;
-
-    const clientType = ['lsa', 'nr2', 'rmn'].includes(noise.nr.type) ? noise.nr.type : 'hn';
-    // Chosen but unable to run: no entry to point at, and nothing is being done
-    // to the audio, so this reads "off" rather than naming an engine that is
-    // passing everything straight through. The Noise panel is where that gets
-    // sorted out, and it says so in red.
-    const rmDead = clientType === 'rmn' && !showRmn;
+    const clientType = ['lsa', 'nr2'].includes(noise.nr.type) ? noise.nr.type : 'hn';
     // Nothing in this list runs on an I/Q stream. The client engines are wired
     // out of the graph on the way in (see AudioPlayer.setIQ — signal-dependent
     // gain applied to I and Q independently stops the pair describing the same
     // complex signal), and the receiver's inserts are refused outright:
     // set_dsp on an IQ session is answered with "DSP insert cannot be used
     // with IQ modes". The Noise panel says all of that in a sentence; the pad
-    // has one row, so it says it the way it already says a chosen-but-dead RMN
-    // — reads off, and does not take a choice it cannot carry out. The stored
+    // has one row, so it reads off and does not take a choice it cannot
+    // carry out. The stored
     // selection is untouched and comes back on the way out of IQ.
     const iq = isIQ(tuning.mode);
     const value = iq
         ? 'off'
-        : noise.nr.enabled && !rmDead
+        : noise.nr.enabled
             ? `client:${clientType}`
             : dsp.enabled && dsp.filter ? dsp.filter : 'off';
 
@@ -714,14 +684,6 @@ function NoiseSelect() {
                 <option value="client:hn" title="HamNoise — a neural denoiser trained on HF noise, run in this browser">HamNoise</option>
                 <option value="client:lsa" title="MMSE-LSA over tracked minima — best on voice">LSA</option>
                 <option value="client:nr2" title="Classic spectral subtraction, long window">NR</option>
-                {showRmn && (
-                    <option
-                        value="client:rmn"
-                        title="rmnoise.com — an AI denoiser over the network"
-                    >
-                        RMN
-                    </option>
-                )}
             </optgroup>
             {server.length > 0 && (
                 <optgroup label="On the receiver">

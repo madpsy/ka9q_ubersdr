@@ -1,6 +1,6 @@
-// The HamNoise engine as the audio player sees it: one per page, like RM Noise
-// (lib/rmnoise.js), and the same contract — `process(input, rate)` returns the
-// denoised block, or null for "play what you already had".
+// The HamNoise engine as the audio player sees it: one per page, and one call
+// — `process(input, rate)` returns the denoised block, or null for "play what
+// you already had".
 //
 // WHY A WORKER
 // ------------

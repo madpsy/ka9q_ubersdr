@@ -2730,23 +2730,6 @@ a.btn { text-decoration: none; }
    the same reason: the gesture has to stay live while the button is disabled. */
 .squelch-row__hold { flex: none; display: flex; }
 
-/* A segmented option that has been chosen and cannot yet do its job — today
-   the RM Noise engine selected with no account entered. The top bar's Stop
-   colour, because that is what red already means here: not "broken", but "this
-   one is waiting on you".
-   Both selectors, and the second is the one that matters: .segmented__item
-   .is-active carries more specificity than a single class, so the ordinary
-   selected styling would otherwise paint straight over this. */
-.segmented__item--alert,
-.segmented__item--alert.is-active {
-    background: var(--bad);
-    border-color: var(--bad);
-    color: #150406;
-}
-@media (hover: hover) {
-    .segmented__item--alert:hover { filter: brightness(1.08); background: var(--bad); }
-}
-
 /* One stage of the Noise panel — the blanker, the client NR, the receiver's
    own inserts. Boxed rather than separated by rules: the stages each have a
    switch and a handful of sliders, and a flat list of those reads as one long

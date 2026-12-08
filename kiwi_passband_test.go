@@ -152,6 +152,28 @@ func TestNextKiwiTuningRoundsFrequency(t *testing.T) {
 	}
 }
 
+// The emulation is a 0-30 MHz KiwiSDR even on a front end that reaches
+// further (an HL2 covers ~36 MHz), so audio stops where the waterfall does.
+func TestNextKiwiTuningClampsAbove30MHz(t *testing.T) {
+	for _, tc := range []struct {
+		freq string
+		want uint64
+	}{
+		{"30000.000", 30000000},
+		{"29999.999", 29999999},
+		{"33000.000", 30000000},
+		{"1e9", 30000000},
+	} {
+		got, err := nextKiwiTuning(kiwiTuning{}, false, setMod("usb", "300", "2700", tc.freq), 6000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.CarrierHz != tc.want {
+			t.Errorf("freq=%s: CarrierHz = %d, want %d", tc.freq, got.CarrierHz, tc.want)
+		}
+	}
+}
+
 // ── radiod(): mapping onto presets, and the CW convention ───────────────────
 
 func TestKiwiTuningRadiodPassesNonCWThrough(t *testing.T) {

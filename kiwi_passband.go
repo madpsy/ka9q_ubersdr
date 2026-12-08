@@ -187,6 +187,13 @@ func nextKiwiTuning(prev kiwiTuning, havePrev bool, params map[string]string, ma
 	if s, ok := params["freq"]; ok {
 		if kHz, err := strconv.ParseFloat(s, 64); err == nil && kHz > 0 && !math.IsInf(kHz, 0) {
 			next.CarrierHz = uint64(math.Round(kHz * 1000))
+			// The emulation is a 0-30 MHz KiwiSDR whatever the front end reaches
+			// (see kiwiFullSpanHz), and the waterfall clamps to the same edge.
+			// Without this a client could tune audio above 30 MHz on a receiver
+			// that covers it, with no waterfall to match.
+			if next.CarrierHz > uint64(kiwiFullSpanHz) {
+				next.CarrierHz = uint64(kiwiFullSpanHz)
+			}
 		}
 	}
 

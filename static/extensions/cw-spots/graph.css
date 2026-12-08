@@ -526,17 +526,12 @@ body {
 /* ── CW Decoder ───────────────────────────────────────────────────────────── */
 
 /* v2's CW decoder panel (static/v2/src/extensions/morse/), built here by
-   /v2/dist/cw-graph-decoder.js. Its rules are v2's (static/v2/src/styles.css:
-   .tp, .mo, .btn, .switch, .select, .note, .empty), with v2's dark theme set
-   on the panel alone so the rest of this page keeps its own look. */
+   /v2/dist/cw-graph-decoder.js. Its layout is v2's (static/v2/src/styles.css:
+   .tp, .mo, .btn, .switch, .select, .note, .empty); its colours are this
+   page's, set as v2's theme variables on the panel: the greys of the controls
+   bar and its selects, the light text, the green accent, and the amber and red
+   of the SNR legend for warnings and errors. */
 
-@font-face {
-    font-family: 'Inter';
-    font-style: normal;
-    font-weight: 400 700;
-    font-display: swap;
-    src: url('/v2/fonts/inter-latin.woff2') format('woff2');
-}
 @font-face {
     font-family: 'JetBrains Mono';
     font-style: normal;
@@ -546,27 +541,27 @@ body {
 }
 
 .cwd {
-    --bg: #090c12;
-    --surface: #0f141d;
-    --surface-3: #1a2130;
-    --surface-hover: #1e2634;
-    --border: #212a39;
-    --border-strong: #2f3b4e;
-    --text: #dfe5ee;
-    --text-dim: #8d99ad;
-    --text-faint: #5c6779;
-    --accent: #08a2fb;
-    --accent-ink: #031a2b;
-    --accent-soft: rgba(8, 162, 251, 0.13);
-    --violet: #8b7cf8;
-    --good: #45d69a;
-    --warn: #f2b544;
-    --bad: #f2646a;
-    --spec-bg: #0a0e15;
-    --radius: 10px;
-    --radius-sm: 7px;
+    --bg: #1a1a1a;
+    --surface: #333;
+    --surface-3: #2a2a2a;
+    --surface-hover: #444;
+    --border: #444;
+    --border-strong: #555;
+    --text: #e0e0e0;
+    --text-dim: #aaa;
+    --text-faint: #888;
+    --accent: #4CAF50;
+    --accent-ink: #fff;
+    --accent-soft: rgba(76, 175, 80, 0.2);
+    --violet: #fff;              /* CQ, DE, TEST: set apart in white, bold */
+    --good: #4CAF50;
+    --warn: #ffc107;
+    --bad: #ff6b6b;
+    --spec-bg: #1a1a1a;
+    --radius: 6px;
+    --radius-sm: 4px;
     --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.3);
-    --font: Inter, 'Twemoji Flags', ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --font: inherit;
     --mono: "JetBrains Mono", 'Twemoji Flags', ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
     --ui-scale: 1;
     --dur: 160ms;
@@ -611,9 +606,9 @@ body {
     background: var(--surface-3);
     color: var(--text-dim);
 }
-.cwd .tp__status--on { background: rgba(69, 214, 154, 0.16); color: var(--good); }
-.cwd .tp__status--wait { background: rgba(242, 181, 68, 0.16); color: var(--warn); }
-.cwd .tp__status--bad { background: rgba(242, 100, 106, 0.16); color: var(--bad); }
+.cwd .tp__status--on { background: rgba(76, 175, 80, 0.2); color: var(--good); }
+.cwd .tp__status--wait { background: rgba(255, 193, 7, 0.16); color: var(--warn); }
+.cwd .tp__status--bad { background: rgba(255, 107, 107, 0.16); color: var(--bad); }
 .cwd .tp__status { display: inline-flex; align-items: center; gap: 5px; }
 .cwd .cwd__spin {
     width: 9px;
@@ -746,7 +741,7 @@ body {
 .cwd .btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .cwd .btn--primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 @media (hover: hover) {
-    .cwd .btn--primary:hover:not(:disabled) { filter: brightness(1.08); background: var(--accent); }
+    .cwd .btn--primary:hover:not(:disabled) { background: #45a049; border-color: #45a049; }
 }
 .cwd .btn--ghost { background: transparent; border-color: transparent; color: var(--text-dim); }
 @media (hover: hover) {
@@ -811,7 +806,7 @@ body {
     color: var(--text-dim);
 }
 .cwd .note--tight { background: transparent; border-left-color: var(--border-strong); padding: 2px 0 2px 9px; }
-.cwd .note--warn { background: rgba(242, 181, 68, 0.12); border-left-color: var(--warn); color: var(--text); }
+.cwd .note--warn { background: rgba(255, 193, 7, 0.12); border-left-color: var(--warn); color: var(--text); }
 .cwd .empty {
     padding: 18px 10px;
     text-align: center;

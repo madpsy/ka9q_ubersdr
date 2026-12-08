@@ -90,10 +90,22 @@ const MIME = {
     '.wasm': 'application/wasm',
 };
 
+// Where the page's Hamlib is read from: hamlib-control.js asks for it under
+// `hamlib/`, relative to the page, so /hamlib/*. Not a directory inside root:
+// the copy is the one build.sh stages into ui/root/hamlib/ for the receiver
+// window's Radio Control panel too (see proxy.js), so the package carries one
+// 14 MB wasm rather than two, and the two windows cannot drift apart.
+const HAMLIB_PREFIX = '/hamlib/';
+
 class MonitorServer {
-    /** @param {string} root directory to serve — clients/electron/monitor */
-    constructor(root) {
+    /**
+     * @param {string} root directory to serve — clients/electron/monitor
+     * @param {object} [opts]
+     * @param {string} [opts.hamlibDir] served for /hamlib/* — clients/electron/ui/root/hamlib
+     */
+    constructor(root, opts = {}) {
         this.root = path.normalize(root);
+        this.hamlibDir = opts.hamlibDir ? path.normalize(opts.hamlibDir) : null;
         this.server = null;
         this.origin = null;
     }
@@ -159,11 +171,17 @@ class MonitorServer {
         }
         if (rel === '/' || rel === '') rel = '/index.html';
 
+        let base = this.root;
+        if (this.hamlibDir && rel.startsWith(HAMLIB_PREFIX)) {
+            base = this.hamlibDir;
+            rel = rel.slice(HAMLIB_PREFIX.length - 1);
+        }
+
         // Resolved and then checked, rather than checked and then resolved:
         // `..` and symlinks both only show up once the path is real. Nothing
         // outside the served directory is reachable however the URL is spelt.
-        const file = path.normalize(path.join(this.root, rel));
-        if (file !== this.root && !file.startsWith(this.root + path.sep)) {
+        const file = path.normalize(path.join(base, rel));
+        if (file !== base && !file.startsWith(base + path.sep)) {
             res.writeHead(403);
             res.end();
             return;

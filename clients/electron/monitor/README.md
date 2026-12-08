@@ -65,8 +65,11 @@ live in `static/`:
 
 - `vendor/` — leaflet, `L.Terminator.js`, `chart.umd.min.js`,
   `opus-decoder.min.js`, the Twemoji flags subset
-- `hamlib/` — `hamlib.js`, `hamlib-serial-bridge.js`, `hamlib.wasm`, as a
-  directory because `hamlib-control.js` loads it as a relative base
+- `hamlib/` — `hamlib.js`, `hamlib-serial-bridge.js`, `hamlib.wasm`, which
+  `hamlib-control.js` loads from the relative base `hamlib`. Not staged in this
+  directory: `monitorserver.js` serves `/hamlib/*` from `../ui/root/hamlib/`, the
+  one copy the receiver window's Radio Control panel uses too, so the package
+  carries the 14 MB wasm once
 
 All of them were checked byte-identical to the copies the collector page loads,
 so this is the same file by a shorter path rather than a substitution.

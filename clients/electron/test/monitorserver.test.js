@@ -43,6 +43,17 @@ t('hamlib.wasm is served as application/wasm', async (origin) => {
     assert.strictEqual(res.headers.get('content-type'), 'application/wasm');
 });
 
+// The /hamlib/ mount is a second directory, so it needs the same guard: a
+// traversal that starts inside it must not reach the monitor page's files, let
+// alone the rest of the disk.
+t('the hamlib mount does not reach outside itself either', async (origin) => {
+    for (const url of ['/hamlib/%2e%2e/package.json', '/hamlib/..%2f..%2fpackage.json',
+        '/hamlib/%2e%2e%2findex.html']) {
+        const res = await fetch(origin + url);
+        assert.notStrictEqual(res.status, 200, url);
+    }
+});
+
 t('a missing file is a 404, not a crash', async (origin) => {
     assert.strictEqual((await fetch(origin + '/nope.js')).status, 404);
 });
@@ -271,9 +282,17 @@ t('stopping frees it, and starting again works', async (_origin, server) => {
     assert.strictEqual((await fetch(again + '/index.html')).status, 200);
 });
 
+// A stand-in for ui/root/hamlib, so the test does not depend on a build having
+// fetched the real 14 MB one.
+const os = require('os');
+const hamlibDir = fs.mkdtempSync(path.join(os.tmpdir(), 'monitor-hamlib-'));
+for (const f of ['hamlib.js', 'hamlib-serial-bridge.js', 'hamlib.wasm']) {
+    fs.writeFileSync(path.join(hamlibDir, f), f);
+}
+
 (async () => {
     for (const [name, fn] of results) {
-        const server = new MonitorServer(path.join(__dirname, '..', 'monitor'));
+        const server = new MonitorServer(path.join(__dirname, '..', 'monitor'), { hamlibDir });
         const origin = await server.start();
         try {
             await fn(origin, server);
@@ -285,5 +304,6 @@ t('stopping frees it, and starting again works', async (_origin, server) => {
         }
         server.stop();
     }
+    fs.rmSync(hamlibDir, { recursive: true, force: true });
     console.log(`\n${pass} passed`);
 })();

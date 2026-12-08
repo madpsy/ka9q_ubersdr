@@ -454,7 +454,15 @@ if [[ "$SKIP_UI" -eq 0 ]]; then
     # README.md): without it, choosing the engine in an app is a 404.
     # cwnn/ is the CW neural network (static/v2/cwnn/README.md): the CW graph's
     # decoder loads its module and model from /v2/cwnn/ (dist/cwnn-worker.js).
-    cp -r "$V2/dist" "$V2/fonts" "$V2/vendor" "$V2/audioclass" "$V2/hamnoise" "$V2/cwnn" ui/v2/
+    # whisper/ is the in-page speech recogniser's WebAssembly module, which
+    # dist/whisper-worker.js loads from /v2/whisper/ (src/extensions/whisper/
+    # engines/wasm.js). Left out, the proxy found no such file in the bundle and
+    # fetched the receiver's — a module of whatever build that server had, run
+    # by this bundle's worker against the pins in build.generated.js.
+    #
+    # Anything the bundle loads from /v2/ has to be in this list: a file missing
+    # here is not a 404 but a quiet fetch from the receiver (proxy.js handle()).
+    cp -r "$V2/dist" "$V2/fonts" "$V2/vendor" "$V2/audioclass" "$V2/hamnoise" "$V2/cwnn" "$V2/whisper" ui/v2/
 
     # Shown in the chooser footer, so a stale bundle is visible at a glance.
     {
@@ -540,9 +548,8 @@ fi
 # from one directory: the two pages are independent and a vendor directory that
 # served both would make either one's removal a decision about the other.
 #
-# Hamlib is a directory because hamlib-control.js loads it as one — `hamlib` is
-# a relative base in that file, and hamlib.js is imported as a module beside the
-# wasm it fetches.
+# Hamlib is the exception, and is staged below rather than here: 14 MB is not a
+# thing to ship twice, and it is not the monitor's alone.
 mkdir -p monitor/vendor
 cp "$STATIC/leaflet.js" "$STATIC/leaflet.css" "$STATIC/L.Terminator.js" \
    "$STATIC/chart.umd.min.js" "$STATIC/opus-decoder.min.js" \
@@ -565,7 +572,56 @@ cp assets/icon.png monitor/vendor/logo.png \
 cp chooser/chooser.css monitor/chooser.css \
     || echo "warning: could not stage chooser.css — the monitor will be unstyled" >&2
 
-# Hamlib is the one staged library that is not in the repository.
+# The root-level files the bundled UI loads.
+#
+# The bundle loads most of what it needs from /v2/, which is ui/v2 above, but a
+# handful of files it names from the server's root: v1's libraries and
+# worklets, which v2 reuses rather than copying. proxy.js serves ui/root/ at
+# those same paths whenever an instance uses the built-in UI. Before it did,
+# they came from the receiver, so the bundled UI called into whatever version
+# that server had — and got a 404 for anything the server predates, which made
+# a feature fail on old receivers only, in the one build whose point is to be
+# the same everywhere. What the bundle calls is part of what it was built
+# against, so it ships with it.
+#
+# Laid out by URL path (fonts/ is /fonts/). Committed files in static/, so a
+# missing one means static/ has moved and the build stops: carrying on would
+# quietly put the receiver's copy back. Images, the v1 pages and anything the
+# server computes stay the receiver's — they fall through the proxy.
+ROOT_FILES=(
+    opus-decoder.min.js        # index.html; radio/audio-player.js decodes with it
+    pcm-recorder-worklet.js    # lib/recorder.js
+    qrss-ddc-worklet.js        # extensions/qrss/QrssExtension.jsx
+    jszip.min.js               # lib/recorder.js, for multi-file downloads
+    rotator-display.js         # panels/RotatorPanel.jsx, v1's azimuthal map...
+    d3.v7.min.js               # ...and what it draws with
+    d3-geo.v3.min.js
+    topojson.v3.min.js
+    countries-110m.json        # ...and the coastline it fetches
+    ncdxf_beacons.json         # lib/ncdxf.js
+    leaflet.js                 # the maps (components/*Map.jsx)
+    leaflet.css
+    suncalc.js                 # StartMap, SpaceWeatherPanel
+    qrcode.min.js              # components/StartExtras.jsx
+    fonts/twemoji-flags.woff2  # styles.css: flags, which Windows cannot draw
+)
+rm -rf ui/root
+mkdir -p ui/root
+for f in "${ROOT_FILES[@]}"; do
+    mkdir -p "ui/root/$(dirname "$f")"
+    if ! cp "$STATIC/$f" "ui/root/$f"; then
+        echo "error: could not stage $STATIC/$f for the built-in UI (ROOT_FILES in build.sh)" >&2
+        exit 1
+    fi
+done
+
+# Hamlib, the largest of those root-level files, for both windows that drive a
+# rig with it: the bundled UI's Radio Control panel (Serial), which loads it
+# from /hamlib/, and the multi-monitor's rig sync, which monitorserver.js serves
+# the same files to. One copy, in ui/root/hamlib/, and ui/** is already
+# packaged.
+#
+# Hamlib is also the one staged library that is not in the repository.
 #
 # Everything else above is committed under static/ and is therefore present in a
 # fresh clone. static/hamlib/ is not: the root .gitignore excludes it because it
@@ -615,26 +671,65 @@ sha256_of() {
     else shasum -a 256 "$1" | cut -d' ' -f1; fi
 }
 
-mkdir -p monitor/hamlib
+# Where it used to be staged, for the monitor alone. monitor/** is packaged, so
+# a copy left there by an older build would ride along as a second 14 MB.
+rm -rf monitor/hamlib
+# Emptied first, so a failed copy below leaves no half of one release beside
+# half of another.
+rm -rf ui/root/hamlib
+mkdir -p ui/root/hamlib
 echo "==> Fetching hamlib (not in the repository — see the root .gitignore)"
 if ! fetch_hamlib && [[ -f "$STATIC/hamlib/hamlib.wasm" ]]; then
     echo "warning: could not fetch hamlib — packaging the copy already in $STATIC/hamlib," >&2
     echo "         which may be older than the current release. Source: $HAMLIB_URL" >&2
 fi
-if [[ -f "$STATIC/hamlib/hamlib.wasm" ]]; then
-    cp "$STATIC/hamlib/hamlib.js" "$STATIC/hamlib/hamlib-serial-bridge.js" \
-       "$STATIC/hamlib/hamlib.wasm" monitor/hamlib/ \
-        || echo "warning: could not stage hamlib — the multi-monitor's rig sync will not load" >&2
+if [[ -f "$STATIC/hamlib/hamlib.wasm" ]] \
+    && cp "$STATIC/hamlib/hamlib.js" "$STATIC/hamlib/hamlib-serial-bridge.js" \
+          "$STATIC/hamlib/hamlib.wasm" ui/root/hamlib/; then
     # Said, so two builds can be compared at a glance: the same release gives
     # the same hash on any machine.
-    echo "    hamlib.wasm  sha256 $(sha256_of monitor/hamlib/hamlib.wasm | cut -c1-16)…"
+    echo "    hamlib.wasm  sha256 $(sha256_of ui/root/hamlib/hamlib.wasm | cut -c1-16)…"
 else
-    # Not fatal. Everything but the monitor's rig sync works without it, and a
-    # build that refused to finish over one optional feature would be worse than
-    # one that says which feature is missing.
-    echo "warning: hamlib could not be fetched — the multi-monitor's rig sync" >&2
-    echo "         will not load in this build. Everything else is unaffected." >&2
+    rm -rf ui/root/hamlib
+    # Not fatal. Without it the built-in UI's Serial rig control loads Hamlib
+    # from the receiver instead, as it did before the client shipped its own,
+    # and the multi-monitor's rig sync does not load. A build that refused to
+    # finish over that would be worse than one that says what is missing.
+    echo "warning: hamlib could not be staged — the built-in UI's Serial rig control" >&2
+    echo "         will use the receiver's copy, and the multi-monitor's rig sync" >&2
+    echo "         will not load. Everything else is unaffected." >&2
     echo "         Source: $HAMLIB_URL" >&2
+fi
+
+# Nothing the bundle names from the root may be left to the receiver by
+# omission. Every root-absolute script, stylesheet, data file, wasm or font
+# that index.html, dist/ or v2.css names has to be in ui/root/, or be in the
+# list below with a reason — otherwise a new one added to v2 would be fetched
+# from the receiver and nobody would notice. Hamlib is not seen here (its paths
+# are assembled at run time, on purpose) and is staged above anyway.
+#
+# Only when the bundle is there: --skip-ui on a checkout that never built one
+# has nothing to check.
+NOT_ROOT_FILES=(
+    /sw.js    # the PWA service worker, which proxy.js refuses on purpose
+)
+if [[ -f ui/v2/dist/v2.js ]]; then
+    unstaged=()
+    while IFS= read -r ref; do
+        [[ -f "ui/root$ref" ]] && continue
+        [[ " ${NOT_ROOT_FILES[*]} " == *" $ref "* ]] && continue
+        unstaged+=("$ref")
+    done < <(grep -ohE "[\"'\`(]/[A-Za-z0-9_][A-Za-z0-9_./-]*\.(js|mjs|css|json|wasm|woff2?)[\"'\`?)]" \
+                 ui/v2/index.html ui/v2/dist/*.js ui/v2/dist/*.css \
+             | sed -E 's/^.(.*).$/\1/' | grep -v '^/v2/' | sort -u)
+    if [[ ${#unstaged[@]} -gt 0 ]]; then
+        echo "error: the built-in UI loads these from the server root, and they are not staged:" >&2
+        printf '         %s\n' "${unstaged[@]}" >&2
+        echo "       Add each to ROOT_FILES in build.sh, or to NOT_ROOT_FILES with the reason" >&2
+        echo "       it should come from the receiver." >&2
+        exit 1
+    fi
+    echo "    root-level files: ${#ROOT_FILES[@]} staged, all the bundle names accounted for"
 fi
 
 # The main process's and the preload's own bundles.

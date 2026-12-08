@@ -10,6 +10,7 @@ node deeplink.test.js
 node chooser.test.js
 node updates.test.js
 node monitorserver.test.js
+node proxy.test.js
 node tci.test.js
 node tciserver.test.js
 node wsserver.test.js

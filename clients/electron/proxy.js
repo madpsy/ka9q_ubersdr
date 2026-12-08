@@ -5,10 +5,11 @@
 // The v2 frontend is same-origin by construction: relative fetches, websocket
 // URLs built from location.host, root-absolute assets served by the instance.
 // Rather than threading a base URL through it, each connected instance gets a
-// server on 127.0.0.1:<port> that serves the bundled v2 artifacts for /v2/*
-// and forwards everything else — /api, the websockets, the SSE streams, the
-// shared root assets (/opus-decoder.min.js, worklets, leaflet, ...) and the
-// v1 pages the legacy popups open — to the instance. The bundle then runs
+// server on 127.0.0.1:<port> that serves the bundled v2 artifacts for /v2/*,
+// and the root-level files that bundle loads (ui/root: Hamlib, the worklets,
+// leaflet, /opus-decoder.min.js, ...) at their own paths, and forwards
+// everything else — /api, the websockets, the SSE streams, images and the v1
+// pages the legacy popups open — to the instance. The bundle then runs
 // unmodified, and localStorage/cookies are per-instance for free because each
 // instance's local port is a distinct origin.
 //
@@ -49,6 +50,9 @@ class InstanceProxy {
      * @param {boolean} opts.insecureTLS accept self-signed upstream certificates
      * @param {string|null} opts.uiDir  staged v2 artifacts (ui/v2); null = no builtin UI
      * @param {boolean} opts.builtin    serve the bundled UI for /v2/* (else proxy it too)
+     * @param {string|null} opts.rootDir the bundle's root-level files (ui/root),
+     *                                  laid out by URL path and served alongside the
+     *                                  bundled UI; null = proxy them
      * @param {number} opts.localPort   port to bind on 127.0.0.1
      */
     constructor(opts) {
@@ -58,6 +62,7 @@ class InstanceProxy {
         this.insecureTLS = !!opts.insecureTLS;
         this.uiDir = opts.uiDir || null;
         this.builtin = !!opts.builtin && !!this.uiDir;
+        this.rootDir = opts.rootDir || null;
         this.localPort = opts.localPort;
 
         const defaultPort = this.tls ? 443 : 80;
@@ -148,16 +153,53 @@ class InstanceProxy {
             // not part of the staged bundle (e.g. /v2/README.md) — fall through
         }
 
+        // The files the bundled UI loads from the root rather than from /v2:
+        // Hamlib for the Radio Control panel (/hamlib/), the recorder's and
+        // QRSS's audio worklets, the rotator map, the Opus decoder index.html
+        // loads, leaflet and the other libraries, their data. build.sh stages
+        // them into ui/root/ by URL path and lists why.
+        //
+        // Without this they came from the receiver: the bundled UI calling into
+        // whatever version that server had, and getting a 404 for anything it
+        // predates — a feature that fails on old receivers only, in the build
+        // whose point is to work the same everywhere. What the bundle calls is
+        // its contract, so it gets the files it was built with.
+        //
+        // Only alongside the bundled UI. The receiver's own UI is matched to the
+        // receiver's own files, so in that mode all of this is proxied. A path
+        // not staged — images, the v1 pages, everything the server computes —
+        // falls through to the receiver, as does any file a build could not
+        // stage, which is how it all used to work.
+        if (this.builtin && this.rootDir && pathname !== '/'
+            && (req.method === 'GET' || req.method === 'HEAD')) {
+            if (this.serveFile(this.rootDir, pathname.slice(1), req, res)) return;
+        }
+
         this.proxyRequest(req, res);
     }
 
     serveStatic(pathname, res) {
-        let rel = decodeURIComponent(pathname.slice('/v2/'.length));
+        let rel = pathname.slice('/v2/'.length);
         if (rel === '') rel = 'index.html';
-        const file = path.normalize(path.join(this.uiDir, rel));
-        if (!file.startsWith(this.uiDir + path.sep) && file !== path.join(this.uiDir, 'index.html')) {
+        return this.serveFile(this.uiDir, rel, null, res);
+    }
+
+    /**
+     * Serves `rel` from `dir` when it names a file inside it. False for
+     * anything else — missing, a directory, a malformed escape, or a path that
+     * resolves outside `dir` — so the caller can pass the request on.
+     */
+    serveFile(dir, rel, req, res) {
+        try {
+            rel = decodeURIComponent(rel);
+        } catch {
             return false;
         }
+        const root = path.normalize(dir);
+        const file = path.normalize(path.join(root, rel));
+        // Checked after resolving, so `..` however spelt lands outside and is
+        // refused rather than reading the rest of the disk.
+        if (!file.startsWith(root + path.sep)) return false;
         let stat;
         try {
             stat = fs.statSync(file);
@@ -173,6 +215,7 @@ class InstanceProxy {
             // dist files change with it, so keep everything revalidating.
             'Cache-Control': 'no-cache',
         });
+        if (req && req.method === 'HEAD') { res.end(); return true; }
         fs.createReadStream(file).pipe(res);
         return true;
     }

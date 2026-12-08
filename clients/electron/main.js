@@ -98,6 +98,12 @@ const RECEIVER_PRELOAD = ['ui/receiver-preload.js', 'receiver-preload.js']
     .find((file) => fs.existsSync(file));
 
 const UI_DIR = path.join(__dirname, 'ui', 'v2');
+// The root-level files the bundled UI loads (/hamlib/, the worklets, leaflet,
+// ...), staged by build.sh by URL path and served by each InstanceProxy
+// alongside the bundle. Its hamlib/ is also the multi-monitor's rig sync, so
+// the package carries one copy of the 14 MB wasm.
+const ROOT_DIR = path.join(__dirname, 'ui', 'root');
+const HAMLIB_DIR = path.join(ROOT_DIR, 'hamlib');
 const builtinAvailable = fs.existsSync(path.join(UI_DIR, 'dist', 'v2.js'));
 let buildInfo = '';
 try { buildInfo = fs.readFileSync(path.join(__dirname, 'ui', 'BUILD_INFO'), 'utf8').trim(); } catch { /* unstaged */ }
@@ -252,7 +258,7 @@ async function showMonitor() {
         return;
     }
 
-    if (!monitorServer) monitorServer = new MonitorServer(path.join(__dirname, 'monitor'));
+    if (!monitorServer) monitorServer = new MonitorServer(path.join(__dirname, 'monitor'), { hamlibDir: HAMLIB_DIR });
     let origin;
     try {
         origin = await monitorServer.start();
@@ -325,6 +331,7 @@ async function connectInstance(desc, { query = '' } = {}) {
         insecureTLS: entry.insecureTLS,
         uiDir: builtinAvailable ? UI_DIR : null,
         builtin: entry.ui !== 'remote' && builtinAvailable,
+        rootDir: ROOT_DIR,
         localPort: entry.localPort,
     });
     try {

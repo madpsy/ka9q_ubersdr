@@ -7,9 +7,9 @@ chooser/vendor/
 
 # The mark in the chooser's header, staged from assets/icon.png by build.sh.
 chooser/icon.png
-# The multi-monitor's libraries and the Hamlib wasm, staged the same way. The
-# wasm alone is 14 MB, and every one of these is already in static/ — see
-# monitor/README.md.
+# The multi-monitor's libraries, staged the same way; every one of these is
+# already in static/ — see monitor/README.md. Its Hamlib is ui/root/hamlib/, which
+# ui/ above covers; monitor/hamlib/ is where older builds put it.
 monitor/vendor/
 monitor/hamlib/
 # chooser.css, staged beside the monitor page so it loads the same palette and

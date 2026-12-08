@@ -26,11 +26,18 @@ instance. This client does not fork or patch any of it. Instead:
   sandboxed preload cannot `require` a file at run time, so the client has to
   be bundled in rather than loaded beside it.
 - Each connected instance gets a reverse proxy on `127.0.0.1:<port>`
-  (`proxy.js`) that serves those staged files for `/v2/*` and forwards
+  (`proxy.js`) that serves those staged files for `/v2/*`, and forwards
   everything else — `/api/*`, the audio/spectrum/dxcluster websockets, the SSE
-  streams, shared root assets like `/opus-decoder.min.js` and the worklets,
-  and the v1 pages the legacy popups open — to the instance, websocket
-  upgrades included.
+  streams, images, and the v1 pages the legacy popups open — to the instance,
+  websocket upgrades included.
+- A few files the bundle loads from the server's root rather than from `/v2/`
+  are staged too, into `ui/root/` by URL path, and served from there alongside
+  the bundled UI: Hamlib (`/hamlib/*`, the Radio Control panel's Serial
+  source), the recorder's and QRSS's worklets, the Opus decoder, the rotator
+  map, leaflet and the other libraries, and their data. They are part of what
+  the bundle was built against, so they ship with it rather than coming in
+  whatever version the receiver has. `build.sh` lists them (`ROOT_FILES`) and
+  fails if the bundle names a root-level file it did not stage.
 
 The receiver window loads `http://127.0.0.1:<port>/v2/` and the unmodified
 bundle runs believing it is same-origin with the receiver. Because each
@@ -43,7 +50,7 @@ Per saved receiver the chooser offers two modes:
 
 - **built-in UI** (default): the bundle staged by `build.sh`. Consistent
   version everywhere, loads from disk.
-- **instance's UI**: `/v2/*` is proxied like everything else, so you get
+- **instance's UI**: `/v2/*` and the root-level files are proxied like everything else, so you get
   exactly the frontend that instance serves — the right choice when the app's
   bundle and an instance's server have drifted apart, since the UI and its
   server evolve in lockstep in this repo.

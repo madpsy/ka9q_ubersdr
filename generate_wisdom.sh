@@ -738,6 +738,7 @@ WISDOM_FILE='${WISDOM_FILE}'
 WISDOM_META_FILE='${WISDOM_META_FILE}'
 SCRIPT_DIR='${SCRIPT_DIR}'
 FFT_SIZES='${FFT_SIZES}'
+MERGED_PRIOR_SIZES='${MERGED_PRIOR_SIZES}'
 FFT_SIZES_OVERRIDE='${FFT_SIZES_OVERRIDE}'
 FFTW_VERSION='${FFTW_VERSION}'
 PLANNER_FLAGS='-v -T 1'
@@ -836,8 +837,21 @@ probe_wisdom_sizes() {
 _build_file=""
 case "$MODE" in
     declared)
-        # Straight after a generation run: we know exactly what was planned.
-        write_sidecar "$FFT_SIZES" "declared"
+        # Straight after a generation run: we know exactly what was planned. A run
+        # merged into earlier wisdom also holds what that covered — known from its
+        # sidecar, or else measured here, on the other transforms only.
+        _sizes="$FFT_SIZES"
+        if [ "$MERGED_PRIOR_SIZES" = "unknown" ]; then
+            _others=""
+            for _sz in $PROBE_SIZES; do
+                case " $FFT_SIZES " in *" $_sz "*) ;; *) _others="${_others}${_others:+ }${_sz}" ;; esac
+            done
+            MERGED_PRIOR_SIZES=$(PROBE_SIZES="$_others" probe_wisdom_sizes)
+        fi
+        for _sz in $MERGED_PRIOR_SIZES; do
+            case " $_sizes " in *" $_sz "*) ;; *) _sizes="${_sizes} ${_sz}" ;; esac
+        done
+        write_sidecar "$_sizes" "declared"
         _build_file="$WISDOM_META_FILE"
         ;;
     *)
@@ -979,9 +993,39 @@ HAVE_LOCAL_WISDOM=0
 if sudo test -f "$WISDOM_FILE"; then
     HAVE_LOCAL_WISDOM=1
     echo "Note: a wisdom file already exists at ${WISDOM_FILE}"
-    echo "      (it will be backed up before anything replaces it)"
+    echo "      (it is backed up, and new plans are merged into it rather than replacing it)"
     echo
 fi
+
+# What the wisdom on this machine covers, from its sidecar — and only when the
+# sidecar describes the file that is actually there (same rule as the upload
+# helper's read_sidecar_sizes). Empty when unknown or when there is no wisdom.
+existing_wisdom_sizes() {
+    sudo test -f "$WISDOM_FILE" && sudo test -f "$WISDOM_META_FILE" || return 0
+    local _meta _meta_sha _sha
+    _meta=$(sudo cat "$WISDOM_META_FILE" 2>/dev/null) || return 0
+    _sha=$(sudo sha256sum "$WISDOM_FILE" 2>/dev/null | awk '{print $1}')
+    _meta_sha=$(printf '%s' "$_meta" | sed -n 's/.*"wisdom_sha256"[[:space:]]*:[[:space:]]*"\([0-9a-f]*\)".*/\1/p')
+    [ -n "$_sha" ] && [ "$_meta_sha" = "$_sha" ] || return 0
+    printf '%s' "$_meta" | sed -n 's/.*"fft_sizes"[[:space:]]*:[[:space:]]*\[\([^]]*\)\].*/\1/p' | tr -d '" ' | tr ',' ' '
+}
+
+# union_sizes A B — the transforms in either space-separated list, each once.
+union_sizes() {
+    local _out="" _sz
+    for _sz in $1 $2; do
+        case " $_out " in *" $_sz "*) ;; *) _out="${_out}${_out:+ }${_sz}" ;; esac
+    done
+    printf '%s' "$_out"
+}
+
+# Wisdom is merged rather than replaced. A receiver that changes front end — an RX888
+# moved to a Hermes-Lite 2, or between the RX888's two rates — still has the plans
+# for the transforms it used before, so going back costs nothing. Both generation
+# and a catalog download therefore start from the wisdom already here and add to
+# it. Recorded before anything touches the file.
+EXISTING_SIZES=""
+[ $HAVE_LOCAL_WISDOM -eq 1 ] && EXISTING_SIZES=$(existing_wisdom_sizes)
 
 # Set once the operator has knowingly chosen local generation, so the fallback
 # prompt further down does not ask a second time.
@@ -1208,7 +1252,21 @@ if [[ -n "$CPU_HASH" && $CATALOG_ELIGIBLE -eq 1 ]]; then
         # Install atomically: cp to a temp file on the same filesystem, then mv
         _precomp_tmp="${WISDOM_FILE}.tmp"
         echo "  Installing precomputed wisdom to ${WISDOM_FILE}..."
-        if sudo cp "$_wisdom_body" "$_precomp_tmp" && sudo mv -f "$_precomp_tmp" "$WISDOM_FILE"; then
+        # Merged into what is already here rather than replacing it (see "Wisdom is
+        # merged" above): the existing file is imported, then the download, and
+        # both are written out together. If FFTW cannot read the existing
+        # file — another FFTW version's, say — the download is installed on its own,
+        # since none of the old entries would have been usable by this radiod anyway.
+        _merged=0
+        if [ $HAVE_LOCAL_WISDOM -eq 1 ] && \
+           sudo fftwf-wisdom -n -T 1 -w "$WISDOM_FILE" -w "$_wisdom_body" -o "$_precomp_tmp" >/dev/null 2>&1 && \
+           sudo test -s "$_precomp_tmp"; then
+            _merged=1
+            echo "  (merged with the existing wisdom${EXISTING_SIZES:+, which covers ${EXISTING_SIZES}})"
+        else
+            sudo rm -f "$_precomp_tmp"
+        fi
+        if { [ $_merged -eq 1 ] || sudo cp "$_wisdom_body" "$_precomp_tmp"; } && sudo mv -f "$_precomp_tmp" "$WISDOM_FILE"; then
             # Record what was installed, so this machine is as self-describing as one
             # that generated its own — and so a later --upload-only does not have to
             # fall back to assuming 64.8 MSPS.
@@ -1218,10 +1276,15 @@ if [[ -n "$CPU_HASH" && $CATALOG_ELIGIBLE -eq 1 ]]; then
             _dl_fftw=$(_header 'x-wisdom-fftw-version' | tr -cd '0-9A-Za-z._+-')
             _dl_threads=$(_header 'x-wisdom-nthreads' | tr -cd '0-9')
             [[ -z "$_dl_covers" ]] && _dl_covers="$WISDOM_WANT"
+            # A merged file covers what was here as well as what was downloaded, and
+            # its checksum is the merged file's, not the download's.
+            if [ $_merged -eq 1 ]; then
+                _dl_covers=$(union_sizes "${_dl_covers//,/ }" "$EXISTING_SIZES" | tr ' ' ',')
+            fi
             _dl_json_sizes=$(echo "$_dl_covers" | tr ',' '\n' | sed 's/.*/"&"/' | paste -sd, -)
             printf '{"schema":1,"fft_sizes":[%s],"fft_sizes_source":"catalog","wisdom_sha256":"%s","fftw_version":"%s","nthreads":%s,"planner_flags":"","generated_at":"%s","generator":"catalog:%s"}\n' \
                 "$_dl_json_sizes" \
-                "$(sha256sum "$_wisdom_body" | awk '{print $1}')" \
+                "$(sudo sha256sum "$WISDOM_FILE" | awk '{print $1}')" \
                 "${_dl_fftw}" "${_dl_threads:-1}" \
                 "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${CPU_HASH}" \
                 | sudo tee "$WISDOM_META_FILE" >/dev/null
@@ -1253,7 +1316,7 @@ fi
 # replaced. Only asked when there is something to lose; with no wisdom on the
 # machine, running this script is itself the request to generate some.
 if [ $GENERATION_CONFIRMED -eq 0 ] && [ $HAVE_LOCAL_WISDOM -eq 1 ]; then
-    read -p "Regenerate the existing wisdom file? (y/N): " -n 1 -r
+    read -p "Generate wisdom for ${FFT_SIZES} and merge it into the existing file? (y/N): " -n 1 -r
     echo
     echo
     if [[ ! $REPLY =~ ^[Yy]$ ]]; then
@@ -1262,6 +1325,35 @@ if [ $GENERATION_CONFIRMED -eq 0 ] && [ $HAVE_LOCAL_WISDOM -eq 1 ]; then
 fi
 
 backup_existing_wisdom
+
+# The run starts from the existing wisdom (-w, the backup just taken, so the file
+# read is a stable snapshot) and writes it out together with the new plans: the
+# result is a merge, not a replacement (see "Wisdom is merged" above). The one
+# exception is a genuine regeneration — the existing file already covers every
+# transform asked for — where importing it would just hand back the old plans
+# instantly, so that run starts from nothing as it always did.
+MERGE_ARG=""
+MERGED_PRIOR_SIZES=""
+if [ $HAVE_LOCAL_WISDOM -eq 1 ]; then
+    _all_covered=1
+    if [ -z "$EXISTING_SIZES" ]; then
+        _all_covered=0
+    else
+        for _sz in $FFT_SIZES; do
+            case " $EXISTING_SIZES " in *" $_sz "*) ;; *) _all_covered=0 ;; esac
+        done
+    fi
+    if [ $_all_covered -eq 0 ]; then
+        MERGE_ARG="-w '${BACKUP_FILE}' "
+        MERGED_PRIOR_SIZES="${EXISTING_SIZES:-unknown}"
+        echo "Merging into the existing wisdom${EXISTING_SIZES:+ (it covers ${EXISTING_SIZES})}:"
+        echo "the new file will hold those plans as well as ${FFT_SIZES}."
+        echo
+    else
+        echo "The existing wisdom already covers ${FFT_SIZES}: regenerating it from scratch."
+        echo
+    fi
+fi
 
 # ── Local generation ──────────────────────────────────────────────────────────
 
@@ -1301,7 +1393,7 @@ echo
 # Write to a temp file first; only mv into place atomically on success.
 # If fftwf-wisdom fails, the temp file is removed and the original wisdom
 # file (or its backup) is left untouched.
-FFTWF_CMD="sudo ${TASKSET_PREFIX:+${TASKSET_PREFIX} }fftwf-wisdom -v -T 1 -o '${WISDOM_TMP}' ${FFT_SIZES} \
+FFTWF_CMD="sudo ${TASKSET_PREFIX:+${TASKSET_PREFIX} }fftwf-wisdom -v -T 1 ${MERGE_ARG}-o '${WISDOM_TMP}' ${FFT_SIZES} \
     && sudo mv -f '${WISDOM_TMP}' '${WISDOM_FILE}' \
     || { sudo rm -f '${WISDOM_TMP}'; echo 'ERROR: Wisdom generation failed — temp file removed, original wisdom untouched.'; exit 1; }"
 

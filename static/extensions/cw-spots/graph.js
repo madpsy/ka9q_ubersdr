@@ -145,6 +145,19 @@ function cwGraphFreqWindow(lo, hi, band) {
     return { lo: Math.min(a, lo), hi: Math.max(b, hi) };
 }
 
+// The range (Hz) to show before there are any spots: the minimum span about
+// the dial when it is in the band (or anywhere, for All Bands), otherwise at
+// the bottom of the band, where its CW is. Null when there is nothing to go
+// on: All Bands and no dial.
+function cwGraphIdleWindow(band, dialHz) {
+    const edges = band && CW_GRAPH_BAND_EDGES[band];
+    const dial = Number.isFinite(dialHz) && dialHz > 0 &&
+        (!edges || (dialHz >= edges[0] && dialHz <= edges[1])) ? dialHz : null;
+    if (dial !== null) return cwGraphFreqWindow(dial, dial, band);
+    if (!edges) return null;
+    return { lo: edges[0], hi: edges[0] + CW_GRAPH_MIN_SPAN_HZ };
+}
+
 // Enough decimals, in MHz, to tell ticks this far apart: 7.0425 at 2.5 kHz,
 // 7.025 at 5 kHz. Never fewer than three, as a CW frequency is read in kHz.
 function cwGraphFreqDecimals(stepMHz) {
@@ -1077,12 +1090,16 @@ class CWSpotsGraph {
                             color: '#aaa'
                         },
                         // Fitted to the spots, but never narrower than the
-                        // minimum span (cwGraphFreqWindow). With no spots it
-                        // is left as Chart.js has it.
+                        // minimum span (cwGraphFreqWindow); with no spots,
+                        // that span by the dial or the band's bottom edge
+                        // (cwGraphIdleWindow).
                         afterDataLimits: (scale) => {
                             const any = scale.chart.data.datasets.some(d => d.data && d.data.length);
-                            if (!any || !Number.isFinite(scale.min) || !Number.isFinite(scale.max)) return;
-                            const w = cwGraphFreqWindow(scale.min * 1e6, scale.max * 1e6, self.bandFilter);
+                            const w = any
+                                ? (Number.isFinite(scale.min) && Number.isFinite(scale.max)
+                                    ? cwGraphFreqWindow(scale.min * 1e6, scale.max * 1e6, self.bandFilter) : null)
+                                : cwGraphIdleWindow(self.bandFilter, self.currentFrequency);
+                            if (!w) return;
                             scale.min = w.lo / 1e6;
                             scale.max = w.hi / 1e6;
                         },

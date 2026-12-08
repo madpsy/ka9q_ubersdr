@@ -185,22 +185,20 @@ const CW_WF_PALETTE_MARK = {
     classic: '#ff2ec4', mono: '#ffd166', ice: '#ffb020', radar: '#ffd166',
 };
 
-const CW_WF_PALETTE_DEFAULT = 'classic';   // v2's first-run palette
+const CW_WF_PALETTE_DEFAULT = 'mono';
 const CW_WF_PALETTE_KEY = 'ubersdr.cwgraph.palette';
 
 function cwWfPaletteName(name) {
     return Object.prototype.hasOwnProperty.call(CW_WF_PALETTES, name) ? name : CW_WF_PALETTE_DEFAULT;
 }
 
-// The palette to start with: the one last chosen here, or else the one the
-// main interface is using, so the two waterfalls look alike until told not to.
+// The palette to start with: the one last chosen here, or else mono, which
+// keeps the spots' SNR colours the only colour on the plot.
 function cwWfSavedPalette() {
     try {
         const own = localStorage.getItem(CW_WF_PALETTE_KEY);
         if (own) return cwWfPaletteName(own);
-        const display = JSON.parse(localStorage.getItem('ubersdr.v2.display') || 'null');
-        if (display && display.palette) return cwWfPaletteName(display.palette);
-    } catch (e) { /* private mode, or not JSON */ }
+    } catch (e) { /* private mode */ }
     return CW_WF_PALETTE_DEFAULT;
 }
 

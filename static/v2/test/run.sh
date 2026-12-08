@@ -665,6 +665,7 @@ node whisperwasm.test.js
 node audioclass.test.js
 node hamnoise.test.js
 node cwnn.test.mjs
+node cwgraphtraces.test.js
 node ../native/audioclass/test.js
 node waterfall.test.js
 node waterfalltimes.test.js

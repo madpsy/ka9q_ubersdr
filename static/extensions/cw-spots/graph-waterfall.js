@@ -231,7 +231,18 @@ const CW_WF_CONTRASTS = {
     medium: { from: 'p10', floor: -3, ceil: 3,   span: 30, gamma: 1 },
     high:   { from: 'p50', floor: 5,  ceil: -10, span: 18, gamma: 0.6 },
 };
-const CW_WF_CONTRAST_DEFAULT = 'medium';
+const CW_WF_CONTRAST_DEFAULT = 'high';
+// Whether the Runners column lists the probable CW signals no spot names
+// (cwWfFindTraces): on unless turned off.
+const CW_WF_UNKNOWNS_KEY = 'ubersdr.cwgraph.unknowns';
+
+function cwWfSavedUnknowns() {
+    try { return localStorage.getItem(CW_WF_UNKNOWNS_KEY) !== 'off'; } catch (e) { return true; }
+}
+
+function cwWfSaveUnknowns(on) {
+    try { localStorage.setItem(CW_WF_UNKNOWNS_KEY, on ? 'on' : 'off'); } catch (e) { /* private mode */ }
+}
 const CW_WF_CONTRAST_KEY = 'ubersdr.cwgraph.contrast';
 
 function cwWfContrastName(name) {
@@ -273,6 +284,16 @@ class CwWaterfallHistory {
         this.cap = Math.max(60, Math.min(CW_WF_MAX_SECONDS, Math.floor(CW_WF_MAX_CELLS / this.n)));
         this.values = new Uint8Array(this.cap * this.n);
         this.seconds = new Float64Array(this.cap).fill(-1);
+        // Each finished second's median level, dB: the noise the trace finder
+        // (cwWfFindTraces) measures signals against. NaN until known.
+        this.rowP50 = new Float32Array(this.cap).fill(NaN);
+        // For the last CW_TRACE_WINDOW_S seconds only, each second's weakest
+        // reading too, and how many frames it had: keying shows as the swing
+        // between the two (cwWfFindTraces), a carrier's level does not move.
+        this.recent = CW_TRACE_WINDOW_S;
+        this.mins = new Uint8Array(this.recent * this.n);
+        this.minSeconds = new Float64Array(this.recent).fill(-1);
+        this.frames = new Uint8Array(this.recent);
         this.newest = -1;            // the latest second written
         // The seconds written or blanked since the view last looked — it
         // redraws only those (CwWaterfallImage.update).
@@ -335,11 +356,18 @@ class CwWaterfallHistory {
         const base = idx * n;
         const fresh = this.seconds[idx] !== second;
         this.seconds[idx] = second;
+        if (fresh) this.rowP50[idx] = NaN;
+        const ri = second % this.recent;
+        const rFresh = this.minSeconds[ri] !== second;
+        this.minSeconds[ri] = second;
+        this.frames[ri] = rFresh ? 1 : Math.min(255, this.frames[ri] + 1);
+        const mins = this.mins, rBase = ri * n;
         for (let i = 0; i < n; i++) {
             const d = db[i];
             let v = Number.isFinite(d) ? Math.round(d) + CW_WF_DB_OFFSET : 0;
             v = v < 1 ? 0 : v > 255 ? 255 : v;
             if (fresh || v > this.values[base + i]) this.values[base + i] = v;
+            if (rFresh || v < mins[rBase + i]) mins[rBase + i] = v;
         }
         this._wrote(second);
         return true;
@@ -348,6 +376,7 @@ class CwWaterfallHistory {
     _clear(second) {
         const idx = second % this.cap;
         this.seconds[idx] = -1;
+        this.rowP50[idx] = NaN;
         this.values.fill(0, idx * this.n, (idx + 1) * this.n);
         this._wrote(second);
     }
@@ -440,6 +469,7 @@ class CwWaterfallHistory {
         // signals in 1750 bins are under 1% of them, so even the 99.5th
         // percentile is still noise and every signal would saturate.
         const p10 = pct(0.10), p50 = pct(0.50), peak = pct(0.999);
+        this.rowP50[idx] = p50;
 
         if (this.p10Ema === null) {
             this.p10Ema = p10;
@@ -462,6 +492,151 @@ class CwWaterfallHistory {
         this._buildLut();
         this.colourVersion++;
     }
+}
+
+// ── Probable CW signals nobody has spotted ──────────────────────────────────
+//
+// What the eye picks out of the waterfall: a narrow trace that keeps coming
+// back on one frequency. The Runners column lists them as "Unknown" where no
+// spot has named them yet (CwWaterfallView._unknownRunners).
+//
+// A bin is on in a second when it is CW_TRACE_ON_DB over that second's median
+// (the band's noise; a CW band is mostly noise) and narrow: the run of
+// neighbouring bins on with it is no wider than CW_TRACE_MAX_WIDTH_HZ, which
+// leaves out the clicks and crashes that light up a stretch of band at once,
+// SSB and the wider digital modes. A trace is a bin on for CW_TRACE_MIN_DUTY
+// of the last CW_TRACE_WINDOW_S, last on within CW_TRACE_RECENT_S, and keyed.
+//
+// Keyed is what tells a station from a carrier (a birdie, an unmodulated
+// signal) and from the narrow digital modes, and it is told two ways. Where
+// the server sends several frames a second (its poll period is
+// spectrum.background_poll_period_ms), the keying shows within each second:
+// while it is on, a station's level swings between key down and the spaces,
+// by 20 dB and more on air, where a carrier's moves a few dB and a digital
+// mode's a few more. So the swing, averaged over the seconds on, must reach
+// CW_TRACE_MIN_SWING_DB. With a frame a second there is no swing to see, as
+// the strongest reading of a second is all there is; the stops between overs
+// and CQs have to do: off for at least CW_TRACE_MIN_OFF of the history held
+// (up to CW_TRACE_HISTORY_S), where a carrier never stops.
+//
+// Neighbouring bins that qualify are one trace, at the strongest bin, its
+// frequency refined between bins from its neighbours' levels.
+
+const CW_TRACE_ON_DB = 8;
+const CW_TRACE_MAX_WIDTH_HZ = 600;
+const CW_TRACE_WINDOW_S = 60;
+const CW_TRACE_MIN_DUTY = 0.2;
+const CW_TRACE_RECENT_S = 20;
+const CW_TRACE_HISTORY_S = 600;
+const CW_TRACE_MIN_OFF = 0.02;
+const CW_TRACE_MIN_SWING_DB = 13;
+// Fewer frames than this in a second, or seconds measured in the window, and
+// the swing is not used.
+const CW_TRACE_SWING_FRAMES = 3;
+const CW_TRACE_SWING_SECONDS = 5;
+
+// The probable CW signals between two frequencies, as of the last finished
+// second: [{ frequency, snr (dB over the noise while on), swing (dB, or null
+// where not measured), duty (of the last window), lastOn (the second last
+// heard), bin }], low to high.
+function cwWfFindTraces(hist, loHz, hiHz) {
+    const out = [];
+    if (!hist || hist.newest < 1) return out;
+    const n = hist.n, bw = hist.bw;
+    const maxRun = Math.max(1, Math.round(CW_TRACE_MAX_WIDTH_HZ / bw));
+    const b0 = Math.max(1, hist.binOf(loHz));
+    const b1 = Math.min(n - 2, hist.binOf(hiHz));
+    if (b1 < b0) return out;
+    const width = b1 - b0 + 1;
+    // A second's narrow bins, over the range and as far again as a run can
+    // reach either side of it, so a run is measured whole.
+    const s0 = Math.max(0, b0 - maxRun), s1 = Math.min(n - 1, b1 + maxRun);
+    const narrow = new Uint8Array(n);
+
+    const end = hist.newest - 1;   // the newest second is still filling
+    const histFrom = end - Math.min(CW_TRACE_HISTORY_S, hist.cap) + 1;
+    const winFrom = end - CW_TRACE_WINDOW_S + 1;
+    const onWin = new Uint16Array(width), offAll = new Uint16Array(width);
+    const lastOn = new Float64Array(width).fill(-Infinity);
+    const snrSum = new Float32Array(width);
+    const swingSum = new Float32Array(width), swingN = new Uint16Array(width);
+    // Each bin's own level and its neighbours', summed over the seconds it
+    // was on, for the frequency between bins.
+    const lvl = new Float32Array(width * 3);
+    let heldWin = 0, heldAll = 0;
+
+    for (let sec = histFrom; sec <= end; sec++) {
+        const idx = hist.slotOf(sec);
+        if (idx < 0) continue;
+        const p50 = hist.rowP50[idx];
+        if (!Number.isFinite(p50)) continue;
+        const inWin = sec >= winFrom;
+        heldAll++;
+        if (inWin) heldWin++;
+        const base = idx * n;
+        const thr = p50 + CW_TRACE_ON_DB + CW_WF_DB_OFFSET;
+        const vals = hist.values;
+        // This second's weakest readings, if they are held and say anything.
+        const ri = sec % hist.recent;
+        const mBase = inWin && hist.minSeconds[ri] === sec && hist.frames[ri] >= CW_TRACE_SWING_FRAMES ? ri * n : -1;
+        const mins = hist.mins;
+        narrow.fill(0, s0, s1 + 1);
+        for (let b = s0; b <= s1;) {
+            if (vals[base + b] < thr) { b++; continue; }
+            let e = b;
+            while (e + 1 <= s1 && vals[base + e + 1] >= thr) e++;
+            if (e - b + 1 <= maxRun) narrow.fill(1, b, e + 1);
+            b = e + 1;
+        }
+        for (let b = b0; b <= b1; b++) {
+            const v = vals[base + b];
+            const k = b - b0;
+            if (!narrow[b]) { offAll[k]++; continue; }
+            if (!inWin) continue;
+            onWin[k]++;
+            lastOn[k] = sec;
+            snrSum[k] += v - thr + CW_TRACE_ON_DB;
+            if (mBase >= 0 && mins[mBase + b]) {
+                swingSum[k] += v - mins[mBase + b];
+                swingN[k]++;
+            }
+            lvl[k * 3] += vals[base + b - 1];
+            lvl[k * 3 + 1] += v;
+            lvl[k * 3 + 2] += vals[base + b + 1];
+        }
+    }
+    if (heldWin < 10) return out;
+
+    const keyed = k => swingN[k] >= CW_TRACE_SWING_SECONDS
+        ? swingSum[k] / swingN[k] >= CW_TRACE_MIN_SWING_DB
+        : offAll[k] >= CW_TRACE_MIN_OFF * heldAll;
+    const qualifies = k => onWin[k] >= CW_TRACE_MIN_DUTY * heldWin
+        && lastOn[k] >= end - CW_TRACE_RECENT_S
+        && keyed(k);
+    let k = 0;
+    while (k < width) {
+        if (!qualifies(k)) { k++; continue; }
+        // A run of qualifying bins, a one-bin gap allowed: one signal.
+        let best = k, j = k;
+        while (j + 1 < width && (qualifies(j + 1) || (j + 2 < width && qualifies(j + 2)))) {
+            j += qualifies(j + 1) ? 1 : 2;
+            if (snrSum[j] / onWin[j] > snrSum[best] / onWin[best]) best = j;
+        }
+        const a = lvl[best * 3], c = lvl[best * 3 + 1], e = lvl[best * 3 + 2];
+        const den = a - 2 * c + e;
+        const frac = den < 0 ? Math.max(-0.5, Math.min(0.5, 0.5 * (a - e) / den)) : 0;
+        const bin = best + b0;
+        out.push({
+            frequency: hist.firstHz + (bin + frac) * bw,
+            snr: snrSum[best] / onWin[best],
+            swing: swingN[best] ? swingSum[best] / swingN[best] : null,
+            duty: onWin[best] / heldWin,
+            lastOn: lastOn[best],
+            bin,
+        });
+        k = j + 1;
+    }
+    return out;
 }
 
 // ── The picture at screen size ──────────────────────────────────────────────
@@ -750,6 +925,11 @@ class CwWaterfallView {
         this.contrast = cwWfSavedContrast();
         this.looping = false;
         this.drawnAt = 0;            // the time at the right edge, last draw
+        // Probable CW signals no spot has named (_unknownRunners), found once
+        // a second rather than on every frame.
+        this.unknowns = [];
+        this.unknownsAt = null;      // the second and range they were found for
+        this.showUnknowns = cwWfSavedUnknowns();
 
         canvas.addEventListener('mousemove', e => this._onMove(e));
         canvas.addEventListener('mouseleave', () => this._onLeave());
@@ -772,6 +952,8 @@ class CwWaterfallView {
         this.stream = new CwWaterfallStream(meta, this.palette, this.contrast, () => this.render());
         this.stream.start();
         this.image = new CwWaterfallImage();
+        this.unknowns = [];
+        this.unknownsAt = null;
         this.render();
     }
 
@@ -786,6 +968,13 @@ class CwWaterfallView {
         this.contrast = cwWfContrastName(name);
         cwWfSaveContrast(this.contrast);
         if (this.stream) this.stream.history.setContrast(this.contrast);
+        this.render();
+    }
+
+    setShowUnknowns(on) {
+        this.showUnknowns = !!on;
+        cwWfSaveUnknowns(this.showUnknowns);
+        if (this.hovered && this.hovered.unknown) this.hovered = null;
         this.render();
     }
 
@@ -925,8 +1114,11 @@ class CwWaterfallView {
         this._drawAxes(ctx, plot, t0, t1, f, xOf, yOf);
         this._drawSpots(ctx, plot, spots, xOf, yOf);
         if (graph.showRunners) {
+            // The named runners first: when the column is full it keeps the
+            // front of the list, so an Unknown gives way to a callsign.
+            const runners = graph.getRunners();
             this.runnerBoxes = cwGraphDrawRunners(ctx, {
-                list: graph.getRunners(),
+                list: this.showUnknowns ? runners.concat(this._unknownRunners(runners, f)) : runners,
                 yOf,
                 area: plot,
                 x0: w - CW_RUNNER_COL_W + 4,
@@ -942,6 +1134,57 @@ class CwWaterfallView {
         this._drawStatus(ctx, plot);
         this._drawReadout(ctx, plot);
         if (this.hovered) this._drawTooltip(ctx, w, h);
+    }
+
+    // The probable CW signals (cwWfFindTraces) on screen that are not already
+    // runners. One within CW_UNKNOWN_NEAR_HZ of a runner is that runner and is
+    // left out; one near any other spot on screen (a station signing DE, or
+    // heard in a QSO) is listed as that spot, the newest there, so the column
+    // names it as soon as anything has; the rest are Unknown.
+    //
+    // An Unknown is shaped like a spot, so the column, the tooltip and tuning
+    // take it as it is, with `unknown` set — and kept as the same object while
+    // the trace lasts, so hovering one stays on it. Found again each second,
+    // or sooner when the spots change.
+    _unknownRunners(runners, f) {
+        const hist = this.stream && this.stream.history;
+        if (!hist || hist.newest < 0) return [];
+        const spots = this.graph.getFilteredSpots({ anyCalls: true });
+        const key = `${hist.newest}:${Math.round(f.lo)}:${Math.round(f.hi)}:${spots.length}:${runners.length}`;
+        if (this.unknownsAt === key) return this.unknowns;
+        this.unknownsAt = key;
+
+        const CW_UNKNOWN_NEAR_HZ = 300;
+        const near = (hz, t) => Math.abs(hz - t.frequency) <= CW_UNKNOWN_NEAR_HZ;
+        const calls = new Set(runners.map(r => String(r.dx_call).toUpperCase()));
+        const others = spots
+            .filter(s => s.dx_call && !calls.has(s.dx_call.toUpperCase()))
+            .sort((a, b) => b.timestamp - a.timestamp);
+        const prev = this.unknowns.filter(u => u.unknown);
+        const list = [];
+        for (const t of cwWfFindTraces(hist, f.lo, f.hi)) {
+            if (runners.some(r => near(r.frequency, t))) continue;
+            const spot = others.find(s => near(s.frequency, t));
+            if (spot) {
+                const call = spot.dx_call.toUpperCase();
+                if (calls.has(call)) continue;   // named already, nearer another trace
+                calls.add(call);
+                list.push(spot);
+                continue;
+            }
+            const same = prev.find(u => Math.abs(u.frequency - t.frequency) <= hist.bw);
+            const u = same || { unknown: true, dx_call: '', mode: 'CW', band: this.graph.bandFilter };
+            // Held while the estimate only wanders, so once tuned to, it stays
+            // the tuned one (green) rather than flickering in and out.
+            const hz = Math.round(t.frequency / 10) * 10;
+            if (!same || Math.abs(hz - u.frequency) > hist.bw / 4) u.frequency = hz;
+            u.snr = Math.round(t.snr);
+            u.duty = t.duty;
+            u.timestamp = new Date(t.lastOn * 1000);
+            list.push(u);
+        }
+        this.unknowns = list;
+        return list;
     }
 
     _drawWaterfall(ctx, plot, t0, t1, f, dpr) {
@@ -1212,13 +1455,15 @@ class CwWaterfallView {
         this.hovered = spot;
         this.canvas.style.cursor = spot ? 'pointer' : 'crosshair';
         const graph = this.graph;
-        if (spot && graph.hoverTune) {
+        // An Unknown is tuned to by a click only: it is not a spot, and
+        // hovering down the column should not land on one.
+        if (spot && graph.hoverTune && !spot.unknown) {
             // Only when the spot changes — not on every pixel of movement.
             if (spot.frequency !== graph._lastHoverFrequency) {
                 graph._lastHoverFrequency = spot.frequency;
                 graph.tuneToSpot(spot);
             }
-        } else if (!spot) {
+        } else if (!spot || spot.unknown) {
             graph._lastHoverFrequency = null;
         }
         this.render();
@@ -1234,6 +1479,10 @@ class CwWaterfallView {
     _onClick(e) {
         const p = this._pos(e);
         const spot = this.hitAt(p.x, p.y);
-        if (spot) this.graph.tuneToSpotClick(spot);
+        if (!spot) return;
+        // An Unknown has no callsign to look up: clicking it only tunes, with
+        // no lookup whatever the Lookup box says.
+        if (spot.unknown) this.graph.tuneToSpot(spot);
+        else this.graph.tuneToSpotClick(spot);
     }
 }

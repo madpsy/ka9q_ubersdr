@@ -156,7 +156,8 @@ function cwGraphDrawRunners(ctx, { list, yOf, area, x0, headY, activeSpot, tuned
         // A call too long for the column (VP2E/K1ABCD) is shortened, not the
         // speed: the column cannot grow, and the canvas ends at maxRight.
         const flag = cwGraphIso2ToFlag(r.spot.country_code);
-        let call = r.spot.dx_call || '?';
+        // A probable CW signal no spot has named (the waterfall's finder).
+        let call = r.spot.unknown ? 'Unknown' : (r.spot.dx_call || '?');
         let text = flag + call + wpm;
         const room = (maxRight || Infinity) - textX - 4;
         while (call.length > 3 && ctx.measureText(text).width > room) {
@@ -180,7 +181,7 @@ function cwGraphDrawRunners(ctx, { list, yOf, area, x0, headY, activeSpot, tuned
             ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
         }
         const isTuned = tuned != null && Math.abs(r.spot.frequency - tuned) <= CW_RUNNER_TUNED_HZ;
-        ctx.fillStyle = isTuned ? '#00e676' : '#ffffff';
+        ctx.fillStyle = isTuned ? '#00e676' : (r.spot.unknown ? '#aaa' : '#ffffff');
         ctx.fillText(text, textX, r.y);
         boxes.push({ x: x0, y: by, w: bx + bw - x0, h: bh, spot: r.spot });
     }
@@ -262,11 +263,20 @@ function cwGraphSnrColour(snr) {
 
 // What a spot's tooltip says, in both views.
 function cwGraphTooltipTitle(spot) {
+    if (spot.unknown) return 'Unknown CW signal';
     return cwGraphIso2ToFlag(spot.country_code) + (spot.dx_call || 'Unknown');
 }
 
 function cwGraphTooltipLines(spot) {
     const lines = [];
+    if (spot.unknown) {
+        // What the waterfall saw; no spot has named it.
+        lines.push(`Freq: ${(spot.frequency / 1e6).toFixed(4)} MHz`);
+        lines.push(`On ${Math.round((spot.duty || 0) * 100)}% of the last minute`);
+        lines.push(`About ${spot.snr} dB over the noise`);
+        lines.push('No callsign spotted yet: click to tune');
+        return lines;
+    }
     lines.push(`Freq: ${(spot.frequency / 1e6).toFixed(4)} MHz`);
     lines.push(`Band: ${spot.band || 'Unknown'}`);
     lines.push(`SNR: ${spot.snr} dB`);
@@ -656,6 +666,14 @@ class CWSpotsGraph {
         if (contrastSelect) {
             contrastSelect.addEventListener('change', (e) => {
                 if (this.waterfallView) this.waterfallView.setContrast(e.target.value);
+            });
+        }
+
+        // Unknowns: probable CW signals no spot names, in the Runners column
+        const unknownsCheckbox = document.getElementById('unknowns-checkbox');
+        if (unknownsCheckbox) {
+            unknownsCheckbox.addEventListener('change', (e) => {
+                if (this.waterfallView) this.waterfallView.setShowUnknowns(e.target.checked);
             });
         }
 
@@ -1049,7 +1067,7 @@ class CWSpotsGraph {
             else if (!band) this.waterfallView.dropBand();
             else this.waterfallView.stopStream();
         }
-        for (const id of ['waterfall-palette-group', 'waterfall-contrast-group']) {
+        for (const id of ['waterfall-palette-group', 'waterfall-contrast-group', 'waterfall-unknowns-group']) {
             const group = document.getElementById(id);
             if (group) group.style.display = active ? '' : 'none';
         }
@@ -1062,6 +1080,10 @@ class CWSpotsGraph {
         const contrastSelect = document.getElementById('waterfall-contrast');
         if (contrastSelect && this.waterfallView && contrastSelect.value !== this.waterfallView.contrast) {
             contrastSelect.value = this.waterfallView.contrast;
+        }
+        const unknownsCheckbox = document.getElementById('unknowns-checkbox');
+        if (unknownsCheckbox && this.waterfallView && unknownsCheckbox.checked !== this.waterfallView.showUnknowns) {
+            unknownsCheckbox.checked = this.waterfallView.showUnknowns;
         }
         const chartCanvas = document.getElementById('spotsChart');
         const wfCanvas = document.getElementById('waterfallCanvas');

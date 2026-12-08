@@ -118,9 +118,16 @@
                 <label for="waterfall-contrast">Contrast:</label>
                 <select id="waterfall-contrast" title="High: the noise goes black and weak signals stand out. Low: the noise shows, and strong signals do not saturate.">
                     <option value="low">Low</option>
-                    <option value="medium" selected>Medium</option>
-                    <option value="high">High</option>
+                    <option value="medium">Medium</option>
+                    <option value="high" selected>High</option>
                 </select>
+            </div>
+
+            <div class="control-group" id="waterfall-unknowns-group" style="display: none;">
+                <label title="Probable CW signals in the waterfall that no spot has named yet, listed as Unknown in the Runners column. Click one to tune to it.">
+                    <input type="checkbox" id="unknowns-checkbox" checked>
+                    Unknowns
+                </label>
             </div>
 
             <div class="control-group">
@@ -186,8 +193,8 @@
         </div>
     </div>
     
-    <script src="graph-waterfall.js?v=4"></script>
+    <script src="graph-waterfall.js?v=6"></script>
     <script src="/v2/dist/cw-graph-decoder.js"></script>
-    <script src="graph.js?v=19"></script>
+    <script src="graph.js?v=20"></script>
 </body>
 </html>

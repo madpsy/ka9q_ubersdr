@@ -162,9 +162,9 @@
             <div id="spots-map"></div>
         </div>
 
-        <div class="graph-footer">
-            <p id="chart-footer-text">Click on a spot or callsign to tune to that frequency. Colours indicate SNR: <span class="snr-legend snr-high">Excellent (>26dB)</span> <span class="snr-legend snr-good">Good (13-26dB)</span> <span class="snr-legend snr-fair">Fair (6-12dB)</span> <span class="snr-legend snr-weak">Weak (<6dB)</span></p>
-            <p id="map-footer-text" style="display: none;">Click a marker to tune to that spot. Same filters as the chart. Colours indicate SNR: <span class="snr-legend snr-high">Excellent (>26dB)</span> <span class="snr-legend snr-good">Good (13-26dB)</span> <span class="snr-legend snr-fair">Fair (6-12dB)</span> <span class="snr-legend snr-weak">Weak (<6dB)</span> — hollow markers are approximate (country centroid, no QRZ position). Newly arrived spots pulse for a few seconds.</p>
+        <!-- Shown in the map view only: the chart keeps the room for itself. -->
+        <div class="graph-footer" id="graph-footer" style="display: none;">
+            <p id="map-footer-text">Click a marker to tune to that spot. Same filters as the chart. Colours indicate SNR: <span class="snr-legend snr-high">Excellent (>26dB)</span> <span class="snr-legend snr-good">Good (13-26dB)</span> <span class="snr-legend snr-fair">Fair (6-12dB)</span> <span class="snr-legend snr-weak">Weak (<6dB)</span> — hollow markers are approximate (country centroid, no QRZ position). Newly arrived spots pulse for a few seconds.</p>
         </div>
 
         <!-- CW Decoder: built here by the v2 bundle below
@@ -188,6 +188,6 @@
     
     <script src="graph-waterfall.js?v=4"></script>
     <script src="/v2/dist/cw-graph-decoder.js"></script>
-    <script src="graph.js?v=18"></script>
+    <script src="graph.js?v=19"></script>
 </body>
 </html>

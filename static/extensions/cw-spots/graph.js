@@ -954,14 +954,13 @@ class CWSpotsGraph {
 
         const chartWrapper = document.getElementById('chart-wrapper');
         const mapWrapper = document.getElementById('map-wrapper');
-        const chartFooter = document.getElementById('chart-footer-text');
-        const mapFooter = document.getElementById('map-footer-text');
+        // The footer only explains the map; the chart view goes without it.
+        const footer = document.getElementById('graph-footer');
         const showMap = view === 'map';
 
         if (chartWrapper) chartWrapper.style.display = showMap ? 'none' : '';
         if (mapWrapper) mapWrapper.style.display = showMap ? '' : 'none';
-        if (chartFooter) chartFooter.style.display = showMap ? 'none' : '';
-        if (mapFooter) mapFooter.style.display = showMap ? '' : 'none';
+        if (footer) footer.style.display = showMap ? '' : 'none';
 
         document.querySelectorAll('.view-toggle-btn').forEach(btn => {
             btn.classList.toggle('active', btn.dataset.view === view);

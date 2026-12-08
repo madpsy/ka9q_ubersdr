@@ -4,6 +4,58 @@
 // Register the datalabels plugin with Chart.js
 Chart.register(ChartDataLabels);
 
+// Hit-testing that counts a spot's callsign label as the spot. Chart.js only
+// knows its own elements, so with 'point' a hover or click landed only on the
+// 4 px dot, never on the label beside it that you are actually reading. This
+// is the chart's interaction mode, so the tooltip, hover-to-tune, the click
+// and the pointer cursor all treat the label and the dot alike.
+//
+// The dot wins when both are under the pointer. Labels are tried in the order
+// datalabels hit-tests them (its own lookup: last drawn, so topmost, first),
+// and only labels it actually drew — not ones hidden by "Show Callsigns" or
+// dropped for overlapping. That reaches into the plugin's label registry
+// ($datalabels._labels, $layout, $context), which is private, so it is
+// guarded: the vendored copy is pinned (chartjs-plugin-datalabels 2.2.0), and
+// if a later one lays this out differently the labels simply stop being
+// hoverable, as before, rather than anything breaking.
+function cwGraphLabelAt(chart, e) {
+    const registry = chart.$datalabels;
+    const labels = registry && Array.isArray(registry._labels) ? registry._labels : [];
+    if (!labels.length) return null;
+    const pos = Chart.helpers.getRelativePosition(e, chart);
+    for (let i = labels.length - 1; i >= 0; i--) {
+        const label = labels[i];
+        const layout = label && label.$layout;
+        const ctx = label && label.$context;
+        if (!layout || !layout._visible || !layout._box || !ctx) continue;
+        if (!layout._box.contains(pos)) continue;
+        const meta = chart.getDatasetMeta(ctx.datasetIndex);
+        const element = meta && meta.data[ctx.dataIndex];
+        if (element) return { element, datasetIndex: ctx.datasetIndex, index: ctx.dataIndex };
+    }
+    return null;
+}
+
+Chart.Interaction.modes.cwSpotOrLabel = function (chart, e, options, useFinalPosition) {
+    const hits = Chart.Interaction.modes.point(chart, e, { intersect: true }, useFinalPosition);
+    if (hits.length) return hits;
+    const hit = cwGraphLabelAt(chart, e);
+    return hit ? [hit] : [];
+};
+
+// The newest spots sit at the right edge, so their labels are drawn in the
+// padding beyond the plot (scales.x afterFit). Outside the plot Chart.js does
+// not hit-test at all — it keeps whatever was hovered and calls neither onHover
+// nor onClick — so those labels, the ones you most want, stayed dead. A label
+// under the pointer counts as inside: Chart.js reads `inChartArea` back after
+// beforeEvent, for its own hover handling and for the tooltip.
+const cwGraphLabelArea = {
+    id: 'cwGraphLabelArea',
+    beforeEvent(chart, args) {
+        if (!args.inChartArea && cwGraphLabelAt(chart, args.event)) args.inChartArea = true;
+    },
+};
+
 // Escape before interpolating into marker tooltips/popups. The chart's tooltips
 // are canvas-drawn by Chart.js so its strings need no escaping, but the map
 // builds real HTML from the same spot fields plus operator-set receiver details.
@@ -490,11 +542,13 @@ class CWSpotsGraph {
             data: {
                 datasets: []
             },
+            plugins: [cwGraphLabelArea],
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
+                // The dot or its callsign label — see cwSpotOrLabel above.
                 interaction: {
-                    mode: 'point',
+                    mode: 'cwSpotOrLabel',
                     intersect: true
                 },
                 plugins: {
@@ -619,11 +673,19 @@ class CWSpotsGraph {
                 },
                 onClick: (event, elements) => {
                     if (elements.length > 0) {
-                        const spot = elements[0].element.$context.raw.spot;
-                        this.tuneToSpotClick(spot);
+                        // By dataset and index rather than element.$context: a
+                        // hit on a label hands over the dot's element, and its
+                        // context is only there once Chart.js has resolved it.
+                        const { datasetIndex, index } = elements[0];
+                        const point = this.chart.data.datasets[datasetIndex].data[index];
+                        if (point && point.spot) this.tuneToSpotClick(point.spot);
                     }
                 },
                 onHover: (event, elements) => {
+                    // A pointer over anything that tunes when clicked — the dot
+                    // or its label — so the label reads as clickable too.
+                    const canvas = event.native && event.native.target;
+                    if (canvas && canvas.style) canvas.style.cursor = elements.length > 0 ? 'pointer' : '';
                     if (this.hoverTune && elements.length > 0) {
                         // Get the chart element
                         const element = elements[0];

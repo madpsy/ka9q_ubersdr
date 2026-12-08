@@ -111,6 +111,40 @@ function cwRunnerPadding(on) {
     return { right: on ? CW_RUNNER_COL_W + CW_RUNNER_LABEL_ROOM : 0, top: CW_RUNNER_HEAD_H + 6 };
 }
 
+// Band edges in Hz, as the server draws them when it names a spot's band
+// (frequencyToBand in dxcluster.go): the band filter goes by that name.
+const CW_GRAPH_BAND_EDGES = {
+    '160m': [1800000, 2000000],
+    '80m': [3500000, 4000000],
+    '60m': [5250000, 5450000],
+    '40m': [7000000, 7300000],
+    '30m': [10100000, 10150000],
+    '20m': [14000000, 14350000],
+    '17m': [18068000, 18168000],
+    '15m': [21000000, 21450000],
+    '12m': [24890000, 24990000],
+    '10m': [28000000, 29700000],
+};
+
+// The fewest Hz the frequency axis spans, in both views, so a handful of
+// spots close together is not stretched over the whole height.
+const CW_GRAPH_MIN_SPAN_HZ = 30000;
+
+// The frequency range [lo, hi] (Hz) widened to the minimum span about its
+// middle, then slid back inside the band's edges where it would run past one.
+// It always still holds lo..hi, so a spot beyond the edges is never cut off.
+function cwGraphFreqWindow(lo, hi, band) {
+    if (hi - lo >= CW_GRAPH_MIN_SPAN_HZ) return { lo, hi };
+    const mid = (lo + hi) / 2;
+    let a = mid - CW_GRAPH_MIN_SPAN_HZ / 2, b = mid + CW_GRAPH_MIN_SPAN_HZ / 2;
+    const edges = band && CW_GRAPH_BAND_EDGES[band];
+    if (edges) {
+        if (a < edges[0]) { b += edges[0] - a; a = edges[0]; }
+        if (b > edges[1]) { a -= b - edges[1]; b = edges[1]; }
+    }
+    return { lo: Math.min(a, lo), hi: Math.max(b, hi) };
+}
+
 // Enough decimals, in MHz, to tell ticks this far apart: 7.0425 at 2.5 kHz,
 // 7.025 at 5 kHz. Never fewer than three, as a CW frequency is read in kHz.
 function cwGraphFreqDecimals(stepMHz) {
@@ -1041,6 +1075,16 @@ class CWSpotsGraph {
                             display: false,
                             text: 'Frequency (MHz)',
                             color: '#aaa'
+                        },
+                        // Fitted to the spots, but never narrower than the
+                        // minimum span (cwGraphFreqWindow). With no spots it
+                        // is left as Chart.js has it.
+                        afterDataLimits: (scale) => {
+                            const any = scale.chart.data.datasets.some(d => d.data && d.data.length);
+                            if (!any || !Number.isFinite(scale.min) || !Number.isFinite(scale.max)) return;
+                            const w = cwGraphFreqWindow(scale.min * 1e6, scale.max * 1e6, self.bandFilter);
+                            scale.min = w.lo / 1e6;
+                            scale.max = w.hi / 1e6;
                         },
                         ticks: {
                             color: '#aaa',

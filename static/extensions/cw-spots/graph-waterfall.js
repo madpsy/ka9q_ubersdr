@@ -1061,7 +1061,8 @@ class CwWaterfallView {
     }
 
     // The frequency range: the spots on screen with a margin, as the chart
-    // fits them — or, before there are any, the whole band, so there is
+    // fits them, never narrower than the minimum span (cwGraphFreqWindow, in
+    // graph.js) — or, before there are any, the whole band, so there is
     // something to see.
     _freqRange(spots) {
         let lo = Infinity, hi = -Infinity;
@@ -1075,7 +1076,7 @@ class CwWaterfallView {
             return { lo: 0, hi: 1 };
         }
         const pad = Math.max((hi - lo) * 0.08, 1000);
-        return { lo: lo - pad, hi: hi + pad };
+        return cwGraphFreqWindow(lo - pad, hi + pad, this.graph.bandFilter);
     }
 
     // ── Drawing ─────────────────────────────────────────────────────────────

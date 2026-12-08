@@ -233,8 +233,20 @@ const CW_WF_CONTRASTS = {
 };
 const CW_WF_CONTRAST_DEFAULT = 'high';
 // Whether the Runners column lists the probable CW signals no spot names
-// (cwWfFindTraces): on unless turned off.
+// (cwWfFindTraces) as Unknown: on unless turned off. Off, a trace that a spot
+// has named is still listed, by its callsign.
 const CW_WF_UNKNOWNS_KEY = 'ubersdr.cwgraph.unknowns';
+
+// Whether the waterfall is wanted: on unless turned off.
+const CW_WF_ON_KEY = 'ubersdr.cwgraph.waterfall';
+
+function cwWfSavedWaterfall() {
+    try { return localStorage.getItem(CW_WF_ON_KEY) !== 'off'; } catch (e) { return true; }
+}
+
+function cwWfSaveWaterfall(on) {
+    try { localStorage.setItem(CW_WF_ON_KEY, on ? 'on' : 'off'); } catch (e) { /* private mode */ }
+}
 
 function cwWfSavedUnknowns() {
     try { return localStorage.getItem(CW_WF_UNKNOWNS_KEY) !== 'off'; } catch (e) { return true; }
@@ -882,9 +894,8 @@ class CwWaterfallStream {
 
 // ── The view ────────────────────────────────────────────────────────────────
 
-const CW_WF_LEFT = 78;            // y labels and title
-const CW_WF_BOTTOM = 40;          // x labels and title
-const CW_WF_TOP = 10;
+const CW_WF_LEFT = 52;            // y labels; their "MHz" heads the column
+const CW_WF_BOTTOM = 20;          // x labels; their "UTC" sits in the corner
 const CW_WF_RIGHT = 10;           // beyond the plot, with no Runners column
 const CW_WF_DOT_R = 4;
 const CW_WF_HIT_R = 8;
@@ -974,7 +985,7 @@ class CwWaterfallView {
     setShowUnknowns(on) {
         this.showUnknowns = !!on;
         cwWfSaveUnknowns(this.showUnknowns);
-        if (this.hovered && this.hovered.unknown) this.hovered = null;
+        if (this.hovered && this.hovered.unknown && !this.showUnknowns) this.hovered = null;
         this.render();
     }
 
@@ -1039,7 +1050,8 @@ class CwWaterfallView {
     _layout(w, h) {
         const runners = this.graph.showRunners;
         const right = runners ? CW_RUNNER_COL_W - 4 : CW_WF_RIGHT;
-        const top = runners ? CW_RUNNER_HEAD_H : CW_WF_TOP;
+        // Room for the column headings, "MHz" and "Runners", either way.
+        const top = CW_RUNNER_HEAD_H;
         return {
             left: CW_WF_LEFT,
             top,
@@ -1114,11 +1126,8 @@ class CwWaterfallView {
         this._drawAxes(ctx, plot, t0, t1, f, xOf, yOf);
         this._drawSpots(ctx, plot, spots, xOf, yOf);
         if (graph.showRunners) {
-            // The named runners first: when the column is full it keeps the
-            // front of the list, so an Unknown gives way to a callsign.
-            const runners = graph.getRunners();
             this.runnerBoxes = cwGraphDrawRunners(ctx, {
-                list: this.showUnknowns ? runners.concat(this._unknownRunners(runners, f)) : runners,
+                list: this._columnList(f),
                 yOf,
                 area: plot,
                 x0: w - CW_RUNNER_COL_W + 4,
@@ -1134,6 +1143,17 @@ class CwWaterfallView {
         this._drawStatus(ctx, plot);
         this._drawReadout(ctx, plot);
         if (this.hovered) this._drawTooltip(ctx, w, h);
+    }
+
+    // What the Runners column lists: the runners, then the traces found that
+    // are not runners (_unknownRunners). The runners come first because a
+    // full column keeps the front of its list, so an Unknown gives way to a
+    // callsign. The Unknowns toggle hides only the Unknowns: a trace a spot
+    // has named stays, as a runner would.
+    _columnList(f) {
+        const runners = this.graph.getRunners();
+        const traces = this._unknownRunners(runners, f);
+        return runners.concat(this.showUnknowns ? traces : traces.filter(u => !u.unknown));
     }
 
     // The probable CW signals (cwWfFindTraces) on screen that are not already
@@ -1288,20 +1308,15 @@ class CwWaterfallView {
             if (x - half < 0 || x + half > plot.width) continue;   // no half labels at the edges
             ctx.fillText(label, x, plot.bottom + 5);
         }
-        ctx.fillText('Time (UTC)', (plot.left + plot.right) / 2, plot.bottom + 22);
-
         const ft = this._freqTicks(plot, f);
-        const dp = ft.step < 1000 ? 4 : 3;
+        const dp = cwGraphFreqDecimals(ft.step / 1e6);
         ctx.textAlign = 'right';
         ctx.textBaseline = 'middle';
         for (const hz of ft.ticks) ctx.fillText((hz / 1e6).toFixed(dp), plot.left - 6, yOf(hz));
-        ctx.save();
-        ctx.translate(14, (plot.top + plot.bottom) / 2);
-        ctx.rotate(-Math.PI / 2);
-        ctx.textAlign = 'center';
-        ctx.fillText('Frequency (MHz)', 0, 0);
         ctx.restore();
-        ctx.restore();
+        // The axes' titles are only their units, in the corners: they cost
+        // the plot no room.
+        cwGraphDrawUnits(ctx, { x: plot.left - 6, headY: CW_RUNNER_HEAD_H / 2, timeY: plot.bottom + 5 });
     }
 
     _drawSpots(ctx, plot, spots, xOf, yOf) {

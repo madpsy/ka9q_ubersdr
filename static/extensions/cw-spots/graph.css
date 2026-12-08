@@ -10,59 +10,67 @@ body {
     font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, 'Twemoji Flags', sans-serif;
     background: #1a1a1a;
     color: #e0e0e0;
-    padding: 15px;
     overflow: hidden;
     height: 100vh;
 }
 
+/* The page is a popup: it uses the whole window, edge to edge, and gives the
+   plot every pixel the header, controls and decoder do not need. Spacing is
+   kept to 6px throughout. */
 .graph-container {
     display: flex;
     flex-direction: column;
-    height: calc(100vh - 30px);
+    height: 100vh;
     background: #2a2a2a;
-    border-radius: 8px;
-    padding: 20px;
-    box-shadow: 0 4px 6px rgba(0, 0, 0, 0.3);
+    padding: 6px 8px;
+    gap: 6px;
 }
 
+/* One slim line: title and status, the view switcher, the latest spot, the
+   count and full screen. */
 .graph-header {
     display: flex;
-    justify-content: space-between;
     align-items: center;
-    margin-bottom: 15px;
-    padding-bottom: 15px;
-    border-bottom: 2px solid #444;
+    gap: 12px;
+    min-width: 0;
+    flex-shrink: 0;
 }
 
 .header-left {
     display: flex;
     align-items: center;
-    gap: 15px;
+    gap: 10px;
+    flex-shrink: 0;
 }
 
 .header-left h2 {
-    font-size: 1.5em;
+    font-size: 1.05em;
     color: #4CAF50;
     margin: 0;
+    white-space: nowrap;
 }
 
 .header-middle {
     flex: 1;
+    min-width: 0;
     display: flex;
     align-items: center;
     justify-content: center;
+    gap: 12px;
 }
 
 .header-right {
     display: flex;
     align-items: center;
-    gap: 20px;
+    gap: 12px;
+    flex-shrink: 0;
 }
 
 /* Chart/Map view switcher — segmented control sat between the status badge
    and the spot count. Only rendered when QRZ lookups are enabled. */
 .view-toggle {
     display: flex;
+    flex-shrink: 0;
     background: #1a1a1a;
     border: 1px solid #444;
     border-radius: 6px;
@@ -70,7 +78,7 @@ body {
 }
 
 .view-toggle-btn {
-    padding: 5px 16px;
+    padding: 2px 12px;
     background: transparent;
     color: #aaa;
     border: none;
@@ -92,9 +100,10 @@ body {
 }
 
 .status-badge {
-    padding: 4px 12px;
-    border-radius: 12px;
-    font-size: 0.85em;
+    padding: 2px 8px;
+    border-radius: 10px;
+    font-size: 0.72em;
+    white-space: nowrap;
     font-weight: 600;
     text-transform: uppercase;
 }
@@ -115,7 +124,8 @@ body {
 }
 
 .spot-count {
-    font-size: 1.1em;
+    font-size: 0.95em;
+    white-space: nowrap;
     font-weight: 600;
     color: #4CAF50;
 }
@@ -128,10 +138,10 @@ body {
 .graph-controls {
     display: flex;
     flex-wrap: wrap;
-    gap: 15px;
+    gap: 5px 14px;
     align-items: center;
-    margin-bottom: 15px;
-    padding: 12px;
+    flex-shrink: 0;
+    padding: 5px 8px;
     background: #333;
     border-radius: 6px;
 }
@@ -139,22 +149,28 @@ body {
 .control-group {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 5px;
 }
 
 .control-group label {
-    font-size: 0.9em;
+    font-size: 0.85em;
     color: #aaa;
     white-space: nowrap;
 }
 
+.control-group input[type="checkbox"] {
+    accent-color: #4CAF50;
+    vertical-align: -2px;
+}
+
 .control-group select {
-    padding: 6px 10px;
+    padding: 2px 6px;
+    font-family: inherit;
     border: 1px solid #555;
     border-radius: 4px;
     background: #2a2a2a;
     color: #e0e0e0;
-    font-size: 0.9em;
+    font-size: 0.85em;
     cursor: pointer;
 }
 
@@ -169,12 +185,13 @@ body {
 }
 
 .btn {
-    padding: 6px 16px;
+    padding: 3px 12px;
     border: none;
     border-radius: 4px;
     background: #4CAF50;
     color: white;
-    font-size: 0.9em;
+    font-family: inherit;
+    font-size: 0.85em;
     font-weight: 600;
     cursor: pointer;
     transition: background 0.2s;
@@ -188,13 +205,29 @@ body {
     transform: translateY(1px);
 }
 
+/* Secondary: Clear Spots and full screen, which should not outshout the data. */
+.btn.btn-quiet {
+    background: #444;
+    color: #e0e0e0;
+    font-weight: 500;
+}
+
+.btn.btn-quiet:hover {
+    background: #555;
+}
+
+/* In the header, between the view switcher and the count: it gives way first
+   when the window is narrow. */
 .latest-spot {
-    padding: 6px 16px;
+    padding: 2px 12px;
     border-radius: 4px;
-    font-size: 0.95em;
+    font-size: 0.85em;
     font-weight: 600;
     text-align: center;
-    min-width: 200px;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     transition: all 0.3s ease;
     line-height: 1.4; /* prevent Safari Twemoji ascent/descent inflation */
 }
@@ -226,11 +259,11 @@ body {
 
 .chart-wrapper {
     flex: 1;
+    min-height: 0;
     position: relative;
     background: #1a1a1a;
     border-radius: 6px;
-    padding: 15px;
-    margin-bottom: 15px;
+    padding: 6px;
     overflow: hidden;
 }
 
@@ -239,13 +272,13 @@ body {
 }
 
 /* The waterfall view's canvas fills the same box as the chart's (inside the
-   wrapper's 15px padding). graph-waterfall.js sizes its drawing buffer to it. */
+   wrapper's 6px padding). graph-waterfall.js sizes its drawing buffer to it. */
 .chart-wrapper #waterfallCanvas {
     position: absolute;
-    left: 15px;
-    top: 15px;
-    width: calc(100% - 30px);
-    height: calc(100% - 30px);
+    left: 6px;
+    top: 6px;
+    width: calc(100% - 12px);
+    height: calc(100% - 12px);
     max-height: none;
     cursor: crosshair;
 }
@@ -262,7 +295,6 @@ body {
     position: relative;
     background: #1a1a1a;
     border-radius: 6px;
-    margin-bottom: 15px;
     overflow: hidden;
     min-height: 300px;
 }
@@ -413,7 +445,8 @@ body {
 }
 
 .graph-footer {
-    padding: 10px;
+    flex-shrink: 0;
+    padding: 5px 8px;
     background: #333;
     border-radius: 6px;
     text-align: center;
@@ -501,25 +534,16 @@ body {
 }
 
 /* Responsive adjustments */
+/* Narrow: the header wraps onto a second line rather than stacking every
+   part on its own. */
 @media (max-width: 768px) {
     .graph-header {
-        flex-direction: column;
-        align-items: flex-start;
-        gap: 10px;
+        flex-wrap: wrap;
+        gap: 6px 10px;
     }
 
     .header-middle {
         justify-content: flex-start;
-    }
-
-    .header-right {
-        flex-direction: column;
-        align-items: flex-start;
-        gap: 5px;
-    }
-
-    .graph-controls {
-        flex-wrap: wrap;
     }
 }
 
@@ -567,8 +591,7 @@ body {
     --dur: 160ms;
     --ease: cubic-bezier(0.2, 0.7, 0.3, 1);
 
-    margin-top: 10px;
-    padding: 8px 10px;
+    padding: 5px 8px;
     flex-shrink: 0;
     background: var(--surface);
     border: 1px solid var(--border);

@@ -6,7 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>CW Spots Graph</title>
     <link rel="stylesheet" href="/leaflet.css">
-    <link rel="stylesheet" href="graph.css?v=11">
+    <link rel="stylesheet" href="graph.css?v=14">
     <script src="/leaflet.js"></script>
     <script src="/chart.umd.min.js"></script>
     <script src="/chartjs-adapter-date-fns.bundle.min.js"></script>
@@ -28,12 +28,13 @@
                     <button id="view-chart-btn" class="view-toggle-btn active" data-view="chart">Chart</button>
                     <button id="view-map-btn" class="view-toggle-btn" data-view="map">Map</button>
                 </div>
+                <div id="latest-spot" class="latest-spot">No spots yet</div>
             </div>
 
             <div class="header-right">
                 <span id="spot-count" class="spot-count">0 spots</span>
                 <span id="last-spot-time" class="last-spot-time"></span>
-                <button id="fullscreen-btn" class="btn" title="Toggle Fullscreen">⛶</button>
+                <button id="fullscreen-btn" class="btn btn-quiet" title="Toggle Fullscreen">⛶</button>
             </div>
         </div>
         
@@ -124,7 +125,7 @@
             </div>
 
             <div class="control-group" id="waterfall-unknowns-group" style="display: none;">
-                <label title="Probable CW signals in the waterfall that no spot has named yet, listed as Unknown in the Runners column. Click one to tune to it.">
+                <label title="Probable CW signals in the waterfall that no spot has named yet, listed as Unknown in the Runners column. Click one to tune to it. Once spotted, one is listed by its callsign whatever this says.">
                     <input type="checkbox" id="unknowns-checkbox" checked>
                     Unknowns
                 </label>
@@ -152,11 +153,7 @@
             </div>
             
             <div class="control-group">
-                <button id="clear-btn" class="btn">Clear Spots</button>
-            </div>
-
-            <div class="control-group" style="flex: 1; justify-content: center;">
-                <div id="latest-spot" class="latest-spot">No spots yet</div>
+                <button id="clear-btn" class="btn btn-quiet">Clear Spots</button>
             </div>
         </div>
         
@@ -193,8 +190,8 @@
         </div>
     </div>
     
-    <script src="graph-waterfall.js?v=6"></script>
+    <script src="graph-waterfall.js?v=9"></script>
     <script src="/v2/dist/cw-graph-decoder.js"></script>
-    <script src="graph.js?v=20"></script>
+    <script src="graph.js?v=23"></script>
 </body>
 </html>

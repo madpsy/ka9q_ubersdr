@@ -96,16 +96,63 @@ const CW_RUNNER_COL_W = 124;     // the column, including its leaders
 const CW_RUNNER_ROW_H = 13;      // one name
 const CW_RUNNER_LEADER = 12;     // from the frequency to the name
 const CW_RUNNER_TUNED_HZ = 10;   // the same window as the tuned label colour
-const CW_RUNNER_HEAD_H = 20;     // room above the plot for the column's heading
+const CW_RUNNER_HEAD_H = 14;     // room above the plot for the column's heading
 // Room between the plot and the column for the newest spots' own labels, which
 // sit just right of the plot. Chart.js takes the larger of the layout padding
 // and the x axis's afterFit padding, not their sum, so this is part of the
 // padding the column reserves.
 const CW_RUNNER_LABEL_ROOM = 84;
 
+// The top is kept whether or not the column is shown: the frequency axis's
+// unit heads its own column there (cwGraphDrawUnits).
+// Chart.js puts a tick at the very top of its range, whose label reaches half
+// a line above the plot: it gets that much more, so it clears the headings.
 function cwRunnerPadding(on) {
-    return { right: on ? CW_RUNNER_COL_W + CW_RUNNER_LABEL_ROOM : 0, top: on ? CW_RUNNER_HEAD_H : 0 };
+    return { right: on ? CW_RUNNER_COL_W + CW_RUNNER_LABEL_ROOM : 0, top: CW_RUNNER_HEAD_H + 6 };
 }
+
+// Enough decimals, in MHz, to tell ticks this far apart: 7.0425 at 2.5 kHz,
+// 7.025 at 5 kHz. Never fewer than three, as a CW frequency is read in kHz.
+function cwGraphFreqDecimals(stepMHz) {
+    for (let dp = 3; dp < 6; dp++) {
+        if (Math.abs(Math.round(stepMHz * 10 ** dp) - stepMHz * 10 ** dp) < 1e-6) return dp;
+    }
+    return 6;
+}
+
+// Both views title their axes by their units alone, set in the corners: "MHz"
+// at the head of the frequencies, level with the Runners heading, and "UTC"
+// under them, level with the times — where they cost the plot no room. `x` is
+// the frequency labels' right edge, or with `align` 'left', their left edge.
+function cwGraphDrawUnits(ctx, { x, headY, timeY, align = 'right' }) {
+    ctx.save();
+    ctx.font = "10px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+    ctx.fillStyle = '#888';
+    ctx.textAlign = align;
+    ctx.textBaseline = 'middle';
+    ctx.fillText('MHz', x, headY);
+    ctx.textBaseline = 'top';
+    ctx.fillText('UTC', x, timeY);
+    ctx.restore();
+}
+
+// The same, on the chart: at the y axis's labels and the x axis's. Chart.js
+// draws the first time at the plot's very edge, half of it under the
+// frequency labels, so here the units keep to those labels' left edge.
+const cwGraphUnits = {
+    id: 'cwGraphUnits',
+    afterDraw(chart) {
+        const x = chart.scales.x, y = chart.scales.y;
+        if (!x || !y) return;
+        const tick = x.options.ticks || {};
+        cwGraphDrawUnits(chart.ctx, {
+            x: y.left + 2,
+            align: 'left',
+            headY: CW_RUNNER_HEAD_H / 2,
+            timeY: x.top + (x.options.grid && x.options.grid.tickLength != null ? x.options.grid.tickLength : 8) + (tick.padding != null ? tick.padding : 3),
+        });
+    },
+};
 
 // The column, drawn on any canvas: the Chart.js view's (cwGraphRunners below)
 // and the waterfall view's (graph-waterfall.js). `yOf` turns a frequency in Hz
@@ -310,10 +357,12 @@ class CWSpotsGraph {
         this.lastSpotTime = null;
         this.showLabels = true; // Show callsign labels by default
         this.showRunners = true; // The Runners column, on by default
-        // The waterfall view (graph-waterfall.js): off by default, and only
-        // offered when one band is selected and the receiver has a spectrum
-        // for it. wfBands is that list, from /api/noisefloor/config.
-        this.waterfallOn = false;
+        // The waterfall view (graph-waterfall.js): wanted unless turned off
+        // (and remembered), but shown only when one band is selected and the
+        // receiver has a spectrum for it. wfBands is that list, from
+        // /api/noisefloor/config. waterfallOn is the wish; waterfallActive()
+        // is whether it is showing.
+        this.waterfallOn = cwWfSavedWaterfall();
         this.waterfallView = null;
         this.wfBands = null;
         this.wfReason = '';
@@ -680,6 +729,7 @@ class CWSpotsGraph {
         // Waterfall view
         document.getElementById('waterfall-checkbox').addEventListener('change', (e) => {
             this.waterfallOn = e.target.checked;
+            cwWfSaveWaterfall(this.waterfallOn);
             this._lastHoverFrequency = null;
             if (this.waterfallOn && this.waterfallView) this.waterfallView.retry();
             this.updateViews();
@@ -733,14 +783,14 @@ class CWSpotsGraph {
         // (Firefox remembers form state across refreshes)
         const runnersCheckbox = document.getElementById('runners-checkbox');
         if (runnersCheckbox) this.showRunners = runnersCheckbox.checked;
-        // The waterfall always starts off, whatever the browser restored: it
-        // opens a stream, and whether it is offered at all is not known yet.
+        // The waterfall's box shows the saved wish, not what the browser
+        // restored, and stays disabled until it is known whether there is a
+        // spectrum to show (updateWaterfallAvailability).
         const waterfallCheckbox = document.getElementById('waterfall-checkbox');
         if (waterfallCheckbox) {
             waterfallCheckbox.checked = false;
             waterfallCheckbox.disabled = true;
         }
-        this.waterfallOn = false;
         const showLabelsCheckbox = document.getElementById('show-labels-checkbox');
         if (showLabelsCheckbox) {
             this.showLabels = showLabelsCheckbox.checked;
@@ -785,7 +835,7 @@ class CWSpotsGraph {
             data: {
                 datasets: []
             },
-            plugins: [cwGraphLabelArea, cwGraphRunners],
+            plugins: [cwGraphLabelArea, cwGraphRunners, cwGraphUnits],
             options: {
                 responsive: true,
                 // Room for the Runners column, while it is shown (updateChart).
@@ -864,8 +914,9 @@ class CWSpotsGraph {
                                 minute: 'HH:mm'
                             }
                         },
+                        // Its unit only, in the corner (cwGraphUnits).
                         title: {
-                            display: true,
+                            display: false,
                             text: 'Time (UTC)',
                             color: '#aaa'
                         },
@@ -884,14 +935,15 @@ class CWSpotsGraph {
                     },
                     y: {
                         title: {
-                            display: true,
+                            display: false,
                             text: 'Frequency (MHz)',
                             color: '#aaa'
                         },
                         ticks: {
                             color: '#aaa',
-                            callback: function(value) {
-                                return value.toFixed(3);
+                            callback: function(value, index, ticks) {
+                                const step = ticks.length > 1 ? Math.abs(ticks[1].value - ticks[0].value) : 0.001;
+                                return value.toFixed(cwGraphFreqDecimals(step));
                             }
                         },
                         grid: {
@@ -1038,9 +1090,10 @@ class CWSpotsGraph {
         return this.waterfallOn && !!this.waterfallBand();
     }
 
-    // Offers the toggle only where there is something to show, turns the view
-    // off when the band changes to one without (All Bands included), follows
-    // the band while it is on, and shows whichever canvas is in use. Called
+    // Offers the toggle only where there is something to show, hides the view
+    // on a band without (All Bands included) and brings it back on the next
+    // band with one if it is still wanted, follows the band while it is on,
+    // and shows whichever canvas is in use. Called
     // from updateViews, which every band, filter and data change goes through.
     updateWaterfallAvailability() {
         const checkbox = document.getElementById('waterfall-checkbox');
@@ -1057,9 +1110,10 @@ class CWSpotsGraph {
                     : `This receiver has no band spectrum for ${this.bandFilter}`;
                 label.classList.toggle('disabled', !band);
             }
-            if (!band && checkbox.checked) checkbox.checked = false;
+            // Ticked where it is showing; where it cannot, unticked, but the
+            // wish is kept for the next band that can.
+            checkbox.checked = !!band && this.waterfallOn;
         }
-        if (!band) this.waterfallOn = false;
 
         const active = this.waterfallActive();
         if (this.waterfallView) {

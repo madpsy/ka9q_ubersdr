@@ -170,6 +170,7 @@ function viewOf(hist, spots, { hoverTune = true } = {}) {
         bandFilter: '40m',
         hoverTune,
         getFilteredSpots: () => spots,
+        getRunners: () => [],
         waterfallActive: () => false,
         tuneToSpot: (s) => tuned.push(['tune', s]),
         tuneToSpotClick: (s) => tuned.push(['click', s]),
@@ -234,6 +235,17 @@ t('an Unknown tunes on a click, without a lookup, and hovering it does not tune'
     view._onMove({ clientX: 121, clientY: 55 });
     view._onClick({ clientX: 121, clientY: 55 });
     assert.deepStrictEqual(tuned.slice(1).map((x) => x[0]), ['tune', 'click']);
+});
+
+t('the Unknowns toggle hides the Unknowns, not a trace a spot has named', () => {
+    const spot = { dx_call: 'K1ABC', frequency: 7030100, timestamp: at(0), comment: 'DE' };
+    const { view } = viewOf(three(), [spot]);
+    const calls = () => [...view._columnList(F)].map((u) => u.unknown ? 'Unknown' : u.dx_call);
+    assert.deepStrictEqual(calls(), ['Unknown', 'Unknown', 'K1ABC']);
+    view.setShowUnknowns(false);
+    assert.deepStrictEqual(calls(), ['K1ABC']);
+    view.setShowUnknowns(true);
+    assert.deepStrictEqual(calls(), ['Unknown', 'Unknown', 'K1ABC']);
 });
 
 t('the Unknowns toggle is on at first, and is remembered', () => {

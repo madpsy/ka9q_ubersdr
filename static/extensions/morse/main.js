@@ -1,4 +1,4 @@
-// CW Decoder Extension — powered by ggmorse (cw-decoder subprocess)
+// CW Decoder Extension — cw-decoder subprocess (a CW neural network)
 // Single-channel, auto-detects pitch and speed.
 //
 // Binary wire protocol (backend → frontend):

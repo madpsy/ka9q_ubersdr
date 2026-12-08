@@ -129,8 +129,8 @@ const add = (lines, text, conf, at) => appendDecode(lines, { text, conf, at });
 const lineText = (l) => l.chunks.map((c) => c.text).join('');
 
 t('characters arriving in dribs and drabs build one line', () => {
-    // ggmorse sends a character or two per event, so a line is assembled over
-    // dozens of frames.
+    // The decoder may send only a character or two per event, so a line can be
+    // assembled over dozens of frames.
     let lines = [];
     for (const c of 'CQ DE W1AW') lines = add(lines, c, 'high', at0);
     assert.strictEqual(lines.length, 1);
@@ -249,7 +249,7 @@ t('a line the filter empties is dropped from the export, not saved blank', () =>
 // --- readouts ---------------------------------------------------------------------
 
 t('a pitch or speed the decoder has not found yet reads as nothing', () => {
-    // ggmorse reports zero until it locks on, and "0 Hz" is a claim about the
+    // The decoder reports zero until it hears keying, and "0 Hz" is a claim about the
     // signal rather than an admission there isn't one yet.
     assert.strictEqual(positive(0), null);
     assert.strictEqual(positive(-1), null);

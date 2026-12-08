@@ -34,7 +34,7 @@ extensions:
   # Requires Chrome or Edge (Firefox does not support Web MIDI API)
   - midi-control
 
-  # CW Decoder - Morse code decoder powered by ggmorse, auto-detects pitch and speed
+  # CW Decoder - Morse code decoder powered by a CW neural network, auto-detects pitch and speed
   - morse
 
   # NAVTEX Decoder - NAVTEX FSK decoder for maritime communications

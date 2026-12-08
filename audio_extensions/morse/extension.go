@@ -4,6 +4,12 @@ package morse
  * External CW Decoder Extension
  *
  * Spawns /usr/local/bin/cw-decoder as a subprocess.
+ *
+ * cw-decoder is the CW neural network's wide model (400–1200 Hz), built from
+ * src/cw_decoder_main.cpp in madpsy/ubersdr-skimmer by its
+ * scripts/build-cw-decoder.sh, and copied by hand to this repo's `latest`
+ * release as cw-decoder_amd64 / cw-decoder_arm64, where docker/Dockerfile
+ * fetches it. Nothing in this repo builds it.
  * The binary reads mono int16 little-endian PCM from stdin (at the session
  * sample rate) and writes newline-delimited JSON to stdout:
  *
@@ -110,13 +116,13 @@ type ExternalMorseExtension struct {
 
 // defaultPitchHz is the CW tone frequency passed to cw-decoder when no
 // "pitch" extension parameter is provided. 0 means do not pass --pitch,
-// leaving ggmorse in full auto-detect mode (searches 400–700 Hz by default).
-// Set via the "pitch" extension parameter to lock to a specific frequency.
+// leaving cw-decoder to hear any note 400–1200 Hz. Set via the "pitch"
+// extension parameter to hear only a note there (about ±100 Hz).
 const defaultPitchHz = 0
 
 // pitchMinHz / pitchMaxHz are the inclusive bounds for a user-supplied pitch.
-// Below 100 Hz is below ggmorse's high-pass filter floor; above 2000 Hz is
-// above the Nyquist limit of ggmorse's 4 kHz internal base sample rate.
+// cw-decoder moves a locked note outside 450–1150 Hz to where its network
+// hears it, so these are only a sanity check on the request.
 const (
 	pitchMinHz = 100.0
 	pitchMaxHz = 2000.0
@@ -130,7 +136,7 @@ const (
 func NewMorseExtension(sampleRate int, extensionParams map[string]interface{}) (*ExternalMorseExtension, error) {
 	if _, err := os.Stat(cwDecoderBinary); os.IsNotExist(err) {
 		return nil, fmt.Errorf("cw-decoder binary not found at %s — "+
-			"build it from audio_extensions/morse/external/ and install to /usr/local/bin/",
+			"it comes from madpsy/ubersdr-skimmer (scripts/build-cw-decoder.sh)",
 			cwDecoderBinary)
 	}
 
@@ -178,7 +184,7 @@ func (e *ExternalMorseExtension) Start(audioChan <-chan AudioSample, resultChan 
 	// The decoder's pending events (0x13), which only a decoder that has them
 	// sends, and only when asked: one that does not ignores this.
 	cmd.Env = append(os.Environ(), "CW_DECODER_PENDING=1")
-	cmd.Stderr = io.Discard // suppress cw-decoder stderr (ggmorse character trace)
+	cmd.Stderr = io.Discard // suppress cw-decoder's stderr
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -298,8 +304,8 @@ func (e *ExternalMorseExtension) readLoop(resultChan chan<- []byte) {
 	for scanner.Scan() {
 		line := scanner.Bytes()
 
-		// ggmorse writes decoded characters directly to stdout before our JSON
-		// callback fires (e.g. "E HA{...}"). Strip everything before the first '{'.
+		// The old ggmorse decoder wrote stray characters before the JSON
+		// (e.g. "E HA{...}"). Strip anything before the first '{' in case.
 		if idx := bytes.IndexByte(line, '{'); idx > 0 {
 			line = line[idx:]
 		}

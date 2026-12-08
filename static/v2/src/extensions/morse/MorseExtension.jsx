@@ -14,9 +14,10 @@
 //
 //   * The quality filter is a view, not a gate. See the note in ./frames.js.
 //   * The pitch can be locked. The server has always taken a `pitch` parameter
-//     and v1 never sent one, so ggmorse was always left hunting between 400 and
-//     700 Hz — which is a fine default and hopeless if you are working a station
-//     whose note sits outside it, or if there are two signals in the passband.
+//     and v1 never sent one, so the decoder was always left listening across
+//     its whole range (400–1200 Hz) — which is a fine default and hopeless if
+//     you are working a station whose note sits outside it, or if there are two
+//     signals in the passband.
 //   * Copy is kept as lines with a time on them rather than one string, so the
 //     timestamps toggle applies to what is already on screen and to what you
 //     save. A line ends at a gap in the sending, which is the only line ending

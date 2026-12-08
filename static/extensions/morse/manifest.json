@@ -2,7 +2,7 @@
   "name": "morse",
   "displayName": "CW Decoder",
   "version": "2.0.0",
-  "description": "Morse code (CW) decoder powered by ggmorse. Auto-detects pitch and speed. Requires cw-decoder at /usr/local/bin/cw-decoder.",
+  "description": "Morse code (CW) decoder powered by a CW neural network. Auto-detects pitch (400–1200 Hz) and speed. Requires cw-decoder at /usr/local/bin/cw-decoder.",
   "author": "UberSDR",
   "type": "decoder",
   "icon": "⚡",

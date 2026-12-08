@@ -267,9 +267,9 @@ class MorseExtension:
         help_frame.grid(row=4, column=0, sticky='ew')
 
         help_text = (
-            'CW Decoder — powered by ggmorse (cw-decoder subprocess). '
+            'CW Decoder — powered by a CW neural network (cw-decoder subprocess). '
             'Tune to a CW frequency in USB/CWU or LSB/CWL mode, then click Start. '
-            'The decoder auto-detects pitch (400–700 Hz) and speed. '
+            'The decoder auto-detects pitch (400–1200 Hz) and speed. '
             'Use "Min quality" to filter out poor-confidence decodes. '
             'Text colour: green = high, yellow = medium, orange = low, red = poor.'
         )

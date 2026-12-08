@@ -417,6 +417,7 @@ class CWSpotsGraph {
             case 'cw_spots_initial':
                 if (event.data.currentFrequency != null) {
                     this.currentFrequency = event.data.currentFrequency;
+                    if (this.decoder) this.decoder.setFrequency(this.currentFrequency);
                 }
                 // Store UUID for lookup popup authentication
                 if (event.data.uuid != null) {
@@ -451,6 +452,8 @@ class CWSpotsGraph {
                 break;
             case 'frequency_changed':
                 this.currentFrequency = event.data.frequency;
+                // A retune starts a new line in the decoder, labelled with it.
+                if (this.decoder) this.decoder.setFrequency(this.currentFrequency);
                 this.updateViews();
                 // Auto-lookup: if enabled, find matching spot and look it up — but only when
                 // the matched callsign changes (debounce repeated lookups on same spot)

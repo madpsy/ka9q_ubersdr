@@ -12,7 +12,7 @@ const assert = require('assert');
 const {
     FRAME_DECODE, FRAME_STATS, FRAME_ERROR, FRAME_PENDING, QUALITIES, MIN_QUALITIES,
     LINE_GAP_MS, LINE_CHARS, MAX_LINES,
-    decodeFrame, appendDecode, passesQuality, positive, toText, visibleChunks,
+    decodeFrame, appendDecode, formatFreqMHz, passesQuality, positive, toText, visibleChunks,
 } = require('./.build/morse.cjs');
 const { CW_ABBREVIATIONS, wordKind, wordsOf } = require('./.build/morsewords.cjs');
 
@@ -296,6 +296,42 @@ t('a word given in pieces, partly unsure, is one word with its runs', () => {
         { space: ' ' },
         { word: 'TNX', kind: 'abbr', runs: [{ text: 'TNX', conf: 'high' }] },
     ]);
+});
+
+// --- retuning (the CW graph's decoder) ---------------------------------------
+
+t('a retune starts a new line, which keeps the frequency it was read on', () => {
+    const d = (text, group, freq, at = at0) => ({ text, conf: 'high', at, group, freq });
+    let lines = appendDecode([], d('CQ DE G4ABC', 1, 7030000));
+    lines = appendDecode(lines, d(' K', 1, 7030000, at0 + 1000));
+    // Seconds later, well inside the gap that would end a line, but retuned.
+    lines = appendDecode(lines, d(' DL1XYZ', 2, 7031500, at0 + 2000));
+    assert.strictEqual(lines.length, 2);
+    assert.deepStrictEqual(lines.map((l) => l.freq), [7030000, 7031500]);
+    assert.deepStrictEqual(lines.map((l) => l.chunks.map((c) => c.text).join('')), ['CQ DE G4ABC K', ' DL1XYZ']);
+    // The line's frequency is its first text's, whatever comes later in it.
+    lines = appendDecode(lines, d(' TNX', 2, 7099999, at0 + 3000));
+    assert.strictEqual(lines[1].freq, 7031500);
+});
+
+t('decodes without a group join lines as before', () => {
+    let lines = appendDecode([], { text: 'CQ', conf: 'high', at: at0 });
+    lines = appendDecode(lines, { text: ' DE', conf: 'high', at: at0 + 1000 });
+    assert.strictEqual(lines.length, 1);
+    assert.strictEqual(lines[0].freq, null);
+});
+
+t('copied text gives each line\'s frequency after its time, in MHz', () => {
+    let lines = appendDecode([], { text: 'CQ DE G4ABC', conf: 'high', at: at0, group: 1, freq: 7030000 });
+    lines = appendDecode(lines, { text: ' DL1XYZ', conf: 'high', at: at0 + 2000, group: 2, freq: 14025300 });
+    assert.strictEqual(
+        toText(lines, { timestamps: true, frequency: true }),
+        '[12:00:00] 7.0300 MHz CQ DE G4ABC\n[12:00:02] 14.0253 MHz DL1XYZ',
+    );
+    assert.strictEqual(toText(lines, { frequency: true }), '7.0300 MHz CQ DE G4ABC\n14.0253 MHz DL1XYZ');
+    // Not asked for, nothing changes.
+    assert.strictEqual(toText(lines, { timestamps: true }), '[12:00:00] CQ DE G4ABC\n[12:00:02]  DL1XYZ');
+    assert.strictEqual(formatFreqMHz(null), '');
 });
 
 console.log(`\nall ${pass} CW decoder tests passed`);

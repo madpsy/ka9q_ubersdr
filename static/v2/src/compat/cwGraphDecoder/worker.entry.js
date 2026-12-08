@@ -6,11 +6,15 @@
 //
 //   in    { t: 'open', model }          load the module and the model (a URL)
 //         { t: 'audio', x, rate }       mono samples, -1..1, at `rate` Hz
+//         { t: 'flush', epoch }         the receiver was retuned: settle what is
+//                                       being read, then read afresh as `epoch`
 //         { t: 'reset' }                drop what is being read
 //   out   { t: 'ready' }                loaded; audio is read from now
 //         { t: 'error', why }
-//         { t: 'text', runs, pending }  settled runs ({ text, conf, cost }) and
-//                                       what follows them so far
+//         { t: 'text', runs, pending, epoch }
+//                                       settled runs ({ text, conf, cost }) and
+//                                       what follows them so far, from the audio
+//                                       of `epoch` (the last flush's)
 //         { t: 'stats', pitch, speed }  once a second of audio, 0 when not told
 //
 // The text and stats are what the server's cw-decoder gives the morse
@@ -27,6 +31,7 @@ let pending = '';
 let fed = 0;      // seconds of audio read
 let told = 0;     // when stats were last given, in the same
 let loading = null;
+let epoch = 0;
 const signal = new SignalTracker();
 
 function drop() {
@@ -84,7 +89,7 @@ function audio(x, r) {
     if (settled || now !== pending) {
         if (settled || now) signal.read(fed);
         pending = now;
-        self.postMessage({ t: 'text', runs: runsOf(settled, reader.sure()), pending: now });
+        self.postMessage({ t: 'text', runs: runsOf(settled, reader.sure()), pending: now, epoch });
     }
     if (fed - told >= 1) {
         told = fed;
@@ -92,9 +97,27 @@ function audio(x, r) {
     }
 }
 
+// Whatever the reader has of the old frequency is settled and given out under
+// the old epoch, and the reader is emptied, so the new frequency's text starts
+// on a line of its own and is not read together with the old one's audio.
+function flush(next) {
+    if (reader) {
+        const settled = reader.finish();
+        const sure = reader.sure();
+        if (settled || pending) {
+            self.postMessage({ t: 'text', runs: runsOf(settled, sure), pending: '', epoch });
+        }
+        reader.reset();
+        pending = '';
+        signal.reset();
+    }
+    epoch = next;
+}
+
 self.onmessage = (e) => {
     const m = e.data || {};
     if (m.t === 'open') open(m.model);
     else if (m.t === 'audio') audio(m.x, m.rate);
+    else if (m.t === 'flush') flush(m.epoch);
     else if (m.t === 'reset') drop();
 };

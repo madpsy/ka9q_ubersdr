@@ -160,6 +160,11 @@ export const LINE_CHARS = 160;
  *
  * Ids are monotonic per line and per chunk within it, so React has a stable key
  * for something that only ever grows at the end.
+ *
+ * A decode may carry a `group`, and a `freq` (Hz): text of another group never
+ * joins a line, so a decoder that is retuned starts a new line, which keeps
+ * the frequency its first text came with (the CW graph's decoder does this; a
+ * decode without them joins lines as before).
  */
 export function appendDecode(lines, decode, opts = {}) {
     const { gapMs = LINE_GAP_MS, maxChars = LINE_CHARS, cap = MAX_LINES } = opts;
@@ -168,6 +173,8 @@ export function appendDecode(lines, decode, opts = {}) {
 
     const at = Number.isFinite(decode.at) ? decode.at : Date.now();
     const conf = QUALITIES.includes(decode.conf) ? decode.conf : 'poor';
+    const group = decode.group === undefined ? null : decode.group;
+    const freq = Number.isFinite(decode.freq) ? decode.freq : null;
 
     const out = lines.slice();
     let nextId = out.length ? out[out.length - 1].id + 1 : 0;
@@ -177,8 +184,9 @@ export function appendDecode(lines, decode, opts = {}) {
         if (parts[i]) {
             const prev = out.length ? out[out.length - 1] : null;
             let cur;
-            if (!prev || prev.closed || at - prev.last > gapMs || prev.chars >= maxChars) {
-                cur = { id: nextId++, at, last: at, chars: 0, chunks: [], closed: false };
+            if (!prev || prev.closed || at - prev.last > gapMs || prev.chars >= maxChars
+                || (prev.group ?? null) !== group) {
+                cur = { id: nextId++, at, last: at, chars: 0, chunks: [], closed: false, group, freq };
                 out.push(cur);
             } else {
                 // Copy on write: the caller's previous state is a React value
@@ -212,20 +220,28 @@ export function visibleChunks(line, minQuality) {
     return line.chunks.filter((c) => passesQuality(c.conf, minQuality));
 }
 
+/** A frequency in MHz to four places, as the CW graph shows them; '' for none. */
+export function formatFreqMHz(hz) {
+    return Number.isFinite(hz) && hz > 0 ? (hz / 1e6).toFixed(4) : '';
+}
+
 /**
  * The console as plain text, for the clipboard and the saved file.
  *
  * What you see is what you get: the quality filter and the timestamps apply, so
  * a log saved while reading high-confidence copy holds that copy and not the
  * mush underneath it. Lines left empty by the filter are dropped rather than
- * saved as blanks.
+ * saved as blanks. `frequency` adds each line's frequency, in MHz, after the
+ * time, for a console whose lines carry one.
  */
-export function toText(lines, { timestamps = false, minQuality = 'all' } = {}) {
+export function toText(lines, { timestamps = false, minQuality = 'all', frequency = false } = {}) {
     const out = [];
     for (const line of lines || []) {
         const text = visibleChunks(line, minQuality).map((c) => c.text).join('');
         if (!text) continue;
-        out.push(timestamps ? `[${formatTime(line.at)}] ${text}` : text);
+        const mhz = frequency ? formatFreqMHz(line.freq) : '';
+        const head = [timestamps ? `[${formatTime(line.at)}]` : '', mhz ? `${mhz} MHz` : ''].filter(Boolean).join(' ');
+        out.push(head ? `${head} ${mhz ? text.trimStart() : text}` : text);
     }
     return out.join('\n');
 }

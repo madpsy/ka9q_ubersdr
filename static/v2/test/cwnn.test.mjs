@@ -11,7 +11,9 @@
 //     the words' confidence changes, with its costs and buckets; the speed a
 //     median, and the note and speed only while something is being read.
 //   * **The graph's worker decodes**: the built worker, given the receiver's
-//     audio in pieces, settles the text and tells the note and speed.
+//     audio in pieces, settles the text and tells the note and speed; on a
+//     retune it settles what it has under the old epoch and reads the new
+//     frequency afresh.
 //   * **The opener feeds it**: cw_audio_start taps the player, the audio goes
 //     to the graph mono and batched, cw_audio_stop and the window closing
 //     untap it, and a lookup is answered with whether it was taken.
@@ -195,6 +197,29 @@ await t('the graph\'s worker reads the receiver\'s audio as it comes', async () 
         const last = told[told.length - 1];
         assert.ok(Math.abs(last.pitch - 600) < 25, `note ${last.pitch} Hz`);
         assert.ok(Math.abs(last.speed - 20) < 3, `speed ${last.speed} WPM`);
+
+        // A retune: one station, then straight away (nothing after it to
+        // settle it) a flush, then another station. What was being read of
+        // the first is settled under the old epoch, the second is read afresh
+        // under the new one.
+        out.length = 0;
+        const first = keyed('TEST DL1XYZ', { rate, wpm: 20, hz: 600, noise: 0.05 });
+        for (let i = 0; i < first.length; i += block) {
+            self.onmessage({ data: { t: 'audio', x: first.slice(i, i + block), rate } });
+        }
+        self.onmessage({ data: { t: 'flush', epoch: 1 } });
+        const second = keyed('QRZ DE K1ABC', { rate, wpm: 25, hz: 750, noise: 0.05 });
+        const tail = new Float32Array(second.length + rate * 4);
+        tail.set(second);
+        for (let i = 0; i < tail.length; i += block) {
+            self.onmessage({ data: { t: 'audio', x: tail.slice(i, i + block), rate } });
+        }
+        const of = (epoch) => out.filter((m) => m.t === 'text' && m.epoch === epoch)
+            .flatMap((m) => m.runs.map((r) => r.text)).join('').trim();
+        assert.strictEqual(of(0), 'TEST DL1XYZ');
+        assert.strictEqual(of(1), 'QRZ DE K1ABC');
+        const flushed = out.findIndex((m) => m.t === 'text' && m.epoch === 1);
+        assert.ok(out.slice(flushed).every((m) => m.t !== 'text' || m.epoch === 1), 'nothing of the old epoch after the new');
     } finally {
         globalThis.fetch = realFetch;
         delete globalThis.self;

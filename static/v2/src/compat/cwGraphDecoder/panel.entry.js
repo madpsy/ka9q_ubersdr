@@ -22,7 +22,9 @@
 //
 // Exposed as window.CwGraphDecoder.mount(root, opts); see mount below.
 
-import { MIN_QUALITIES, appendDecode, positive, toText, visibleChunks } from '../../extensions/morse/frames.js';
+import {
+    MIN_QUALITIES, appendDecode, formatFreqMHz, positive, toText, visibleChunks,
+} from '../../extensions/morse/frames.js';
 import { CW_ABBREVIATIONS, wordsOf } from '../../extensions/morse/words.js';
 import { formatTime } from '../../extensions/teleprinter.js';
 import { saveFile } from '../../lib/saveFile.js';
@@ -32,6 +34,10 @@ const MODEL_URL = '/v2/cwnn/cw-nn-wide.onnx';
 
 // No audio for this long while running is worth saying.
 const QUIET_MS = 3000;
+
+// A retune counts once the dial has stayed put this long: spinning the dial
+// through a band is one change, not a new line for every step.
+const RETUNE_SETTLE_MS = 400;
 
 // v2's icons (components/icons.jsx), as markup.
 const svg = (body) => `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
@@ -89,7 +95,11 @@ function toggle({ label, title, checked, onchange }) {
  *   uuid()       the session id, for the lookup page
  *   scope()      the receiver tab's lookup scope, for the lookup page
  *
- * Returns { stop(reason) }: stop decoding, saying why if a reason is given.
+ * Returns { stop(reason), setFrequency(hz) }: stop decoding, saying why if a
+ * reason is given; and the receiver's frequency, from the graph's
+ * cw_spots_initial and frequency_changed. A retune settles what is being read
+ * onto the old frequency's line and starts a new line for the new one; each
+ * line shows the frequency it was read on, after its time.
  */
 export function mount(root, opts = {}) {
     const opener = () => {
@@ -115,7 +125,14 @@ export function mount(root, opts = {}) {
         autoScroll: true,
         collapsed: true,
         heardAt: 0,         // when audio last came
+        freq: null,         // the receiver's frequency (Hz), as last told
+        // Text is read in epochs, one per frequency (and per Start): each
+        // epoch's lines carry its frequency, and a new epoch starts a line.
+        epoch: 0,
+        pendingEpoch: 0,    // the epoch the pending text is from
     };
+    const epochFreq = new Map([[0, null]]);
+    let retuneTimer = null;
     let worker = null;
     let drawQueued = false;
     // The console is rebuilt only when what it shows changed: not for the
@@ -213,19 +230,30 @@ export function mount(root, opts = {}) {
         if (!shown.length && !s.pending) {
             nodes.push(el('div', { class: 'empty', text: s.lines.length ? 'Nothing decoded at this quality.' : 'Nothing decoded yet.' }));
         }
+        const pendingNode = (text) => el('span', {
+            class: 'mo__pending', title: 'as the decoder reads it so far: may still change', text,
+        });
+        const freqNode = (hz) => (formatFreqMHz(hz)
+            ? el('span', { class: 'tp__line-at cwd__line-freq', title: 'The frequency it was read on, MHz', text: formatFreqMHz(hz) })
+            : null);
+        // Pending text joins the last line only if it is from the same epoch:
+        // after a retune it starts the new frequency's line.
+        const last = shown.length ? shown[shown.length - 1].line : null;
+        const pendingJoins = !!s.pending && !!last && (last.group ?? 0) === s.pendingEpoch;
         shown.forEach(({ line, chunks }, n) => {
             const text = el('span', { class: 'tp__line-text' }, wordsOf(chunks).map(wordNode));
-            if (n === shown.length - 1 && s.pending) {
-                text.append(el('span', { class: 'mo__pending', title: 'as the decoder reads it so far: may still change', text: s.pending }));
-            }
+            if (n === shown.length - 1 && pendingJoins) text.append(pendingNode(s.pending));
             nodes.push(el('div', { class: 'tp__line' }, [
                 s.timestamps ? el('span', { class: 'tp__line-at', text: formatTime(line.at) }) : null,
+                freqNode(line.freq),
                 text,
             ]));
         });
-        if (!shown.length && s.pending) {
+        if (s.pending && !pendingJoins) {
             nodes.push(el('div', { class: 'tp__line' }, [
-                el('span', { class: 'tp__line-text' }, [el('span', { class: 'mo__pending', text: s.pending.trimStart() })]),
+                s.timestamps ? el('span', { class: 'tp__line-at', text: formatTime(Date.now()) }) : null,
+                freqNode(epochFreq.get(s.pendingEpoch)),
+                el('span', { class: 'tp__line-text' }, [pendingNode(s.pending.trimStart())]),
             ]));
         }
         consoleBox.replaceChildren(...nodes);
@@ -335,7 +363,7 @@ export function mount(root, opts = {}) {
     }
 
     function visibleText() {
-        return toText(s.lines, { timestamps: s.timestamps, minQuality: s.minQuality });
+        return toText(s.lines, { timestamps: s.timestamps, minQuality: s.minQuality, frequency: true });
     }
 
     // ── decoding ────────────────────────────────────────────────────────────
@@ -354,6 +382,7 @@ export function mount(root, opts = {}) {
         worker.onerror = (e) => fail(`The decoder failed to load${e && e.message ? `: ${e.message}` : ''}`);
         s.loading = true;
         worker.postMessage({ t: 'open', model: MODEL_URL });
+        worker.postMessage({ t: 'flush', epoch: s.epoch });
         return worker;
     }
 
@@ -367,14 +396,17 @@ export function mount(root, opts = {}) {
         } else if (m.t === 'text') {
             if (!s.decoding) return;
             const at = Date.now();
+            const group = Number.isFinite(m.epoch) ? m.epoch : 0;
+            const freq = epochFreq.get(group);
             let lines = s.lines;
             let last = null;
             for (const r of m.runs || []) {
-                lines = appendDecode(lines, { text: r.text, conf: r.conf, at });
+                lines = appendDecode(lines, { text: r.text, conf: r.conf, at, group, freq });
                 last = r;
             }
             s.lines = lines;
             s.pending = m.pending || '';
+            s.pendingEpoch = group;
             if (last) s.stats = { ...s.stats, conf: last.conf, cost: last.cost };
             consoleDirty = true;
         } else if (m.t === 'stats') {
@@ -408,6 +440,7 @@ export function mount(root, opts = {}) {
             return;
         }
         if (!ensureWorker()) return;
+        newEpoch();   // a new Start starts a new line
         s.decoding = true;
         s.heardAt = Date.now();
         post({ type: 'cw_audio_start' });
@@ -419,6 +452,30 @@ export function mount(root, opts = {}) {
         if (s.decoding) halt();
         if (reason) s.fault = reason;
         redraw();   // the pending text has gone
+    }
+
+    // The text from here on is a new epoch: on the frequency now set.
+    function newEpoch() {
+        s.epoch += 1;
+        epochFreq.set(s.epoch, s.freq);
+        // Lines keep their own frequency; the map is only for text in flight.
+        for (const k of epochFreq.keys()) if (k < s.epoch - 20) epochFreq.delete(k);
+        if (worker) worker.postMessage({ t: 'flush', epoch: s.epoch });
+    }
+
+    function setFrequency(hz) {
+        if (!(Number.isFinite(hz) && hz > 0)) return;
+        if (s.freq == null) {
+            // The first we hear of it: what is being read is on it.
+            s.freq = hz;
+            epochFreq.set(s.epoch, hz);
+            return;
+        }
+        s.freq = hz;
+        clearTimeout(retuneTimer);
+        retuneTimer = setTimeout(() => {
+            if (s.freq !== epochFreq.get(s.epoch)) newEpoch();
+        }, RETUNE_SETTLE_MS);
     }
 
     function onAudio(samples, rate) {
@@ -502,7 +559,7 @@ export function mount(root, opts = {}) {
     });
 
     draw();
-    return { stop };
+    return { stop, setFrequency };
 }
 
 window.CwGraphDecoder = { mount };

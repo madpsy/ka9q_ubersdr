@@ -641,6 +641,7 @@ body {
 .cwd .tp__line { display: flex; gap: 8px; }
 .cwd .tp__line-at { flex: none; color: var(--text-faint); font-variant-numeric: tabular-nums; user-select: none; }
 .cwd .tp__line-text { white-space: pre-wrap; word-break: break-word; color: var(--text); }
+.cwd .cwd__line-freq { color: var(--text-dim); }
 .cwd .tp__foot { gap: 10px; padding-top: 1px; }
 
 /* ── v2: the CW copy ── */

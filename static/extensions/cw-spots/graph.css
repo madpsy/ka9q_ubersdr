@@ -238,6 +238,24 @@ body {
     max-height: 100%;
 }
 
+/* The waterfall view's canvas fills the same box as the chart's (inside the
+   wrapper's 15px padding). graph-waterfall.js sizes its drawing buffer to it. */
+.chart-wrapper #waterfallCanvas {
+    position: absolute;
+    left: 15px;
+    top: 15px;
+    width: calc(100% - 30px);
+    height: calc(100% - 30px);
+    max-height: none;
+    cursor: crosshair;
+}
+
+/* A toggle that does not apply right now (the Waterfall, on All Bands) */
+.control-group label.disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
 /* Map view — mirrors .chart-wrapper so switching views doesn't reflow the page */
 .map-wrapper {
     flex: 1;

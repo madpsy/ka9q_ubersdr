@@ -6,7 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>CW Spots Graph</title>
     <link rel="stylesheet" href="/leaflet.css">
-    <link rel="stylesheet" href="graph.css?v=7">
+    <link rel="stylesheet" href="graph.css?v=8">
     <script src="/leaflet.js"></script>
     <script src="/chart.umd.min.js"></script>
     <script src="/chartjs-adapter-date-fns.bundle.min.js"></script>
@@ -102,6 +102,13 @@
             </div>
 
             <div class="control-group">
+                <label class="disabled" title="Choose a band to show its waterfall">
+                    <input type="checkbox" id="waterfall-checkbox" disabled>
+                    Waterfall
+                </label>
+            </div>
+
+            <div class="control-group">
                 <label>
                     <input type="checkbox" id="hover-tune-checkbox" checked>
                     Hover Tune
@@ -133,6 +140,7 @@
         
         <div class="chart-wrapper" id="chart-wrapper">
             <canvas id="spotsChart"></canvas>
+            <canvas id="waterfallCanvas" style="display: none;"></canvas>
         </div>
 
         <div class="map-wrapper" id="map-wrapper" style="display: none;">
@@ -205,6 +213,7 @@
         </div>
     </div>
     
-    <script src="graph.js?v=11"></script>
+    <script src="graph-waterfall.js?v=1"></script>
+    <script src="graph.js?v=12"></script>
 </body>
 </html>

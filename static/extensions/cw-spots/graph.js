@@ -107,80 +107,99 @@ function cwRunnerPadding(on) {
     return { right: on ? CW_RUNNER_COL_W + CW_RUNNER_LABEL_ROOM : 0, top: on ? CW_RUNNER_HEAD_H : 0 };
 }
 
+// The column, drawn on any canvas: the Chart.js view's (cwGraphRunners below)
+// and the waterfall view's (graph-waterfall.js). `yOf` turns a frequency in Hz
+// into a y on that canvas; `area` is the plot's top and bottom; `x0` is where
+// the column starts. Returns the boxes it drew, for hit-testing — the leader is
+// part of each, since it points at the frequency.
+function cwGraphDrawRunners(ctx, { list, yOf, area, x0, headY, activeSpot, tuned, font }) {
+    const boxes = [];
+    if (!list || !list.length) return boxes;
+
+    const top = area.top + CW_RUNNER_ROW_H / 2;
+    const bottom = area.bottom - CW_RUNNER_ROW_H / 2;
+    const capacity = Math.max(0, Math.floor((bottom - top) / CW_RUNNER_ROW_H) + 1);
+    // Newest first, so a cut keeps who has been heard most recently.
+    const rows = list.slice(0, capacity)
+        .map(spot => ({ spot, target: yOf(spot.frequency) }))
+        .filter(r => Number.isFinite(r.target) && r.target >= area.top - 1 && r.target <= area.bottom + 1)
+        .sort((a, b) => a.target - b.target);
+
+    ctx.save();
+    ctx.font = font;
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#888';
+    ctx.fillText('Runners', x0, headY);
+    if (!rows.length) {
+        ctx.restore();
+        return boxes;
+    }
+
+    // Each name as near its frequency as the ones above allow, then the
+    // stack pulled back up where it ran off the bottom.
+    let prev = -Infinity;
+    for (const r of rows) {
+        r.y = Math.max(r.target, top, prev + CW_RUNNER_ROW_H);
+        prev = r.y;
+    }
+    let next = Infinity;
+    for (let i = rows.length - 1; i >= 0; i--) {
+        rows[i].y = Math.min(rows[i].y, bottom, next - CW_RUNNER_ROW_H);
+        next = rows[i].y;
+    }
+
+    const textX = x0 + CW_RUNNER_LEADER + 4;
+    for (const r of rows) {
+        const text = cwGraphIso2ToFlag(r.spot.country_code) + (r.spot.dx_call || '?');
+        const w = ctx.measureText(text).width;
+        // The leader: a tick at the frequency, then to the name.
+        ctx.strokeStyle = '#777';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x0, r.target);
+        ctx.lineTo(x0 + 4, r.target);
+        ctx.lineTo(x0 + CW_RUNNER_LEADER, r.y);
+        ctx.stroke();
+        const bx = textX - 3, by = r.y - CW_RUNNER_ROW_H / 2 + 0.5, bw = w + 6, bh = CW_RUNNER_ROW_H - 1;
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
+        ctx.fillRect(bx, by, bw, bh);
+        if (r.spot === activeSpot) {
+            ctx.strokeStyle = '#fff';
+            ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
+        }
+        const isTuned = tuned != null && Math.abs(r.spot.frequency - tuned) <= CW_RUNNER_TUNED_HZ;
+        ctx.fillStyle = isTuned ? '#00e676' : '#ffffff';
+        ctx.fillText(text, textX, r.y);
+        boxes.push({ x: x0, y: by, w: bx + bw - x0, h: bh, spot: r.spot });
+    }
+    ctx.restore();
+    return boxes;
+}
+
 const cwGraphRunners = {
     id: 'cwGraphRunners',
     afterDraw(chart) {
         const state = chart.$cwRunners;
         chart.$cwRunnerBoxes = [];
-        if (!state || !state.list || !state.list.length) return;
+        if (!state || !state.list) return;
         const yScale = chart.scales.y;
         const area = chart.chartArea;
         if (!yScale || !area) return;
-
-        const top = area.top + CW_RUNNER_ROW_H / 2;
-        const bottom = area.bottom - CW_RUNNER_ROW_H / 2;
-        const capacity = Math.max(0, Math.floor((bottom - top) / CW_RUNNER_ROW_H) + 1);
-        // Newest first, so a cut keeps who has been heard most recently.
-        const rows = state.list.slice(0, capacity)
-            .map(spot => ({ spot, target: yScale.getPixelForValue(spot.frequency / 1e6) }))
-            .filter(r => Number.isFinite(r.target) && r.target >= area.top - 1 && r.target <= area.bottom + 1)
-            .sort((a, b) => a.target - b.target);
-        if (!rows.length) return;
-
-        // Each name as near its frequency as the ones above allow, then the
-        // stack pulled back up where it ran off the bottom.
-        let prev = -Infinity;
-        for (const r of rows) {
-            r.y = Math.max(r.target, top, prev + CW_RUNNER_ROW_H);
-            prev = r.y;
-        }
-        let next = Infinity;
-        for (let i = rows.length - 1; i >= 0; i--) {
-            rows[i].y = Math.min(rows[i].y, bottom, next - CW_RUNNER_ROW_H);
-            next = rows[i].y;
-        }
-
-        const ctx = chart.ctx;
-        const x0 = chart.width - CW_RUNNER_COL_W + 4;
-        const textX = x0 + CW_RUNNER_LEADER + 4;
-        const font = Chart.helpers.toFont({ size: 10, family: Chart.defaults.font.family });
-        const active = new Set(chart.getActiveElements().map(a => {
+        const active = chart.getActiveElements().map(a => {
             const p = chart.data.datasets[a.datasetIndex] && chart.data.datasets[a.datasetIndex].data[a.index];
             return p && p.spot;
-        }));
-        const tuned = state.currentFrequency;
-
-        ctx.save();
-        ctx.font = font.string;
-        ctx.textBaseline = 'middle';
-        ctx.textAlign = 'left';
-        ctx.fillStyle = '#888';
-        ctx.fillText('Runners', x0, CW_RUNNER_HEAD_H / 2);
-        for (const r of rows) {
-            const text = cwGraphIso2ToFlag(r.spot.country_code) + (r.spot.dx_call || '?');
-            const w = ctx.measureText(text).width;
-            // The leader: a tick at the frequency, then to the name.
-            ctx.strokeStyle = '#777';
-            ctx.lineWidth = 1;
-            ctx.beginPath();
-            ctx.moveTo(x0, r.target);
-            ctx.lineTo(x0 + 4, r.target);
-            ctx.lineTo(x0 + CW_RUNNER_LEADER, r.y);
-            ctx.stroke();
-            const bx = textX - 3, by = r.y - CW_RUNNER_ROW_H / 2 + 0.5, bw = w + 6, bh = CW_RUNNER_ROW_H - 1;
-            ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
-            ctx.fillRect(bx, by, bw, bh);
-            if (active.has(r.spot)) {
-                ctx.strokeStyle = '#fff';
-                ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
-            }
-            const isTuned = tuned != null && Math.abs(r.spot.frequency - tuned) <= CW_RUNNER_TUNED_HZ;
-            ctx.fillStyle = isTuned ? '#00e676' : '#ffffff';
-            ctx.fillText(text, textX, r.y);
-            // The leader is part of the target: it points at the frequency.
-            chart.$cwRunnerBoxes.push({ x: x0, y: by, w: bx + bw - x0, h: bh, spot: r.spot });
-        }
-        ctx.restore();
+        })[0];
+        chart.$cwRunnerBoxes = cwGraphDrawRunners(chart.ctx, {
+            list: state.list,
+            yOf: hz => yScale.getPixelForValue(hz / 1e6),
+            area,
+            x0: chart.width - CW_RUNNER_COL_W + 4,
+            headY: CW_RUNNER_HEAD_H / 2,
+            activeSpot: active,
+            tuned: state.currentFrequency,
+            font: Chart.helpers.toFont({ size: 10, family: Chart.defaults.font.family }).string,
+        });
     },
 };
 
@@ -221,6 +240,30 @@ function cwGraphIsCW(spot) {
     return !words.includes('RTTY') && !words.includes('JTTY');
 }
 
+// A spot's SNR colour: the dots, the tooltip border, the map markers.
+function cwGraphSnrColour(snr) {
+    if (snr > 26) return '#28a745';
+    if (snr >= 13) return '#ffc107';
+    if (snr >= 6) return '#ff8c00';
+    return '#dc3545';
+}
+
+// What a spot's tooltip says, in both views.
+function cwGraphTooltipTitle(spot) {
+    return cwGraphIso2ToFlag(spot.country_code) + (spot.dx_call || 'Unknown');
+}
+
+function cwGraphTooltipLines(spot) {
+    const lines = [];
+    lines.push(`Freq: ${(spot.frequency / 1e6).toFixed(4)} MHz`);
+    lines.push(`Band: ${spot.band || 'Unknown'}`);
+    lines.push(`SNR: ${spot.snr} dB`);
+    lines.push(`WPM: ${spot.wpm || 'N/A'}`);
+    if (spot.country) lines.push(`Country: ${spot.country}`);
+    if (spot.distance_km) lines.push(`Distance: ${Math.round(spot.distance_km)} km`);
+    return lines;
+}
+
 // 'CQ', 'DE', or '' for anything else (heard in a QSO, beacon, NCDXF).
 function cwGraphSpotClass(spot) {
     const first = String((spot && spot.comment) || '').trim().split(/\s+/)[0].toUpperCase();
@@ -245,6 +288,13 @@ class CWSpotsGraph {
         this.lastSpotTime = null;
         this.showLabels = true; // Show callsign labels by default
         this.showRunners = true; // The Runners column, on by default
+        // The waterfall view (graph-waterfall.js): off by default, and only
+        // offered when one band is selected and the receiver has a spectrum
+        // for it. wfBands is that list, from /api/noisefloor/config.
+        this.waterfallOn = false;
+        this.waterfallView = null;
+        this.wfBands = null;
+        this.wfReason = '';
         this.hoverTune = true; // Tune when hovering over spots
         this.autoTune = false; // Auto-tune to new spots
         this.autoLookup = false; // Update lookup popup on click and frequency change
@@ -301,6 +351,15 @@ class CWSpotsGraph {
 
         // Initialize chart
         this.initChart();
+
+        // The waterfall view, and which bands it can show
+        this.waterfallView = new CwWaterfallView(this, document.getElementById('waterfallCanvas'));
+        this.updateWaterfallAvailability();
+        cwWfLoadBands().then(({ bands, reason }) => {
+            this.wfBands = bands;
+            this.wfReason = reason;
+            this.updateViews();
+        });
 
         // Request initial data from parent
         this.requestInitialData();
@@ -587,6 +646,14 @@ class CWSpotsGraph {
             this.updateViews();
         });
 
+        // Waterfall view
+        document.getElementById('waterfall-checkbox').addEventListener('change', (e) => {
+            this.waterfallOn = e.target.checked;
+            this._lastHoverFrequency = null;
+            if (this.waterfallOn && this.waterfallView) this.waterfallView.retry();
+            this.updateViews();
+        });
+
         // Hover-tune checkbox
         document.getElementById('hover-tune-checkbox').addEventListener('change', (e) => {
             this.hoverTune = e.target.checked;
@@ -635,6 +702,14 @@ class CWSpotsGraph {
         // (Firefox remembers form state across refreshes)
         const runnersCheckbox = document.getElementById('runners-checkbox');
         if (runnersCheckbox) this.showRunners = runnersCheckbox.checked;
+        // The waterfall always starts off, whatever the browser restored: it
+        // opens a stream, and whether it is offered at all is not known yet.
+        const waterfallCheckbox = document.getElementById('waterfall-checkbox');
+        if (waterfallCheckbox) {
+            waterfallCheckbox.checked = false;
+            waterfallCheckbox.disabled = true;
+        }
+        this.waterfallOn = false;
         const showLabelsCheckbox = document.getElementById('show-labels-checkbox');
         if (showLabelsCheckbox) {
             this.showLabels = showLabelsCheckbox.checked;
@@ -706,34 +781,13 @@ class CWSpotsGraph {
                         borderColor: (context) => {
                             const items = context.tooltipItems;
                             if (items && items.length > 0) {
-                                const spot = items[0].raw.spot;
-                                if (spot.snr > 26)  return '#28a745';
-                                if (spot.snr >= 13) return '#ffc107';
-                                if (spot.snr >= 6)  return '#ff8c00';
-                                return '#dc3545';
+                                return cwGraphSnrColour(items[0].raw.spot.snr);
                             }
                             return '#4CAF50';
                         },
                         callbacks: {
-                            title: (items) => {
-                                if (items.length > 0) {
-                                    const spot = items[0].raw.spot;
-                                    const flag = cwGraphIso2ToFlag(spot.country_code);
-                                    return flag + (spot.dx_call || 'Unknown');
-                                }
-                                return '';
-                            },
-                            label: (item) => {
-                                const spot = item.raw.spot;
-                                const lines = [];
-                                lines.push(`Freq: ${(spot.frequency / 1e6).toFixed(4)} MHz`);
-                                lines.push(`Band: ${spot.band || 'Unknown'}`);
-                                lines.push(`SNR: ${spot.snr} dB`);
-                                lines.push(`WPM: ${spot.wpm || 'N/A'}`);
-                                if (spot.country) lines.push(`Country: ${spot.country}`);
-                                if (spot.distance_km) lines.push(`Distance: ${Math.round(spot.distance_km)} km`);
-                                return lines;
-                            }
+                            title: (items) => items.length > 0 ? cwGraphTooltipTitle(items[0].raw.spot) : '',
+                            label: (item) => cwGraphTooltipLines(item.raw.spot)
                         }
                     },
                     datalabels: {
@@ -931,12 +985,62 @@ class CWSpotsGraph {
     // changed". Both views are driven from one getFilteredSpots() call so the map
     // can never drift from the chart — spots appear and age out identically.
     updateViews() {
-        const filtered = this.getFilteredSpots();
+        this.updateWaterfallAvailability();
         if (this.view === 'map') {
-            this.updateMap(filtered);
+            this.updateMap(this.getFilteredSpots());
+        } else if (this.waterfallActive()) {
+            this.waterfallView.render();
         } else {
-            this.updateChart(filtered);
+            this.updateChart(this.getFilteredSpots());
         }
+    }
+
+    // ── Waterfall view ────────────────────────────────────────────────────────
+
+    // The receiver's spectrum for the selected band, or null: none for All
+    // Bands, nor for a band it does not monitor.
+    waterfallBand() {
+        if (!this.wfBands || !this.bandFilter || this.bandFilter === 'all') return null;
+        return this.wfBands.get(String(this.bandFilter).toLowerCase()) || null;
+    }
+
+    waterfallActive() {
+        return this.waterfallOn && !!this.waterfallBand();
+    }
+
+    // Offers the toggle only where there is something to show, turns the view
+    // off when the band changes to one without (All Bands included), follows
+    // the band while it is on, and shows whichever canvas is in use. Called
+    // from updateViews, which every band, filter and data change goes through.
+    updateWaterfallAvailability() {
+        const checkbox = document.getElementById('waterfall-checkbox');
+        const band = this.waterfallBand();
+        if (checkbox) {
+            checkbox.disabled = !band;
+            const label = checkbox.closest('label');
+            if (label) {
+                label.title = band
+                    ? `The ${band.name} band's spectrum behind the spots, from when it was turned on`
+                    : !this.wfBands ? 'Checking for band spectrum…'
+                    : this.wfReason ? this.wfReason
+                    : this.bandFilter === 'all' ? 'Choose a band to show its waterfall'
+                    : `This receiver has no band spectrum for ${this.bandFilter}`;
+                label.classList.toggle('disabled', !band);
+            }
+            if (!band && checkbox.checked) checkbox.checked = false;
+        }
+        if (!band) this.waterfallOn = false;
+
+        const active = this.waterfallActive();
+        if (this.waterfallView) {
+            if (active) this.waterfallView.setBand(band);
+            else if (!band) this.waterfallView.dropBand();
+            else this.waterfallView.stopStream();
+        }
+        const chartCanvas = document.getElementById('spotsChart');
+        const wfCanvas = document.getElementById('waterfallCanvas');
+        if (chartCanvas) chartCanvas.style.display = active ? 'none' : '';
+        if (wfCanvas) wfCanvas.style.display = active ? '' : 'none';
     }
 
     // Collapse the filtered spots to one entry per station, keeping the most
@@ -1209,10 +1313,7 @@ class CWSpotsGraph {
     }
 
     snrColour(snr) {
-        if (snr > 26) return '#28a745';
-        if (snr >= 13) return '#ffc107';
-        if (snr >= 6) return '#ff8c00';
-        return '#dc3545';
+        return cwGraphSnrColour(snr);
     }
 
     // ──────────────────────────────────────────────────────────────────────────
@@ -1694,6 +1795,10 @@ setInterval(() => {
         // drop off exactly when the age filter says they should.
         if (window.cwSpotsGraph.view === 'map') {
             window.cwSpotsGraph.updateViews();
+        } else if (window.cwSpotsGraph.waterfallActive()) {
+            // The waterfall's time axis is a window ending now: it scrolls,
+            // and spots leave it as they age out.
+            window.cwSpotsGraph.waterfallView.render();
         }
     }
 }, 1000);

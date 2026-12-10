@@ -413,8 +413,8 @@ details.api-ref td:first-child{white-space:nowrap;opacity:.85}
       <tr><td><code>GET /api/spectrogram/meta/latest</code></td><td>302 &rarr; metadata for the most recent complete day</td></tr>
       <tr><td><code>GET /api/spectrogram/list</code></td><td>JSON list of available dates (newest first)</td></tr>
       <tr><td><code>GET /api/spectrogram/rowspectrum?row=N</code></td><td>Full spectrum (all bins, dBFS) for row N of today's data</td></tr>
-      <tr><td><code>&amp;date=YYYY-MM-DD</code></td><td>Row spectrum for a past date</td></tr>
-      <tr><td><code>&amp;rolling=1</code></td><td>Row spectrum from the rolling 24-hour window</td></tr>
+      <tr><td><code>GET /api/spectrogram/rowspectrum?row=N&amp;date=YYYY-MM-DD</code></td><td>Row spectrum for a past date</td></tr>
+      <tr><td><code>GET /api/spectrogram/rowspectrum?row=N&amp;rolling=1</code></td><td>Row spectrum from the rolling 24-hour window</td></tr>
     </table>
   </details>
 </div>
@@ -544,8 +544,8 @@ details.api-ref td:first-child{white-space:nowrap;opacity:.85}
       <summary>API endpoint</summary>
       <table>
         <tr><td><code>GET /api/spectrogram/timeslice?freq_hz=7100000&amp;bandwidth_hz=3000</code></td><td>Signal level at 7.1 MHz ± 1.5 kHz over today</td></tr>
-        <tr><td><code>&amp;date=YYYY-MM-DD</code></td><td>Specific date</td></tr>
-        <tr><td><code>&amp;rolling=1</code></td><td>Rolling 24-hour window</td></tr>
+        <tr><td><code>GET /api/spectrogram/timeslice?freq_hz=7100000&amp;bandwidth_hz=3000&amp;date=YYYY-MM-DD</code></td><td>Same, for a specific date</td></tr>
+        <tr><td><code>GET /api/spectrogram/timeslice?freq_hz=7100000&amp;bandwidth_hz=3000&amp;rolling=1</code></td><td>Same, over the rolling 24-hour window</td></tr>
       </table>
     </details>
   </div>

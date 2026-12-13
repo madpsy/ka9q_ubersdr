@@ -32,9 +32,18 @@ import java.util.Locale;
  * storage that survives the process dying, and the chooser's settings can save
  * the lot into Downloads (see {@link #report}).
  *
- * <p>Two files of at most {@link #MAX_BYTES} each: when the current one is full
- * it becomes the old one, and the old one is dropped. A log that grows without
- * bound on a phone is its own bug report.
+ * <p>One log per session, and only the last three: this one ({@code app.log})
+ * and the two before it ({@code app.1.log}, {@code app.2.log}). Each launch
+ * shifts them along and drops the oldest, so nothing further back is ever kept.
+ * Earlier sessions are kept at all because of how the download is used: after a
+ * crash, the operator opens the app again to press the button, and the crash is
+ * in a session that has ended. Two back rather than one because Android often
+ * restarts an app that crashed by itself, straight away, which is a session of
+ * its own between the crash and the operator coming back.
+ *
+ * <p>A session is also capped at {@link #MAX_BYTES}. One that reaches it — a
+ * page logging an error in a loop — loses its oldest half rather than its
+ * newest lines, because the end is where the failure is.
  *
  * <p>What goes in is what explains a failure and nothing else: which receiver
  * was opened (host and port, never a password), the page's own warnings and
@@ -44,7 +53,8 @@ import java.util.Locale;
 final class AppLog {
 
     private static final String TAG = "UberSDR";
-    private static final long MAX_BYTES = 256 * 1024;
+    /** The most one session's log may hold. */
+    private static final int MAX_BYTES = 256 * 1024;
     /** The most of logcat a report carries — its newest lines. */
     private static final int LOGCAT_LINES = 5000;
     /** A page message longer than this is cut: one error, not a dump. */
@@ -69,6 +79,12 @@ final class AppLog {
             if (!dir.isDirectory() && !dir.mkdirs()) {
                 Log.w(TAG, "could not create the log directory");
             }
+            // A new session: each kept one moves back a place, and the oldest
+            // goes.
+            File oldest = new File(dir, "app.2.log");
+            if (oldest.exists() && !oldest.delete()) Log.w(TAG, "could not drop the oldest log");
+            shift(new File(dir, "app.1.log"), oldest);
+            shift(new File(dir, "app.log"), new File(dir, "app.1.log"));
             installCrashHandler();
         }
         i("app started: " + describeApp(context));
@@ -130,11 +146,7 @@ final class AppLog {
         synchronized (LOCK) {
             if (dir == null) return;
             File current = new File(dir, "app.log");
-            if (current.length() > MAX_BYTES) {
-                File old = new File(dir, "app.1.log");
-                if (old.exists() && !old.delete()) Log.w(TAG, "could not drop the old log");
-                if (!current.renameTo(old)) Log.w(TAG, "could not roll the log");
-            }
+            if (current.length() > MAX_BYTES) keepNewestHalf(current);
             try (Writer out = new OutputStreamWriter(new FileOutputStream(current, true), StandardCharsets.UTF_8)) {
                 out.write(stamp(new Date()));
                 out.write(' ');
@@ -148,14 +160,47 @@ final class AppLog {
         }
     }
 
+    private static void shift(File from, File to) {
+        if (from.exists() && !from.renameTo(to)) Log.w(TAG, "could not keep " + from.getName());
+    }
+
+    /**
+     * Cut a session's log that has reached the cap down to its newest half,
+     * from the start of a line, and say so at the top. Rare — a whole session
+     * of ordinary use is a few kilobytes — so it is simple rather than quick.
+     */
+    private static void keepNewestHalf(File file) {
+        try {
+            byte[] all;
+            try (InputStream in = new FileInputStream(file)) {
+                java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+                byte[] chunk = new byte[16 * 1024];
+                int n;
+                while ((n = in.read(chunk)) > 0) buf.write(chunk, 0, n);
+                all = buf.toByteArray();
+            }
+            int from = all.length - MAX_BYTES / 2;
+            if (from <= 0) return;
+            while (from < all.length && all[from - 1] != '\n') from++;
+            try (FileOutputStream out = new FileOutputStream(file, false)) {
+                out.write(("(the start of this session was cut: it passed " + (MAX_BYTES / 1024)
+                        + " KB)\n").getBytes(StandardCharsets.UTF_8));
+                out.write(all, from, all.length - from);
+            }
+        } catch (IOException e) {
+            Log.w(TAG, "could not trim the app log", e);
+        }
+    }
+
     /** The name a saved report goes by, unique to the second. */
     static String fileName() {
         return "ubersdr-log-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date()) + ".txt";
     }
 
     /**
-     * Everything there is to send: what this is running on, this app's own
-     * log, and this app's lines in the system log.
+     * Everything there is to send: what this is running on, the logs of this
+     * session and the two before it, and this app's recent lines in the system
+     * log.
      *
      * <p>The system log is read with plain {@code logcat -d}, which needs no
      * permission: an app sees its own lines and nobody else's. It is the part
@@ -170,15 +215,18 @@ final class AppLog {
         sb.append("UberSDR log, saved ").append(stamp(new Date())).append('\n');
         sb.append(describeApp(context)).append("\n\n");
 
-        sb.append("=== app log ===\n");
         synchronized (LOCK) {
             if (dir != null) {
-                appendFile(sb, new File(dir, "app.1.log"));
+                sb.append("=== two sessions ago ===\n");
+                if (!appendFile(sb, new File(dir, "app.2.log"))) sb.append("(none)\n");
+                sb.append("\n=== previous session ===\n");
+                if (!appendFile(sb, new File(dir, "app.1.log"))) sb.append("(none)\n");
+                sb.append("\n=== this session ===\n");
                 appendFile(sb, new File(dir, "app.log"));
             }
         }
 
-        sb.append("\n=== system log (this app's lines) ===\n");
+        sb.append("\n=== system log (this app's recent lines) ===\n");
         appendLogcat(sb);
         return sb.toString();
     }
@@ -203,8 +251,9 @@ final class AppLog {
         return sb.toString();
     }
 
-    private static void appendFile(StringBuilder sb, File file) {
-        if (!file.exists()) return;
+    /** @return whether there was a file to append. */
+    private static boolean appendFile(StringBuilder sb, File file) {
+        if (!file.exists()) return false;
         try (InputStream in = new FileInputStream(file)) {
             byte[] buf = new byte[16 * 1024];
             java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
@@ -214,6 +263,7 @@ final class AppLog {
         } catch (IOException e) {
             sb.append("(could not read ").append(file.getName()).append(": ").append(e).append(")\n");
         }
+        return true;
     }
 
     private static void appendLogcat(StringBuilder sb) {

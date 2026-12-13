@@ -1,4 +1,21 @@
-# Latest Stable - 0.1.69
+# Latest Stable - 0.1.70
+
+## Version 0.1.70 - 13th December 2026
+
+### New Features
+- Added **Hermes-Lite 2 Support** which lets a Hermes-Lite 2 be the front end instead of an RX888 (0-36 MHz over Ethernet) - install with install-hub.sh --hl2=INTERFACE, which sets up the network port and flashes the required gateware if needed
+- Added **ELAD TM-2 Support** for the ELAD TM-2 (formerly Woodbox TMate 2) tuning console - the knobs and keys control the receiver and the LCD shows frequency, mode, S-meter and step - in the SDR Control panel (v2 UI and desktop client)
+- Added **HamNoise Noise Reduction** which runs in the browser with Voice and CW models (Auto picks one for the mode) and is now the default client NR engine - in the Noise panel (v2 UI)
+- Added **Signal Panel Meters** where each meter can show S-meter, SNR or dBFS (click the numbers to step through), the SNR meter has peak hold and goes to 60 dB, and a 10 second chart shows the mean, lowest and highest readings (v2 UI)
+- Added **CW Graph Waterfall** which shows the band's spectrum behind the spots, with a Runners column naming the latest CQ on each frequency and probable unspotted CW signals listed as Unknown - from the Graph button on the CW tab of the Spots panel
+
+### Bug Fixes
+- Fixed **KiwiSDR Emulation Passbands** so each mode (AMN, AMW, USN, CWN and so on) uses the same filter as a real KiwiSDR, including the low pass after AM detection that makes AMN sound narrow
+- Fixed **KiwiSDR Emulation Above 30 MHz** where audio could be tuned past 30 MHz with no waterfall to match - it is now held at 30 MHz
+- Fixed **Duplicate CW Spots** which appeared twice when both the skimmer feed and the CW skimmer telnet connection were on - with the feed on, it is now the only source
+- Fixed **Clock Calibration** in the admin page, which now also handles the Hermes-Lite 2's 38.4 MHz reference
+- Fixed **Waterfall Time Marks** which could land in the wrong place after a timeshift replay or going back to live
+- Fixed **IF Power Warning** which flagged a front end as critical at -10 dBFS - now -6 dBFS, so a hot but healthy front end (as the HL2 runs) is not flagged
 
 ## Version 0.1.69 - 18th November 2026
 

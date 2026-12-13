@@ -152,6 +152,10 @@ public class ReceiverActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // Here as well as in the chooser: after a crash the system can restore
+        // the task straight into this Activity, in a process the chooser has
+        // not run in yet.
+        AppLog.init(this);
         current = new java.lang.ref.WeakReference<>(this);
 
         // Started now because the engine takes a moment to come up, and the
@@ -181,6 +185,8 @@ public class ReceiverActivity extends Activity {
         prefs = new Prefs(this, intent.getStringExtra(EXTRA_PREFS_SCOPE), instanceId);
         if (intent.getStringExtra(EXTRA_LABEL) != null) label = intent.getStringExtra(EXTRA_LABEL);
         setTitle(label);
+        AppLog.i("receiver opened: " + label + " (" + upstream + ")"
+                + (savedInstanceState != null ? ", restored by the system" : ""));
 
         web = new WebView(this);
         web.setLayoutParams(new ViewGroup.LayoutParams(
@@ -281,6 +287,47 @@ public class ReceiverActivity extends Activity {
                 // again itself if it is set to.
                 if (dial != null) dial.close();
             }
+
+            // The rest of this client is for the saved log (AppLog) and
+            // changes nothing about what the WebView does.
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                AppLog.i("page loaded: " + url);
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request,
+                                        android.webkit.WebResourceError error) {
+                super.onReceivedError(view, request, error);
+                if (!request.isForMainFrame()) return;
+                AppLog.w("page failed to load: " + request.getUrl() + ": "
+                        + error.getErrorCode() + " " + error.getDescription());
+            }
+
+            @Override
+            public void onReceivedHttpError(WebView view, WebResourceRequest request,
+                                            android.webkit.WebResourceResponse response) {
+                super.onReceivedHttpError(view, request, response);
+                if (!request.isForMainFrame()) return;
+                AppLog.w("page answered HTTP " + response.getStatusCode() + ": " + request.getUrl());
+            }
+
+            /**
+             * The WebView's renderer process died — crashed, or killed by the
+             * system for memory. Returning false keeps the platform's own
+             * answer, which is to end this app's process as well; this only
+             * gets the reason into the log before that happens.
+             */
+            @android.annotation.TargetApi(Build.VERSION_CODES.O)
+            @Override
+            public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                AppLog.w("WebView renderer gone: "
+                        + (detail.didCrash() ? "it crashed" : "the system killed it (usually memory)")
+                        + ", renderer priority " + detail.rendererPriorityAtExit());
+                return super.onRenderProcessGone(view, detail);
+            }
         });
 
         // The Links menu, the Share menu and the callsign lookup all open with
@@ -377,6 +424,15 @@ public class ReceiverActivity extends Activity {
 
             @Override
             public boolean onConsoleMessage(ConsoleMessage message) {
+                // Warnings and errors go into the saved log in every build:
+                // they are what explains a receiver that would not start. The
+                // page's ordinary chatter does not — see below.
+                ConsoleMessage.MessageLevel level = message.messageLevel();
+                if (level == ConsoleMessage.MessageLevel.ERROR) {
+                    AppLog.page("E", message.message(), message.sourceId(), message.lineNumber());
+                } else if (level == ConsoleMessage.MessageLevel.WARNING) {
+                    AppLog.page("W", message.message(), message.sourceId(), message.lineNumber());
+                }
                 // Mirrored only in a debug build. The page is chatty by design
                 // and none of it is this host's business — in a release APK it
                 // would be somebody's chat and callsign lookups in logcat, for
@@ -719,6 +775,7 @@ public class ReceiverActivity extends Activity {
                     PlaybackService.update(this, label, text);
                 } else {
                     playing = true;
+                    AppLog.i("audio started");
                     // Asked here rather than when the receiver opens: this is
                     // the moment the notification starts being the only way to
                     // stop audio playing with the screen off, and it follows
@@ -733,6 +790,7 @@ public class ReceiverActivity extends Activity {
                 if (playing) PlaybackService.update(this, label, text);
                 break;
             case "stopped":
+                AppLog.i("the page reported its session stopped: back to the chooser");
                 stopPlayback();
                 // Back to the chooser. Not finishAndRemoveTask: the chooser is
                 // the task, and this Activity is on top of it.
@@ -1074,6 +1132,7 @@ public class ReceiverActivity extends Activity {
 
         String id = intent == null ? null : intent.getStringExtra(EXTRA_ID);
         if (id != null && !id.equals(instanceId)) {
+            AppLog.i("receiver switched to another instance");
             recreate();
             return;
         }
@@ -1127,8 +1186,25 @@ public class ReceiverActivity extends Activity {
         else super.onBackPressed();
     }
 
+    /** Memory pressure, for the log: the usual reason a renderer is killed. */
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        // Not UI_HIDDEN, which only means the app went behind another one and
+        // would fill the log every time the phone was locked.
+        if (level < TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_UI_HIDDEN) return;
+        AppLog.w("memory pressure: trim level " + level);
+    }
+
+    @Override
+    public void onLowMemory() {
+        super.onLowMemory();
+        AppLog.w("low memory");
+    }
+
     @Override
     protected void onDestroy() {
+        AppLog.i("receiver closed" + (isFinishing() ? "" : " by the system"));
         // However this Activity ends — the back gesture, the chooser's
         // Disconnect, the system reclaiming it — the notification goes with it.
         // A foreground service outliving the page that was feeding it would be

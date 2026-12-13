@@ -14,6 +14,7 @@
 // obvious from the call site. Where the desktop client's behaviour cannot be
 // reproduced yet, the difference is named rather than smoothed over.
 
+import { Capacitor } from '@capacitor/core';
 import { InstanceStore } from './store.js';
 import { UberSdr } from './native.js';
 import * as discovery from './discovery.js';
@@ -156,6 +157,11 @@ export const api = {
         // which is the only way back from a notification permission that was
         // refused: both platforms ask once and remember the answer.
         appSettings: true,
+        // A log the operator can save and send with a problem report — see
+        // AppLog.java. Android's alone so far: this file is iOS's too, and the
+        // Swift half has no saveLogs yet, so offering it there would be a
+        // button that fails when pressed.
+        logs: Capacitor.getPlatform() === 'android',
         buildInfo: BUILD_INFO,
         version: pkg.version,
     }),
@@ -257,6 +263,19 @@ export const api = {
         }
         openId = null;
         notifyChanged();
+    },
+
+    /**
+     * Save the app's log into Downloads. `{ ok, name }` or `{ ok: false, error }`,
+     * the shape the desktop client's settings:save-logs answers with.
+     */
+    saveLogs: async () => {
+        try {
+            const { name } = await UberSdr.saveLogs();
+            return { ok: true, name, where: 'Downloads' };
+        } catch (err) {
+            return { ok: false, error: err.message };
+        }
     },
 
     /** The app's own page in the system settings. */

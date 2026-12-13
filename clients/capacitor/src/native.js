@@ -17,6 +17,7 @@
 //   openReceiver  opens a receiver
 //   closeReceiver / receiverState
 //                 which receiver is open, if any
+//   saveLogs      the app's own log, into Downloads (Android only — AppLog.java)
 
 import { registerPlugin } from '@capacitor/core';
 

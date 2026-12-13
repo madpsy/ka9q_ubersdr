@@ -189,11 +189,11 @@ function showModal(content) {
 // Everything here is about what happens *after* a receiver is chosen, which is
 // why none of it is a tab: the tabs are four ways of finding one.
 //
-// The host decides what it can offer. `appInfo().appSettings` is the only
-// capability so far — a phone can open the operating system's own page for the
-// app and a desktop has no such page — and a control the host cannot honour is
-// left out rather than shown disabled, because a switch that does nothing when
-// pressed is worse than one that is not there.
+// The host decides what it can offer, through `appInfo()`: `appSettings` — a
+// phone can open the operating system's own page for the app and a desktop has
+// no such page — and `logs`, a log the host keeps and can save. A control the
+// host cannot honour is left out rather than shown disabled, because a switch
+// that does nothing when pressed is worse than one that is not there.
 
 /** One row: a title, a sentence about it, and the control on the right. */
 function settingRow(title, note, control) {
@@ -384,16 +384,42 @@ async function showSettings() {
         auto,
     ));
 
+    if (info.appSettings || info.logs) add(settingGroup('This device'));
     if (info.appSettings) {
         const open = el('button', 'ghost', 'Open');
         open.addEventListener('click', () => api.openAppSettings().catch(() => {}));
-        add(settingGroup('This device'));
         add(settingRow(
             'Notifications',
             'Asked for once, and the answer is remembered by the system rather than by '
             + 'this app — so changing your mind is done in the system’s own settings.',
             open,
         ));
+    }
+
+    // The app's log, saved as a file rather than shown here: what it is for is
+    // sending to somebody with a problem report, and a phone screen of
+    // timestamps helps nobody read it. The host keeps it (AppLog.java on
+    // Android, applog.js on the desktop) and says where the file went; the
+    // answer replaces the note so it is visible without another dialog.
+    if (info.logs && api.saveLogs) {
+        const save = el('button', 'ghost', 'Download');
+        const note = 'What the app recorded about connecting, the receiver page’s errors and '
+            + 'any crash — to send with a problem report. It names the receivers you '
+            + 'connected to and nothing else, and stays on this device until you save it.';
+        const row = settingRow('Logs', note, save);
+        const noteEl = row.querySelector('.set-note');
+        save.addEventListener('click', async () => {
+            save.disabled = true;
+            save.textContent = 'Saving…';
+            let res;
+            try { res = await api.saveLogs(); } catch (err) { res = { ok: false, error: err.message }; }
+            noteEl.textContent = res && res.ok
+                ? `Saved ${res.name} to ${res.where || 'Downloads'}.`
+                : `Could not save the log: ${(res && res.error) || 'unknown error'}`;
+            save.textContent = 'Download';
+            save.disabled = false;
+        });
+        add(row);
     }
 
     const danger = el('div', 'set-danger');

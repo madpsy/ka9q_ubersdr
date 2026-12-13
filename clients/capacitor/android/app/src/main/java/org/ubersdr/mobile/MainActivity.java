@@ -16,6 +16,8 @@ import com.getcapacitor.BridgeActivity;
 public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        // First, so a crash anywhere after this point is in the saved log.
+        AppLog.init(this);
         registerPlugin(UberSdrPlugin.class);
         super.onCreate(savedInstanceState);
         // capacitor.config.json turns this off so a release build is not

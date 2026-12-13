@@ -41,6 +41,7 @@ public class UberSdrPlugin extends Plugin {
     @Override
     public void load() {
         instance = this;
+        AppLog.init(getContext());
         secrets = new Secrets(getContext());
     }
 
@@ -260,6 +261,7 @@ public class UberSdrPlugin extends Plugin {
         try {
             bound = started.start(preferredPort);
         } catch (IOException e) {
+            AppLog.w("connect " + host + ":" + port + ": the local proxy did not start", e);
             call.reject("could not start the local proxy: " + e.getMessage());
             return;
         }
@@ -278,6 +280,8 @@ public class UberSdrPlugin extends Plugin {
         proxy = started;
         openId = id;
         epoch++;
+        AppLog.i("connect " + label + " at " + (tls ? "https://" : "http://") + host + ":" + port
+                + (insecure ? " (certificate not checked)" : "") + ", local port " + bound);
 
         Intent intent = new Intent(getContext(), ReceiverActivity.class);
         intent.putExtra(ReceiverActivity.EXTRA_ID, id);
@@ -297,6 +301,28 @@ public class UberSdrPlugin extends Plugin {
         JSObject out = new JSObject();
         out.put("localPort", bound);
         call.resolve(out);
+    }
+
+    /**
+     * The app's log, saved into Downloads for sending with a problem report.
+     * See AppLog. Off the main thread, because reading the system log waits on
+     * logcat.
+     */
+    @PluginMethod
+    public void saveLogs(PluginCall call) {
+        new Thread(() -> {
+            try {
+                byte[] body = AppLog.report(getContext()).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                String name = Downloads.save(getContext(), AppLog.fileName(), "text/plain",
+                        new java.io.ByteArrayInputStream(body));
+                JSObject out = new JSObject();
+                out.put("name", name);
+                call.resolve(out);
+            } catch (Exception e) {
+                AppLog.w("could not save the log", e);
+                call.reject("could not save the log: " + e.getMessage());
+            }
+        }, "ubersdr-save-logs").start();
     }
 
     @PluginMethod

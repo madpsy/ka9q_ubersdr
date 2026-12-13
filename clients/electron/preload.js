@@ -30,6 +30,8 @@ contextBridge.exposeInMainWorld('ubersdr', {
     prefGet: (key) => ipcRenderer.invoke('settings:pref-get', key),
     prefSet: (key, value) => ipcRenderer.invoke('settings:pref-set', key, value),
     clearReceivers: () => ipcRenderer.invoke('settings:clear-receivers'),
+    // Save the app's log into Downloads — see applog.js.
+    saveLogs: () => ipcRenderer.invoke('settings:save-logs'),
     chooser: () => ipcRenderer.invoke('chooser:state'),
     setChooser: (patch) => ipcRenderer.invoke('chooser:set-state', patch),
     // Where to draw "you", and what the distance column measures from: the

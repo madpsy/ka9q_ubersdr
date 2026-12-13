@@ -32,6 +32,7 @@ const { installHidHandlers, patchRows, pickerTitle } = require('./hid');
 const { createBluetoothMemory, installBluetoothHandlers } = require('./bluetooth');
 const { SttService, registerSttIpc, sttPaths, readJson } = require('./stt');
 const { ModelManager } = require('./sttmodels');
+const applog = require('./applog');
 
 // The dial last picked for Web Bluetooth, for reconnecting without a picker —
 // see bluetooth.js. Read at the moment it is needed, so app.getPath is only
@@ -321,9 +322,16 @@ async function connectInstance(desc, { query = '' } = {}) {
         return entry.id;
     }
 
+    applog.info(`connect ${entry.label} at ${entry.tls ? 'https' : 'http'}://${entry.host}:${entry.port}`
+        + `${entry.insecureTLS ? ' (certificate not checked)' : ''}`);
     // Fail here, with a message the chooser can show, rather than opening a
     // window onto a 502.
-    await discovery.probe(entry);
+    try {
+        await discovery.probe(entry);
+    } catch (err) {
+        applog.warn(`connect ${entry.host}:${entry.port}: ${err.message}`);
+        throw err;
+    }
 
     const proxy = new InstanceProxy({
         host: entry.host,
@@ -360,7 +368,9 @@ async function connectInstance(desc, { query = '' } = {}) {
         // button — one read-only string, and no way to call back in.
         webPreferences: { preload: RECEIVER_PRELOAD },
     });
+    watchForLog(win, entry);
     win.on('closed', () => {
+        applog.info(`receiver closed: ${entry.label}`);
         const gone = running.get(entry.id);
         // The popups go with the window that opened them. Each is a page served
         // by the proxy that is about to stop, so one left behind is a dead
@@ -410,6 +420,36 @@ async function connectInstance(desc, { query = '' } = {}) {
     attachLinksMenu(running.get(entry.id), entry);
     loadTuningRange(running.get(entry.id), entry);
     return entry.id;
+}
+
+/**
+ * What a receiver window does that is worth keeping in the log: its load
+ * failing, its page's warnings and errors, and it hanging. See applog.js.
+ * Listening only — nothing here changes what the window does.
+ */
+function watchForLog(win, entry) {
+    const contents = win.webContents;
+    contents.on('did-finish-load', () => applog.info(`page loaded: ${contents.getURL()}`));
+    contents.on('did-fail-load', (_e, code, description, url, isMainFrame) => {
+        if (isMainFrame) applog.warn(`page failed to load: ${url}: ${code} ${description}`);
+    });
+    // Electron 34 passes (event, level, message, line, sourceId) with a number
+    // for the level; from 35 the event itself carries them, with a word for
+    // the level. Both are read, so moving Electron on does not silently empty
+    // the log.
+    contents.on('console-message', (event, level, message, line, sourceId) => {
+        const modern = typeof level !== 'number' && event && event.message !== undefined;
+        const lvl = modern ? event.level : level;
+        const isError = lvl === 3 || lvl === 'error';
+        const isWarn = lvl === 2 || lvl === 'warning';
+        if (!isError && !isWarn) return;
+        applog.page(isError ? 'E' : 'W',
+            modern ? event.message : message,
+            modern ? event.sourceId : sourceId,
+            modern ? event.lineNumber : line);
+    });
+    win.on('unresponsive', () => applog.warn(`receiver window not responding: ${entry.label}`));
+    win.on('responsive', () => applog.info(`receiver window responding again: ${entry.label}`));
 }
 
 function isLocalUrl(url) {
@@ -1203,7 +1243,25 @@ function setupIpc() {
         buildInfo,
         version: app.getVersion(),
         electron: process.versions.electron,
+        // The chooser's Settings › Logs — see applog.js.
+        logs: true,
     }));
+
+    // The app's log, saved into Downloads and shown there, for sending with a
+    // problem report. A file rather than a save dialog because that is what the
+    // button says — Download — and what the phone does with the same button.
+    ipcMain.handle('settings:save-logs', () => {
+        try {
+            const dir = app.getPath('downloads');
+            const file = path.join(dir, applog.fileName());
+            fs.writeFileSync(file, applog.report(app));
+            shell.showItemInFolder(file);
+            return { ok: true, name: path.basename(file), where: dir };
+        } catch (err) {
+            applog.warn(`could not save the log: ${err.message}`);
+            return { ok: false, error: err.message };
+        }
+    });
 
     ipcMain.handle('instances:saved', () => store.listForUI().map((entry) => ({
         ...entry,
@@ -1582,7 +1640,21 @@ function setupIpc() {
     });
 }
 
+// A renderer or helper process dying, for the log. Neither changes what
+// happens next; Electron's own handling of both is untouched.
+app.on('render-process-gone', (_event, contents, details) => {
+    let url = '';
+    try { url = contents.getURL(); } catch { /* already destroyed */ }
+    applog.warn(`renderer gone: ${details.reason}, exit code ${details.exitCode}${url ? `, ${url}` : ''}`);
+});
+app.on('child-process-gone', (_event, details) => {
+    applog.warn(`${details.type} process gone: ${details.reason}, exit code ${details.exitCode}`
+        + `${details.name ? ` (${details.name})` : ''}`);
+});
+
 app.whenReady().then(async () => {
+    // First, so everything after this is in the log.
+    applog.init(app, path.join(app.getPath('userData'), 'logs'));
     // safeStorage rather than the file: an instance password is the operator's,
     // and on every platform with a keychain it belongs in it. Read lazily by the
     // store, because on Linux it is only answerable once the app is ready.

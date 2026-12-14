@@ -405,7 +405,8 @@ async function showSettings() {
         const save = el('button', 'ghost', 'Download');
         const note = 'What the app recorded about connecting, the receiver page’s errors and '
             + 'any crash — to send with a problem report. It names the receivers you '
-            + 'connected to and nothing else, and stays on this device until you save it.';
+            + 'connected to and nothing else, and stays on this device until you save it.'
+            + (info.logShare ? ' Download also opens the share sheet, to send it straight away.' : '');
         const row = settingRow('Logs', note, save);
         const noteEl = row.querySelector('.set-note');
         save.addEventListener('click', async () => {
@@ -413,9 +414,20 @@ async function showSettings() {
             save.textContent = 'Saving…';
             let res;
             try { res = await api.saveLogs(); } catch (err) { res = { ok: false, error: err.message }; }
-            noteEl.textContent = res && res.ok
-                ? `Saved ${res.name} to ${res.where || 'Downloads'}.`
-                : `Could not save the log: ${(res && res.error) || 'unknown error'}`;
+            // `shared`: the host also opened its share sheet with the log
+            // attached (Android), so the note says where the copy went and
+            // that the sheet is the quick way to send it.
+            let said;
+            if (!res || !res.ok) {
+                said = `Could not save the log: ${(res && res.error) || 'unknown error'}`;
+            } else if (res.saveError) {
+                said = `Could not save it to Downloads (${res.saveError}), but it can still be sent `
+                    + 'from the share sheet.';
+            } else {
+                said = `Saved ${res.name} to ${res.where || 'Downloads'}.`
+                    + (res.shared ? ' Choose an app in the share sheet to send it.' : '');
+            }
+            noteEl.textContent = said;
             save.textContent = 'Download';
             save.disabled = false;
         });

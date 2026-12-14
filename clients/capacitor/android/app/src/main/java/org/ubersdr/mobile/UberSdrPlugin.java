@@ -304,25 +304,102 @@ public class UberSdrPlugin extends Plugin {
     }
 
     /**
-     * The app's log, saved into Downloads for sending with a problem report.
+     * The app's log: saved into Downloads, and offered to the share sheet.
      * See AppLog. Off the main thread, because reading the system log waits on
      * logcat.
+     *
+     * <p>Both, because the two halves answer different people. The copy in
+     * Downloads is there to keep. The share sheet is for whoever asked for the
+     * log: it is attached and on its way to an email or a message straight
+     * away, with no folder to go looking in. A saved file is easy to lose
+     * track of: a browser's own download list does not show it, and nothing
+     * announces it.
+     *
+     * <p>The shared file is a separate copy in the app's cache, offered
+     * through the FileProvider the manifest already declares (res/xml/
+     * file_paths.xml exposes the cache), rather than the Downloads entry. A
+     * FileProvider address works with every app that takes an attachment,
+     * whereas a MediaStore one depends on the receiving app being allowed to
+     * read it. And sharing does not depend on the save: if Downloads refuses
+     * the file, the log can still be sent.
      */
     @PluginMethod
     public void saveLogs(PluginCall call) {
         new Thread(() -> {
+            byte[] body = AppLog.report(getContext()).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            String fileName = AppLog.fileName();
+            JSObject out = new JSObject();
+
+            String saveError = null;
             try {
-                byte[] body = AppLog.report(getContext()).getBytes(java.nio.charset.StandardCharsets.UTF_8);
-                String name = Downloads.save(getContext(), AppLog.fileName(), "text/plain",
-                        new java.io.ByteArrayInputStream(body));
-                JSObject out = new JSObject();
-                out.put("name", name);
-                call.resolve(out);
+                out.put("name", Downloads.save(getContext(), fileName, "text/plain",
+                        new java.io.ByteArrayInputStream(body)));
             } catch (Exception e) {
-                AppLog.w("could not save the log", e);
-                call.reject("could not save the log: " + e.getMessage());
+                AppLog.w("could not save the log to Downloads", e);
+                saveError = e.getMessage() == null ? e.toString() : e.getMessage();
+                out.put("saveError", saveError);
             }
+
+            Uri shared = null;
+            try {
+                shared = shareCopy(fileName, body);
+            } catch (Exception e) {
+                AppLog.w("could not prepare the log for sharing", e);
+            }
+
+            if (shared == null && saveError != null) {
+                call.reject("could not save the log: " + saveError);
+                return;
+            }
+            out.put("shared", shared != null);
+            call.resolve(out);
+            if (shared != null) openShareSheet(shared);
         }, "ubersdr-save-logs").start();
+    }
+
+    /**
+     * The log as a file the share sheet can hand to another app: in the cache,
+     * under its own folder, which holds only the latest one. A log that has
+     * been shared needs nothing kept, and the cache is the system's to clear.
+     */
+    private Uri shareCopy(String fileName, byte[] body) throws IOException {
+        java.io.File dir = new java.io.File(getContext().getCacheDir(), "shared-logs");
+        java.io.File[] old = dir.listFiles();
+        if (old != null) for (java.io.File f : old) f.delete();
+        if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("no cache folder for the log");
+        java.io.File file = new java.io.File(dir, fileName);
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(file)) {
+            out.write(body);
+        }
+        return androidx.core.content.FileProvider.getUriForFile(getContext(),
+                getContext().getPackageName() + ".fileprovider", file);
+    }
+
+    /**
+     * Android's share sheet, with the log attached. The subject and text are
+     * what an email app fills in, so a report arrives saying what it is.
+     */
+    private void openShareSheet(Uri uri) {
+        Intent send = new Intent(Intent.ACTION_SEND);
+        send.setType("text/plain");
+        send.putExtra(Intent.EXTRA_STREAM, uri);
+        send.putExtra(Intent.EXTRA_SUBJECT, "UberSDR log (app " + BuildConfig.VERSION_NAME + ")");
+        send.putExtra(Intent.EXTRA_TEXT, "UberSDR log from a " + android.os.Build.MANUFACTURER + " "
+                + android.os.Build.MODEL + ", Android " + android.os.Build.VERSION.RELEASE
+                + ", app " + BuildConfig.VERSION_NAME + ". The log is attached.");
+        // The grant has to travel as ClipData as well as the flag, or the app
+        // chosen in the sheet is not allowed to open the attachment.
+        send.setClipData(android.content.ClipData.newRawUri("UberSDR log", uri));
+        send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        Intent chooser = Intent.createChooser(send, "Send the UberSDR log");
+        chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        new Handler(Looper.getMainLooper()).post(() -> {
+            try {
+                getActivity().startActivity(chooser);
+            } catch (Exception e) {
+                AppLog.w("could not open the share sheet", e);
+            }
+        });
     }
 
     @PluginMethod

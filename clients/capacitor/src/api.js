@@ -162,6 +162,8 @@ export const api = {
         // Swift half has no saveLogs yet, so offering it there would be a
         // button that fails when pressed.
         logs: Capacitor.getPlatform() === 'android',
+        // ...and pressing it also opens the share sheet with the log attached.
+        logShare: Capacitor.getPlatform() === 'android',
         buildInfo: BUILD_INFO,
         version: pkg.version,
     }),
@@ -266,13 +268,16 @@ export const api = {
     },
 
     /**
-     * Save the app's log into Downloads. `{ ok, name }` or `{ ok: false, error }`,
-     * the shape the desktop client's settings:save-logs answers with.
+     * Save the app's log into Downloads, then open the share sheet with it
+     * attached (UberSdrPlugin.saveLogs). `{ ok, name, shared, saveError }` or
+     * `{ ok: false, error }` — the desktop client's settings:save-logs answers
+     * the same shape, without `shared`. `ok` with a `saveError` is a log that
+     * could not go into Downloads but is in the share sheet all the same.
      */
     saveLogs: async () => {
         try {
-            const { name } = await UberSdr.saveLogs();
-            return { ok: true, name, where: 'Downloads' };
+            const { name, shared, saveError } = await UberSdr.saveLogs();
+            return { ok: true, name, where: 'Downloads', shared: !!shared, saveError: saveError || null };
         } catch (err) {
             return { ok: false, error: err.message };
         }

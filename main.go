@@ -4006,6 +4006,15 @@ type ConnectionCheckResponse struct {
 	// vfo=0..VFOs-1); see session_secondary_audio.go.  Absent from older
 	// servers, which a client reads as 1.
 	VFOs int `json:"vfos"`
+	// SpectrumVFOs is how many spectrum feeds this listener may hold at once
+	// (/ws/user-spectrum vfo=0..SpectrumVFOs-1); see
+	// session_secondary_spectrum.go.  The same figure as VFOs — one setting
+	// covers both — but a field of its own, because its presence is what says
+	// the server understands vfo= on the spectrum socket.  A server from
+	// before that would take a second spectrum socket as a reconnect of the
+	// first and close the main one, so a client must not open one on VFOs
+	// alone; absent, it reads as 1.
+	SpectrumVFOs int `json:"spectrum_vfos"`
 }
 
 // handleConnectionCheck checks if a connection will be allowed before WebSocket upgrade
@@ -4128,6 +4137,7 @@ func handleConnectionCheck(w http.ResponseWriter, r *http.Request, sessions *Ses
 		DailyTimeUsedSecs:      dailyTimeUsed,
 		DailyTimeRemainingSecs: dailyTimeRemaining,
 		VFOs:                   sessions.config.Server.AudioVFOLimit(clientIP, req.Password),
+		SpectrumVFOs:           sessions.config.Server.AudioVFOLimit(clientIP, req.Password),
 	}
 
 	// Check if IP is banned

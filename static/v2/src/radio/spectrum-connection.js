@@ -70,8 +70,15 @@ function readU64(u8, off) {
 export const MIN_ZOOM_SPAN_HZ = 2048;
 
 export class SpectrumConnection extends Emitter {
-    constructor() {
+    /**
+     * `vfo` is which of the listener's spectra this is: 0, the default, is the
+     * main one and connects exactly as it always has; 1..N-1 is a VFO's own
+     * tile (radio/spectrumTiles.js), which the server admits only beside a live
+     * main spectrum — see session_secondary_spectrum.go.
+     */
+    constructor({ vfo = 0 } = {}) {
         super();
+        this.vfo = Number.isInteger(vfo) && vfo > 0 ? vfo : 0;
         // How the server last refused us, held only from the error message to
         // the close that follows it — see _onMessage and _onClose.
         this.lastFailure = null;
@@ -238,6 +245,9 @@ export class SpectrumConnection extends Emitter {
         });
         const password = getBypassPassword();
         if (password) q.set('password', password);
+        // Only for a tile: the main spectrum sends no vfo at all, so it is the
+        // same request to a server from before tiles as it always was.
+        if (this.vfo > 0) q.set('vfo', String(this.vfo));
         // Passing the view up front means a reconnect resumes at the current
         // zoom instead of snapping to the default span first.
         //

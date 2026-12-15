@@ -6,7 +6,7 @@ import { LayoutProvider, useLayout } from './layout/LayoutContext.jsx';
 import { MOBILE_QUERY, useMediaQuery, useTelevision } from './lib/useMediaQuery.js';
 import Dock from './components/Dock.jsx';
 import TopBar from './components/TopBar.jsx';
-import SpectrumView from './components/SpectrumView.jsx';
+import SpectrumGrid from './components/SpectrumGrid.jsx';
 import MobileShell from './components/MobileShell.jsx';
 import FloatingLayer from './components/FloatingLayer.jsx';
 import IdleWatch from './components/IdleWatch.jsx';
@@ -90,7 +90,7 @@ function Centre() {
                 });
             }}
         >
-            <SpectrumView />
+            <SpectrumGrid />
             <FloatingLayer />
         </main>
     );

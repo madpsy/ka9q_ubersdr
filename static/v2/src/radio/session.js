@@ -209,6 +209,41 @@ export function parseVfoLimit(data) {
     return Number.isInteger(n) && n >= 1 ? n : 1;
 }
 
+// How many spectrum feeds this session may hold, main included: the
+// `spectrum_vfos` field of the /connection reply. The same figure as the VFO
+// count on a server that has it — one setting covers both — but read from its
+// own field, because only a server that understands `vfo=` on the spectrum
+// socket sends it. One from before would take a second spectrum socket as the
+// first reconnecting and close the main spectrum, so an absent field means 1:
+// the single spectrum, as ever. See radio/spectrumTiles.js.
+let spectrumVfoLimit = 1;
+const spectrumVfoListeners = new Set();
+
+/** The server's spectrum feed count for this client, main included. 1 until told otherwise. */
+export function getSpectrumVfoLimit() {
+    return spectrumVfoLimit;
+}
+
+/** Hear about a change to getSpectrumVfoLimit(). Returns the unsubscribe. */
+export function onSpectrumVfoLimit(fn) {
+    spectrumVfoListeners.add(fn);
+    return () => spectrumVfoListeners.delete(fn);
+}
+
+/** The `spectrum_vfos` field of a /connection reply, as a count. Exported for tests. */
+export function parseSpectrumVfoLimit(data) {
+    const n = data && Number(data.spectrum_vfos);
+    return Number.isInteger(n) && n >= 1 ? n : 1;
+}
+
+function noteSpectrumVfoLimit(n) {
+    if (n === spectrumVfoLimit) return;
+    spectrumVfoLimit = n;
+    for (const fn of Array.from(spectrumVfoListeners)) {
+        try { fn(n); } catch (e) { console.error('spectrum vfo limit listener threw', e); }
+    }
+}
+
 function noteVfoLimit(n) {
     if (n === vfoLimit) return;
     vfoLimit = n;
@@ -275,6 +310,7 @@ async function checkConnection() {
         // not to block anybody, and must not take away VFOs a moment ago
         // granted either — it simply says nothing about them.
         noteVfoLimit(vfos);
+        noteSpectrumVfoLimit(parseSpectrumVfoLimit(data));
         return {
             allowed: !!data.allowed,
             reason: data.reason || '',

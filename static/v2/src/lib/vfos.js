@@ -15,7 +15,7 @@ import { freqInRange } from './format.js';
 import {
     FILTER_WIDTH_MIN, MODE_BY_ID, SQUELCH_MAX, SQUELCH_MIN, bandwidthLimits, isIQ, isWideIQ, modeStreamRate,
 } from '../radio/constants.js';
-import { getVfoLimit } from '../radio/session.js';
+import { getSpectrumVfoLimit, getVfoLimit } from '../radio/session.js';
 
 export const VFO_IDS = ['A', 'B', 'C', 'D'];
 
@@ -409,11 +409,117 @@ export function retuneListening(state, id, hz) {
     return { ...state, slots: { ...state.slots, [id]: { ...slot, frequency: f } } };
 }
 
+// --- spectrum tiles ------------------------------------------------------------
+//
+// A VFO can also be *seen* without being the one you are on: with its spectrum
+// switched on in the VFOs panel it gets a spectrum and waterfall of its own
+// beside the main one, in a grid (components/SpectrumGrid.jsx, fed by
+// radio/spectrumTiles.js). Off for every VFO by default, so nothing changes
+// until somebody asks for it, and independent of listening — a memory can be
+// watched without being heard, and heard without taking a tile.
+//
+// The active VFO always has a tile: it is the main spectrum, whatever its own
+// switch says. Its switch matters for the moment you leave it — off, its tile
+// goes with it; on, it stays in the grid as one of the others.
+//
+// The stored flag is kept whatever the server's VFO count is, like `on`: it
+// reads 1 until /connection answers and a reload must not wipe the set. The
+// limit is applied when the tiles are worked out (tileVfos), not here.
+
+/** Whether VFO `id`'s spectrum switch is on. */
+export function spectrumOn(state, id) {
+    return !!(state && state.spectra && state.spectra[id] === true);
+}
+
+/** `state` with VFO `id`'s spectrum switch set to `on`. */
+export function withSpectrum(state, id, on) {
+    if (!VFO_IDS.includes(id) || spectrumOn(state, id) === !!on) return state;
+    return { ...state, spectra: { ...cleanSpectra(state && state.spectra), [id]: !!on } };
+}
+
+/** A stored `spectra` map, each VFO a plain boolean and off unless true. */
+export function cleanSpectra(raw) {
+    return Object.fromEntries(VFO_IDS.map((id) => [id, !!(raw && raw[id] === true)]));
+}
+
+/**
+ * The VFOs that get a tile, in A–D order: the active one always, then every
+ * other VFO whose spectrum is on and which holds a frequency to show, up to
+ * the server's VFO count (main included). At a limit of 1 that is the active
+ * VFO alone — today's single spectrum.
+ *
+ * A–D order rather than active first, so the tiles keep their places when the
+ * active VFO moves between them: clicking a tile lights it up where it is
+ * instead of shuffling the grid under the pointer.
+ */
+export function tileVfos(state, limit = getSpectrumVfoLimit()) {
+    if (!state || !VFO_IDS.includes(state.active)) return ['A'];
+    const room = Math.max(1, Number(limit) || 1);
+    const others = VFO_IDS.filter((id) => id !== state.active
+        && spectrumOn(state, id)
+        && cleanSlot(state.slots && state.slots[id]));
+    const keep = new Set([state.active, ...others.slice(0, room - 1)]);
+    return VFO_IDS.filter((id) => keep.has(id));
+}
+
+/** Switch VFO `id`'s spectrum on or off. Returns whether anything changed. */
+export function setVfoSpectrum(id, on) {
+    const before = getVfos();
+    const state = withSpectrum(before, id, on);
+    if (state === before) return false;
+    setVfos(state);
+    return true;
+}
+
+/**
+ * A press on tile `to`: make that VFO the current one, and nothing else — the
+ * press never tunes.
+ *
+ * And keep the grid as it was. The VFO being left had a tile because it was
+ * the active one; were its own switch off, its tile would vanish under the
+ * pointer the moment another was clicked, and the grid would reshuffle for a
+ * press that was only meant to pick. So its switch is turned on first — which
+ * the VFOs panel then shows, rather than it being a rule nobody can see.
+ */
+export function selectFromTile(radio, to, { limit = getSpectrumVfoLimit(), audioLimit = getVfoLimit() } = {}) {
+    const before = getVfos();
+    if (!VFO_IDS.includes(to) || to === before.active) return false;
+    // A switch is a retune, and the tuning lock refuses those — saying so, as
+    // it does for every other way of tuning. Asked first: selectVfo would move
+    // the store to the new VFO and only then have the retune refused, leaving
+    // the tiles swapped round a receiver that never moved.
+    const acts = radio && radio.actions;
+    if (acts && typeof acts.tuneRefused === 'function' && acts.tuneRefused()) return false;
+    const keep = !spectrumOn(before, before.active) && tileVfos(before, limit).includes(to);
+    if (keep) setVfos(withSpectrum(before, before.active, true));
+    const ok = selectVfo(radio, to, { limit: audioLimit });
+    // Refused (a stored frequency out of range): no switch, so nothing to keep.
+    if (!ok && keep) setVfoSpectrum(before.active, false);
+    return ok;
+}
+
+// Who puts the view back on a switch. Ordinarily selectVfo does (applyView),
+// from the zoom stored in the slot. With tiles, a VFO arriving from its own tile
+// brings that tile's live view with it — radio/spectrumTiles.js moves it across
+// — and selectVfo recalling the slot's on top would pull the picture somewhere
+// else a moment later. The engine says which VFOs it is handling.
+let viewOwner = null;
+
+/** Register `fn(id) -> bool`: whether switching to `id` brings its own view. Null to clear. */
+export function setViewOwner(fn) {
+    viewOwner = typeof fn === 'function' ? fn : null;
+}
+
+function ownsView(id) {
+    try { return !!(viewOwner && viewOwner(id)); } catch (e) { return false; }
+}
+
 export function loadVfos() {
     const empty = {
         active: 'A',
         slots: Object.fromEntries(VFO_IDS.map((id) => [id, null])),
         listen: Object.fromEntries(VFO_IDS.map((id) => [id, { ...DEFAULT_LISTEN }])),
+        spectra: cleanSpectra(null),
     };
     try {
         const raw = JSON.parse(localStorage.getItem(STORAGE_KEY));
@@ -430,7 +536,9 @@ export function loadVfos() {
             if (id === active || !slots[id]) l.on = false;
             listen[id] = l;
         }
-        return { active, slots, listen };
+        // Saved before tiles existed, `spectra` is absent and every switch is
+        // off — the single spectrum this browser had.
+        return { active, slots, listen, spectra: cleanSpectra(raw.spectra) };
     } catch (e) {
         return empty;
     }
@@ -595,6 +703,9 @@ export function selectVfo(radio, to, { limit = getVfoLimit() } = {}) {
     // it intact, and usable again if the operator goes back.
     if (!freqInRange(recall.frequency)) return false;
 
+    // Asked before the store moves: the engine answers from the tiles as they
+    // stand, which is whether `to` has one to bring its view from.
+    const ownView = ownsView(to);
     setVfos(state);
     radio.actions.tuneTo({
         frequency: recall.frequency,
@@ -602,7 +713,7 @@ export function selectVfo(radio, to, { limit = getVfoLimit() } = {}) {
         bandwidthLow: recall.bandwidthLow,
         bandwidthHigh: recall.bandwidthHigh,
     });
-    applyView(radio, recall);
+    if (!ownView) applyView(radio, recall);
     return true;
 }
 

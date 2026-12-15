@@ -2054,6 +2054,114 @@ button.lsn-dot::after {
        finger both, and this is about the finger. */
     -webkit-touch-callout: none;
 }
+/* =========================================================================
+   Spectrum tiles — a spectrum and waterfall per VFO (components/SpectrumGrid)
+   ========================================================================= */
+
+/* The centre's spectrum area. A grid even with one tile in it, so switching a
+   VFO's spectrum on never changes the element the main spectrum sits in — that
+   would remount it and lose its waterfall. With one tile the grid is 1×1 and
+   the spectrum fills it exactly as it filled the centre before. */
+.sgrid {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: grid;
+    gap: 8px;
+}
+.sgrid__cell {
+    display: flex;
+    min-width: 0;
+    min-height: 0;
+}
+/* Which tile is the receiver you are tuning: the accent round it, the same
+   accent the dial line and the active VFO wear everywhere else. Only with more
+   than one tile — alone it needs no saying. */
+.sgrid.is-multi .sgrid__cell.is-active > .spectrum {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent), var(--shadow-sm);
+}
+
+/* A VFO letter as a tag, in its own colour — the colour its passband and
+   markers carry on the spectrum, so a tile and its VFO can be matched without
+   reading either. */
+.tag--vfo {
+    background: var(--vfo-colour, var(--accent));
+    color: #111;
+    font-weight: 600;
+}
+
+/* An inactive tile's header, in the toolbar's place: whose tile and where. */
+.spectrum__tilehead {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    /* The main tile's toolbar height, measured by the grid, so swapping
+       tiles never changes the height of either picture. */
+    box-sizing: border-box;
+    min-height: var(--sgrid-head, 0px);
+    flex: none;
+    padding: 5px 10px;
+    background: rgba(255, 255, 255, 0.02);
+    border-bottom: 1px solid var(--border);
+    font-family: var(--mono);
+    font-size: calc(12px * var(--ui-scale));
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+}
+/* Under the header, the room the main tile's marker bar takes, measured by the
+   grid, so every picture in the grid is the same height. */
+.spectrum__tilegap {
+    flex: none;
+    height: var(--sgrid-gap, 0px);
+}
+.spectrum__tilemode,
+.spectrum__tilewidth { color: var(--text-dim); }
+/* Last, and the first thing to go when the tile is narrow. */
+.spectrum__tilehint {
+    margin-left: auto;
+    color: var(--text-dim);
+    font-family: var(--sans, inherit);
+    font-size: calc(11px * var(--ui-scale));
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.spectrum--tile .spectrum__canvas--tile { cursor: pointer; }
+.spectrum--tile:hover { border-color: var(--vfo-colour-hover, var(--text-dim)); }
+.spectrum__canvas--tile:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+/* A tile that cannot stream just now, dimmed and saying why. Translucent, like
+   the paused cover, so the last picture still shows through. */
+.spectrum__tilecover {
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 12px;
+    text-align: center;
+    background: rgba(0, 0, 0, 0.55);
+    color: var(--text);
+    font-size: calc(12px * var(--ui-scale));
+    pointer-events: none;
+}
+/* A reconnect, as a corner note: a blip should not cover the tile. */
+.spectrum__tilenote {
+    position: absolute;
+    top: 6px;
+    right: 8px;
+    z-index: 5;
+    padding: 2px 7px;
+    border-radius: 99px;
+    background: rgba(0, 0, 0, 0.6);
+    color: var(--text-dim);
+    font-size: calc(11px * var(--ui-scale));
+    pointer-events: none;
+}
+
 .spectrum__pane { display: block; flex: none; }
 .spectrum__pane--scale { border-block: 1px solid rgba(255, 255, 255, 0.06); }
 /* The ruler under the waterfall: a line above it only, so it reads as the foot
@@ -13931,6 +14039,11 @@ a.btn { text-decoration: none; }
 .vfos__mute.is-on { color: var(--warn, #f2b544); }
 /* The main row has no speaker; this holds the speaker column's place. */
 .vfos__ctl-gap { flex: 0 0 26px; }
+/* The spectrum toggle: the speaker's shape and behaviour, in the column after
+   it. On the active row it lights in the accent, since that VFO's colour is
+   the main receiver's there; on the others in the VFO's own, as its tile's
+   passband is. */
+.vfos__spec { margin-left: 4px; }
 
 /* L | Auto | Both | R, as one strip with the lit one in the accent like every
    other chosen option in the app. */

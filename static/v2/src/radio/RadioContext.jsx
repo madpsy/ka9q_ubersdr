@@ -1133,8 +1133,17 @@ export function RadioProvider({ children }) {
         // spectrum comes past it. See DEFAULTS.dialCentered.
         const recenterIfNeeded = (t) => {
             if (!followRef.current || !spectrumConn.connected) return;
+            // A view the tile grid has just moved the connection to and the
+            // server has not yet confirmed (radio/spectrumTiles.js _steer):
+            // judged against that, the dial of the VFO just switched to is on
+            // screen, where against the old view it would not be.
+            const st = spectrumConn.steered;
+            const steered = st && st.until > Date.now() && st.span > 0 ? st : null;
             const want = followCenter(
-                t, spectrumConn.centerFreq, spectrumConn.span, dialIsCentered(),
+                t,
+                steered ? steered.centerFreq : spectrumConn.centerFreq,
+                steered ? steered.span : spectrumConn.span,
+                dialIsCentered(),
             );
             if (want == null) return;
             // Both branches paced, and the edge one is why this changed: it used

@@ -340,7 +340,13 @@ server:
   # already holds a slot), but each does use a radiod channel. They are never
   # IQ, get no server-side noise reduction, and close on their own about 10
   # seconds after the listener's main audio goes.
-  # Set to 1 to turn the feature off. 0 (or unset) means the default of 2.
+  # The same number also caps spectrum tiles: in the v2 interface on a desktop
+  # browser a listener can give each VFO its own spectrum and waterfall beside
+  # the main one, and each extra tile is another spectrum stream (and, once
+  # zoomed, another radiod FFT channel). Like extra audio, extra tiles do not
+  # count against max_sessions or max_sessions_ip and close about 10 seconds
+  # after the listener's main spectrum goes.
+  # Set to 1 to turn both off. 0 (or unset) means the default of 2.
   # Maximum 4; out-of-range values are clamped with a warning.
   # IPs in timeout_bypass_ips and users with a valid bypass_password always get 4.
   audio_vfos: 2

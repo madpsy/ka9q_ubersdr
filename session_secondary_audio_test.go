@@ -482,6 +482,15 @@ func TestConnectionCheckReportsVFOs(t *testing.T) {
 	if got := check(vfoTestPW)["vfos"]; got != float64(4) {
 		t.Errorf("bypassed vfos = %v, want 4", got)
 	}
+	// The spectrum tiles' count: the same figure, in a field of its own so a
+	// client can tell a server that understands vfo= on /ws/user-spectrum
+	// from one that would take the second socket as a reconnect.
+	if got := check("")["spectrum_vfos"]; got != float64(3) {
+		t.Errorf("spectrum_vfos = %v, want 3 (server.audio_vfos)", got)
+	}
+	if got := check(vfoTestPW)["spectrum_vfos"]; got != float64(4) {
+		t.Errorf("bypassed spectrum_vfos = %v, want 4", got)
+	}
 }
 
 // A secondary takes the same audio format as the listener's main audio, so a

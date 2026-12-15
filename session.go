@@ -411,7 +411,9 @@ type SessionManager struct {
 	uuidAudioSessions    map[string]string          // Map of user_session_id to PRIMARY audio session ID (enforces 1 primary per UUID; secondaries are never in here)
 	uuidSecondaryAudio   map[string]map[int]string  // Map of user_session_id to VFO index (1..N-1) to secondary audio session ID
 	secondaryOrphanSince map[string]time.Time       // Map of user_session_id to when its secondaries were first seen without a primary
-	uuidSpectrumSessions map[string]string          // Map of user_session_id to spectrum session ID (enforces 1 spectrum per UUID)
+	uuidSpectrumSessions map[string]string          // Map of user_session_id to PRIMARY spectrum session ID (enforces 1 primary spectrum per UUID; secondaries are never in here)
+	uuidSecondarySpectra map[string]map[int]string  // Map of user_session_id to VFO index (1..N-1) to secondary spectrum session ID
+	spectrumOrphanSince  map[string]time.Time       // Map of user_session_id to when its secondary spectra were first seen without a primary spectrum
 	uuidAudioLastSeen    map[string]time.Time       // Map of user_session_id to time when audio session last closed (or spectrum-only connect time)
 	userSessionBands     map[string]map[string]bool // Map of user_session_id to visited bands (cumulative across all sessions)
 	userSessionModes     map[string]map[string]bool // Map of user_session_id to visited modes (cumulative across all sessions)
@@ -490,6 +492,8 @@ func NewSessionManager(config *Config, radiod radiodController, geoIPService *Ge
 		uuidSecondaryAudio:   make(map[string]map[int]string),
 		secondaryOrphanSince: make(map[string]time.Time),
 		uuidSpectrumSessions: make(map[string]string),
+		uuidSecondarySpectra: make(map[string]map[int]string),
+		spectrumOrphanSince:  make(map[string]time.Time),
 		uuidAudioLastSeen:    make(map[string]time.Time),
 		userSessionBands:     make(map[string]map[string]bool),
 		userSessionModes:     make(map[string]map[string]bool),
@@ -1004,8 +1008,26 @@ func (sm *SessionManager) CreateSpectrumSessionWithUserIDAndPassword(sourceIP, c
 
 // createSpectrumSessionWithUserIDAndPassword is the internal implementation
 func (sm *SessionManager) createSpectrumSessionWithUserIDAndPassword(sourceIP, clientIP, userSessionID, password string) (*Session, error) {
+	return sm.createSpectrumSession(sourceIP, clientIP, userSessionID, password, 0)
+}
+
+// createSpectrumSession is createSpectrumSessionWithUserIDAndPassword for any
+// VFO index.  vfo 0 is the ordinary (primary) spectrum and behaves exactly as
+// it always has; anything above is a secondary spectrum, which has its own
+// radiod channel but almost none of the bookkeeping -- the differences are
+// marked inline and explained in session_secondary_spectrum.go.
+func (sm *SessionManager) createSpectrumSession(sourceIP, clientIP, userSessionID, password string, vfo int) (*Session, error) {
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
+
+	secondary := vfo > 0
+	if secondary {
+		// Before the rate bucket, as for a secondary audio session: a refusal
+		// that will be refused again on retry must not spend a creation.
+		if err := sm.checkSecondarySpectrumLocked(clientIP, userSessionID, password, vfo); err != nil {
+			return nil, err
+		}
+	}
 
 	// Track first time we see this user_session_id
 	if userSessionID != "" {
@@ -1014,8 +1036,15 @@ func (sm *SessionManager) createSpectrumSessionWithUserIDAndPassword(sourceIP, c
 		}
 	}
 
-	// Throttle session creation churn (reconnect loops) before doing any work
-	if err := sm.checkSessionCreateRate("spectrum", userSessionID, clientIP, password); err != nil {
+	// Throttle session creation churn (reconnect loops) before doing any work.
+	// Secondaries draw on a bucket of their own, for the reason the audio ones
+	// do: extra tiles coming up must not use up the creations the main
+	// spectrum needs to reconnect.
+	createKind := "spectrum"
+	if secondary {
+		createKind = "spectrum2"
+	}
+	if err := sm.checkSessionCreateRate(createKind, userSessionID, clientIP, password); err != nil {
 		return nil, err
 	}
 
@@ -1040,7 +1069,15 @@ func (sm *SessionManager) createSpectrumSessionWithUserIDAndPassword(sourceIP, c
 
 	log.Printf("DEBUG SPECTRUM: Checking limits for IP %s, UUID %s, password provided: %v, bypass result: %v",
 		clientIP, userSessionID, password != "", sm.config.Server.IsIPTimeoutBypassed(clientIP, password))
-	if clientIP != "" && !sm.config.Server.IsIPTimeoutBypassed(clientIP, password) {
+	// A secondary skips the user limits: it exists only alongside a live
+	// primary spectrum on the same UUID, which already holds that UUID's
+	// slot.  The daily budget is per IP and still applies.
+	if secondary {
+		if clientIP != "" && !sm.config.Server.IsIPTimeoutBypassed(clientIP, password) &&
+			sm.config.Server.MaxDailyTimePerIP > 0 && sm.dailyTracker.IsLimitExceeded(clientIP, sm.config.Server.MaxDailyTimePerIP) {
+			return nil, fmt.Errorf("daily time limit exceeded for your IP address (%d minutes per 24 hours)", sm.config.Server.MaxDailyTimePerIP/60)
+		}
+	} else if clientIP != "" && !sm.config.Server.IsIPTimeoutBypassed(clientIP, password) {
 		// If userSessionID is empty, treat as a unique user for each session
 		if userSessionID == "" {
 			// No UUID provided - count as unique user per session (legacy behavior)
@@ -1068,7 +1105,7 @@ func (sm *SessionManager) createSpectrumSessionWithUserIDAndPassword(sourceIP, c
 	// We need to check this BEFORE the IP limit check because replacing an existing
 	// session shouldn't count as a new UUID for IP limit purposes
 	isReplacingExistingSession := false
-	if userSessionID != "" {
+	if !secondary && userSessionID != "" {
 		if _, exists := sm.uuidSpectrumSessions[userSessionID]; exists {
 			isReplacingExistingSession = true
 		}
@@ -1076,7 +1113,7 @@ func (sm *SessionManager) createSpectrumSessionWithUserIDAndPassword(sourceIP, c
 
 	// Check if we've reached the maximum unique UUIDs per IP (if configured)
 	// Skip this check if the IP is in the bypass list OR if we're replacing an existing session
-	if sm.config.Server.MaxSessionsIP > 0 && clientIP != "" && userSessionID != "" && !isReplacingExistingSession {
+	if !secondary && sm.config.Server.MaxSessionsIP > 0 && clientIP != "" && userSessionID != "" && !isReplacingExistingSession {
 		if !sm.config.Server.IsIPTimeoutBypassed(clientIP, password) {
 			// Check if this is a new UUID for this IP
 			if uuidSet, exists := sm.ipToUUIDs[clientIP]; exists {
@@ -1096,6 +1133,37 @@ func (sm *SessionManager) createSpectrumSessionWithUserIDAndPassword(sourceIP, c
 				}
 			}
 			// If IP doesn't exist yet or UUID already exists for this IP, allow it
+		}
+	}
+
+	// A secondary replaces only its own index, never the primary or another
+	// secondary.  A loop, because the lock is down while the old one is
+	// destroyed: another connect for the same index may register in that gap,
+	// and overwriting its map entry would leave it running untracked -- out of
+	// reach of the orphan reaper, which works from the map.
+	for secondary {
+		existingSessionID, exists := sm.uuidSecondarySpectra[userSessionID][vfo]
+		if !exists {
+			break // the index is free
+		}
+		log.Printf("Replacing existing VFO %d spectrum session %s for UUID %s (reconnection detected)", vfo, existingSessionID, userSessionID)
+		sm.mu.Unlock()
+		if err := sm.DestroySession(existingSessionID); err != nil {
+			log.Printf("Warning: failed to destroy old VFO %d spectrum session %s: %v", vfo, existingSessionID, err)
+		}
+		sm.mu.Lock()
+		// The primary may have gone while the lock was down.
+		if _, ok := sm.uuidSpectrumSessions[userSessionID]; !ok {
+			return nil, errSecondarySpectrumNoPrimary
+		}
+		// A destroy that failed leaves the entry in place; the next pass would
+		// find it again and spin.
+		if sm.uuidSecondarySpectra[userSessionID][vfo] == existingSessionID {
+			if _, alive := sm.sessions[existingSessionID]; !alive {
+				delete(sm.uuidSecondarySpectra[userSessionID], vfo)
+			} else {
+				return nil, fmt.Errorf("could not replace VFO %d spectrum session", vfo)
+			}
 		}
 	}
 
@@ -1150,6 +1218,8 @@ func (sm *SessionManager) createSpectrumSessionWithUserIDAndPassword(sourceIP, c
 		Frequency:      frequency,
 		Mode:           "spectrum",
 		IsSpectrum:     true,
+		VFO:            vfo,
+		IsSecondary:    secondary,
 		BinCount:       binCount,
 		BinBandwidth:   binBandwidth,
 		CreatedAt:      time.Now(),
@@ -1215,14 +1285,23 @@ func (sm *SessionManager) createSpectrumSessionWithUserIDAndPassword(sourceIP, c
 			}
 		}
 		sm.userSessionUUIDs[userSessionID]++
-		// Track spectrum session for this UUID
-		sm.uuidSpectrumSessions[userSessionID] = sessionID
+		// Track spectrum session for this UUID.  uuidSpectrumSessions is
+		// primaries only: reconnect detection, the spectrum-only eviction and
+		// the Kiwi waterfall sync all mean "the listener's spectrum".
+		if secondary {
+			if sm.uuidSecondarySpectra[userSessionID] == nil {
+				sm.uuidSecondarySpectra[userSessionID] = make(map[int]string)
+			}
+			sm.uuidSecondarySpectra[userSessionID][vfo] = sessionID
+		} else {
+			sm.uuidSpectrumSessions[userSessionID] = sessionID
 
-		// If this UUID has no audio session and no existing audio-last-seen timestamp,
-		// start the spectrum-only eviction timer now (UUID connected without audio).
-		if _, hasAudio := sm.uuidAudioSessions[userSessionID]; !hasAudio {
-			if _, exists := sm.uuidAudioLastSeen[userSessionID]; !exists {
-				sm.uuidAudioLastSeen[userSessionID] = time.Now()
+			// If this UUID has no audio session and no existing audio-last-seen timestamp,
+			// start the spectrum-only eviction timer now (UUID connected without audio).
+			if _, hasAudio := sm.uuidAudioSessions[userSessionID]; !hasAudio {
+				if _, exists := sm.uuidAudioLastSeen[userSessionID]; !exists {
+					sm.uuidAudioLastSeen[userSessionID] = time.Now()
+				}
 			}
 		}
 	}
@@ -1239,6 +1318,11 @@ func (sm *SessionManager) createSpectrumSessionWithUserIDAndPassword(sourceIP, c
 	// Keyed by (ip, uuid) so audio+spectrum under the same UUID share one clock.
 	if clientIP != "" && userSessionID != "" {
 		sm.dailyTracker.RecordSessionStart(clientIP, userSessionID)
+	}
+
+	// A secondary is not a user arriving: the primary spectrum already did.
+	if secondary {
+		return session, nil
 	}
 
 	// Log session activity if this is a NEW UUID OR if adding spectrum to existing audio-only session
@@ -1605,7 +1689,9 @@ func (sm *SessionManager) UpdateSpectrumSessionByUserIDWithBinCount(userSessionI
 	// Find the spectrum session for this userSessionID
 	var spectrumSessionID string
 	for _, session := range sm.sessions {
-		if session.UserSessionID == userSessionID && session.IsSpectrum {
+		// The primary spectrum only: a VFO's own tile is not the listener's
+		// waterfall, and which of several a map walk found first would be luck.
+		if session.UserSessionID == userSessionID && session.IsSpectrum && !session.IsSecondary {
 			spectrumSessionID = session.ID
 			break
 		}
@@ -2273,8 +2359,18 @@ func (sm *SessionManager) DestroySession(sessionID string) error {
 			}
 		}
 
-		// Remove from audio/spectrum session tracking
-		if session.IsSecondary {
+		// Remove from audio/spectrum session tracking.  A secondary spectrum
+		// is checked first: it is both IsSpectrum and IsSecondary, and belongs
+		// in neither the audio secondaries nor the primary spectrum map.
+		if session.IsSecondary && session.IsSpectrum {
+			if byVFO := sm.uuidSecondarySpectra[session.UserSessionID]; byVFO[session.VFO] == sessionID {
+				delete(byVFO, session.VFO)
+				if len(byVFO) == 0 {
+					delete(sm.uuidSecondarySpectra, session.UserSessionID)
+					delete(sm.spectrumOrphanSince, session.UserSessionID)
+				}
+			}
+		} else if session.IsSecondary {
 			if byVFO := sm.uuidSecondaryAudio[session.UserSessionID]; byVFO[session.VFO] == sessionID {
 				delete(byVFO, session.VFO)
 				if len(byVFO) == 0 {
@@ -2469,6 +2565,7 @@ func (sm *SessionManager) cleanupLoop() {
 	for range ticker.C {
 		sm.cleanupInactiveSessions()
 		sm.reapOrphanedSecondaries()
+		sm.reapOrphanedSecondarySpectra()
 		sm.cleanupSpectrumOnlySessions()
 		sm.cleanupExpiredKickedUUIDs()
 		sm.cleanupOrphanedUserAgents()

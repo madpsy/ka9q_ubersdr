@@ -271,6 +271,8 @@ esbuild audiovfo.entry.js --bundle --format=cjs --platform=node \
     --outfile=.build/audiovfo.cjs --log-level=warning
 esbuild subreceivers.entry.js --bundle --format=cjs --platform=node \
     --outfile=.build/subreceivers.cjs --log-level=warning
+esbuild spectrumtiles.entry.js --bundle --format=cjs --platform=node \
+    --outfile=.build/spectrumtiles.cjs --log-level=warning
 esbuild vfowatch.entry.js --bundle --format=cjs --platform=node \
     --outfile=.build/vfowatch.cjs --log-level=warning
 esbuild vfolistenui.entry.js --bundle --format=cjs --platform=node \
@@ -621,6 +623,8 @@ node vfopan.test.js
 node squelchstate.test.js
 node audiovfo.test.js
 node subreceivers.test.js
+node spectrumtiles.test.js
+node spectrumvfo.test.js
 node vfowatch.test.js
 node vfolistenui.test.js
 node vfospanel.test.js

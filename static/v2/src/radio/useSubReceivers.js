@@ -13,7 +13,7 @@
 import { useEffect, useState } from '../react.js';
 import { useRadio } from './RadioContext.jsx';
 import { getSubReceivers } from './subReceivers.js';
-import { getVfoLimit, onVfoLimit } from './session.js';
+import { getSpectrumVfoLimit, getVfoLimit, onSpectrumVfoLimit, onVfoLimit } from './session.js';
 
 // What a panel sees before there is a player to hang the engine on — a test, or
 // the first render of a page still building its radio: one VFO and nothing heard.
@@ -60,6 +60,17 @@ export function useMultiVfoRouting() {
  * to know whether listening is on offer at all, and should not re-render at the
  * meter rate useSubReceivers samples at.
  */
+/** The server's spectrum feed count, as state (session.js getSpectrumVfoLimit). */
+export function useSpectrumVfoLimit() {
+    const [n, setN] = useState(getSpectrumVfoLimit);
+    useEffect(() => {
+        const off = onSpectrumVfoLimit(setN);
+        setN(getSpectrumVfoLimit());
+        return () => { off(); };
+    }, []);
+    return n;
+}
+
 export function useVfoLimit() {
     const [n, setN] = useState(getVfoLimit);
     useEffect(() => {

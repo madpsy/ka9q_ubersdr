@@ -142,6 +142,18 @@ func (rlm *RateLimiterManager) AllowSpectrum(uuid string) bool {
 	return limiters.spectrum.Allow()
 }
 
+// AllowSpectrumVFO is AllowSpectrum for one of a listener's spectra.  VFO 0
+// is the primary and shares AllowSpectrum's bucket; each secondary spectrum (a
+// VFO's own tile) has a bucket of its own, for the reason AllowAudioVFO gives:
+// every tile follows its own VFO, and a secondary must not use up the budget
+// the main spectrum's zoom and pan need.
+func (rlm *RateLimiterManager) AllowSpectrumVFO(uuid string, vfo int) bool {
+	if vfo <= 0 {
+		return rlm.AllowSpectrum(uuid)
+	}
+	return rlm.AllowSpectrum(fmt.Sprintf("%s|vfo%d", uuid, vfo))
+}
+
 // RemoveUUID removes rate limiters for a UUID (cleanup when user disconnects)
 func (rlm *RateLimiterManager) RemoveUUID(uuid string) {
 	rlm.mu.Lock()

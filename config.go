@@ -388,7 +388,7 @@ type ServerConfig struct {
 	SessionsPerMinute               int               `yaml:"sessions_per_minute"`       // /connection endpoint requests per minute per IP (0 = unlimited)
 	SessionCreateRateLimit          int               `yaml:"session_create_rate_limit"` // New sessions per minute per user (UUID), separately for audio and spectrum (0 = default 6, negative = unlimited)
 	SessionCreateBurst              int               `yaml:"session_create_burst"`      // New sessions allowed back-to-back before the per-minute rate bites (0 = default 3)
-	AudioVFOs                       int               `yaml:"audio_vfos"`                // Audio channels one listener may hear at once (0 = default 2, 1 = off, max 4; bypassed users always get 4)
+	AudioVFOs                       int               `yaml:"audio_vfos"`                // Audio channels one listener may hear at once, and spectrum tiles they may show (0 = default 2, 1 = off, max 4; bypassed users always get 4)
 	EnforceSessionIPMatch           bool              `yaml:"enforce_session_ip_match"`  // Enforce that WebSocket connections must come from same IP as /connection (default: false)
 	TimeoutBypassIPs                []string          `yaml:"timeout_bypass_ips"`        // List of IPs/CIDRs that bypass idle and max session time limits
 	TrustedProxyIPs                 []string          `yaml:"trusted_proxy_ips"`         // List of IPs/CIDRs to trust X-Real-IP header from

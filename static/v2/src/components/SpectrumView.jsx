@@ -15,7 +15,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { useMeters, useRadio } from '../radio/RadioContext.jsx';
 import { getPalette } from '../lib/palettes.js';
 import {
-    clamp, formatFilterWidth, formatFreqExact, formatFreqShort, formatSpan,
+    clamp, formatFilterWidth, formatFreqExact, formatFreqShort, formatHz, formatSpan,
 } from '../lib/format.js';
 import {
     FILTER_WIDTH_STEP, MAX_FREQ, MIN_FREQ, MODE_BY_ID, SQUELCH_MIN,
@@ -42,7 +42,7 @@ import {
     alphaOf, easeLevel, listenEdgeAt, listeningPassbands, markBoost, overlayAlpha, passbandAt, passbandsKey,
     shiftTarget, touchVfo, washAlpha,
 } from '../lib/vfoMarks.js';
-import { vfoRgba } from '../lib/vfoColours.js';
+import { vfoColour, vfoRgba } from '../lib/vfoColours.js';
 import { getSubReceivers } from '../radio/subReceivers.js';
 import { getVfoLimit } from '../radio/session.js';
 import { squelchBrightens } from '../radio/squelchState.js';
@@ -1031,10 +1031,94 @@ function SpectrumStats({ place, bottom, onClose }) {
     );
 }
 
-export default function SpectrumView() {
+// ---- an inactive tile's chrome ----------------------------------------------
+//
+// In place of the toolbar: whose tile this is and where that VFO is, in one
+// slim row. Subscribed to the feed rather than to React, so a listening VFO
+// being tuned updates its row without re-rendering the whole spectrum.
+function TileHeader({ id, feed }) {
+    const [tn, setTn] = useState(feed.tuning);
+    useEffect(() => {
+        setTn(feed.tuning);
+        return feed.on('tuning', setTn);
+    }, [feed]);
+    const mode = tn ? ((MODE_BY_ID[tn.mode] || {}).label || String(tn.mode || '').toUpperCase()) : '';
+    return (
+        <div className="spectrum__tilehead" style={{ '--vfo-colour': vfoColour(id) }}>
+            <span className="tag tag--vfo">{id}</span>
+            {tn && tn.frequency > 0 && (
+                <>
+                    {/* As the VFOs panel writes it, so a tile and its row read alike. */}
+                    <span className="spectrum__tilefreq">{formatHz(tn.frequency)}</span>
+                    <span className="spectrum__tilemode">{mode}</span>
+                    <span className="spectrum__tilewidth">{formatFilterWidth(tn.bandwidthLow, tn.bandwidthHigh)}</span>
+                </>
+            )}
+            <span className="spectrum__tilehint">Click to switch</span>
+        </div>
+    );
+}
+
+// What an inactive tile's socket is doing, when it is not simply streaming. A
+// reconnect is a corner note rather than a cover, so a blip does not flash the
+// whole tile; a tile that cannot stream at all is dimmed and says why.
+function TileOverlay({ feed }) {
+    const [, bump] = useState(0);
+    const [paused, setPaused] = useState(spectrumPaused);
+    useEffect(() => feed.on('state', () => bump((n) => n + 1)), [feed]);
+    useEffect(() => onSpectrumPaused(setPaused), []);
+    const st = feed.connState;
+    if (st === 'open' && !feed.refused) return null;
+    // Not yet up: queued behind the stagger, or on its way. A note, not a
+    // cover — there is nothing wrong.
+    if (!feed.refused && !paused && st !== 'rejected') {
+        return (
+            <span className="spectrum__tilenote">
+                {st === 'reconnecting' ? 'Reconnecting…' : 'Starting…'}
+            </span>
+        );
+    }
+    const why = feed.refused || (paused ? 'Spectrum paused' : 'Not available just now');
+    return (
+        <div className="spectrum__tilecover" aria-live="polite">
+            <span>{why}</span>
+        </div>
+    );
+}
+
+// How long after a tile is clicked into being the main spectrum a press on it
+// is ignored. A double-click on a tile is two presses, and the second would
+// otherwise land on the main spectrum it has just become and tune — the one
+// thing a click on a tile must not do. Longer than a double-click, shorter
+// than anyone reaching for the dial on purpose.
+const TILE_SETTLE_MS = 450;
+
+// What an inactive tile draws before its feed has a view or a tuning: nothing
+// on screen, rather than the main receiver's numbers on someone else's band.
+const NO_VIEW = Object.freeze({ centerFreq: 0, span: 0, binCount: 0, binBandwidth: 0 });
+const NO_TUNING = Object.freeze({ frequency: 0, mode: 'usb', bandwidthLow: 0, bandwidthHigh: 0 });
+
+/**
+ * The spectrum and waterfall.
+ *
+ * With no props this is the main spectrum exactly as it has always been: it
+ * draws RadioContext's spectrum connection and every gesture drives the
+ * receiver. The props are the tile grid's (components/SpectrumGrid.jsx):
+ *
+ *   feed   a TileFeed (radio/spectrumTiles.js) to draw from instead of the
+ *          connection itself — the same frames, held back across a swap, so a
+ *          tile's history is never re-aligned to another band's frames.
+ *   vfoTag {id} — the active tile's VFO letter, on its toolbar.
+ *   tile   {id, onSelect} — an inactive tile. It draws its feed and the
+ *          passband its VFO is on, in that VFO's colour, and does nothing else:
+ *          no toolbar, no gestures, no overlays. A press anywhere on it calls
+ *          onSelect, which makes its VFO the current one without tuning.
+ */
+export default function SpectrumView({ feed = null, vfoTag = null, tile = null } = {}) {
     const radio = useRadio();
     const display = useDisplay();
     const { spectrumConn, tuning, actions, view, meters, locked } = radio;
+    const inactive = !!(tile && feed);
 
     // The spectrum socket has been closed after a long spell of nothing (see
     // IdleWatch, and PAUSE_CHOICES for why that is a setting and not a rule).
@@ -1131,9 +1215,38 @@ export default function SpectrumView() {
 
     // Mirrors of React values the draw loop reads; refs avoid re-subscribing.
     const cfgRef = useRef({ centerFreq: 0, span: 0, binCount: 0, binBandwidth: 0 });
-    cfgRef.current = view;
+    cfgRef.current = feed ? (feed.view || NO_VIEW) : view;
     const tuneRef = useRef(tuning);
-    tuneRef.current = tuning;
+    tuneRef.current = inactive ? (feed.tuning || NO_TUNING) : tuning;
+    // A feed's view and an inactive tile's tuning move without React: a pan on
+    // a tile's own connection, a listening VFO tuned from a control surface.
+    // Straight into the refs the draw loop reads, as a frame does.
+    useEffect(() => {
+        if (!feed) return undefined;
+        const offs = [feed.on('view', (v) => {
+            cfgRef.current = v || NO_VIEW;
+            gfx.current.dirty = true;
+        })];
+        if (inactive) {
+            offs.push(feed.on('tuning', (tn) => {
+                tuneRef.current = tn || NO_TUNING;
+                gfx.current.dirty = true;
+            }));
+        }
+        return () => { for (const off of offs) off(); };
+    }, [feed, inactive]);
+    // When this tile last went from inactive to the main spectrum, for the
+    // press guard in onPointerDown.
+    if (gfx.current.tileInactive && !inactive) gfx.current.activatedAt = performance.now();
+    // Whether this is an inactive tile, for the draw loop — which outlives a
+    // swap and must not read `inactive` from the render it was started in.
+    gfx.current.tileInactive = inactive;
+    // An inactive tile's passband in its VFO's colour, so a tile reads as
+    // whose it is without its header. The draw loop picks this up in place of
+    // the dial and edge colours.
+    gfx.current.markOverride = inactive
+        ? { dial: vfoColour(tile.id), edge: vfoRgba(tile.id, 0.75) }
+        : null;
     const dispRef = useRef(display);
     dispRef.current = display;
     // The VFOs listened to alongside the main receiver, and the squelch they
@@ -1174,7 +1287,8 @@ export default function SpectrumView() {
     // other two — and only while both ends want it: the operator's ui-config and
     // the listener's own switch in the Display panel.
     const station = useStationOverlay(
-        viewMode === 'split'
+        !inactive
+        && viewMode === 'split'
         && display.server.stationIdOverlay
         && display.stationInfo !== false,
     );
@@ -1404,20 +1518,26 @@ export default function SpectrumView() {
     // ---- data -----------------------------------------------------------
 
     useEffect(() => {
-        const off = spectrumConn.on('frame', ({ bins, replay }) => {
+        // A tile draws its feed, which is the connection behind it with the
+        // frames of a swap held back; the main spectrum alone draws the
+        // connection directly, as it always has.
+        const source = feed || spectrumConn;
+        const off = source.on('frame', ({ bins, replay }) => {
             const g = gfx.current;
             g.bins = bins;
             // The view these bins were taken in, read off the connection as
             // they arrive. The React view trails it by a render, and peak hold
             // folded a frame of the new view into the old one's pixels would
             // keep that ghost for as long as it holds — forever at decay 0.
-            g.binsView = { centre: spectrumConn.centerFreq, span: spectrumConn.span };
+            g.binsView = feed
+                ? (feed.binsView() || { centre: 0, span: 0 })
+                : { centre: spectrumConn.centerFreq, span: spectrumConn.span };
             g.rowsPending++;
             g.dirty = true;
             // What a replayed frame was tuned to, for the ghost passband —
             // taken per frame, so it changes where the history does. Live
-            // frames clear it.
-            g.ghost = replay ? getTimeshift().replayTuning : null;
+            // frames clear it. Timeshift replays the main receiver only.
+            g.ghost = replay && !inactive ? getTimeshift().replayTuning : null;
             // A hidden tab gets no animation frames, so the loop below never
             // runs and every frame but the last is lost — the waterfall comes
             // back with a gap the length of the absence. With "Update in
@@ -1439,7 +1559,7 @@ export default function SpectrumView() {
             }
         });
         return off;
-    }, [spectrumConn]);
+    }, [spectrumConn, feed, inactive]);
 
     // ---- draw loop ------------------------------------------------------
     //
@@ -1574,7 +1694,10 @@ export default function SpectrumView() {
             // sleeps otherwise, so "FPS" and "frames in" were the same number
             // twice. The rate the browser is managing is a different fact, and
             // the only one of the two this counter can tell you.
-            countFrame();
+            // The main spectrum's loop only: the tiles beside it run their own
+            // loops in the same animation frames, and counting those too would
+            // read as a machine managing four times its refresh rate.
+            if (!g.tileInactive) countFrame();
             const d = dispRef.current;
             if (!g.bins) return;
 
@@ -1622,8 +1745,10 @@ export default function SpectrumView() {
 
             // The listening VFOs and how bright each passband is, once per
             // painted frame. See listeningNow and easeBrightness.
-            g.listen = listeningNow(subsRef.current, tuneRef.current);
-            easeBrightness(g, d, squelchRef.current, meters.current, tuneRef.current,
+            // An inactive tile is one VFO's picture: no other VFO's passbands
+            // on it, and no squelch brighten — that is the main receiver's.
+            g.listen = g.tileInactive ? [] : listeningNow(subsRef.current, tuneRef.current);
+            easeBrightness(g, d, g.tileInactive ? null : squelchRef.current, meters.current, tuneRef.current,
                 g.drawAt ? now - g.drawAt : 0);
 
             drawFrame(g, d, {
@@ -1800,7 +1925,7 @@ export default function SpectrumView() {
     // as the peak markers are. Null whenever the monitor is off or has not
     // measured yet, which is what makes the marks absent rather than drawn at
     // some default.
-    gfx.current.freqRef = refMarks(radio.serverInfo);
+    gfx.current.freqRef = inactive ? null : refMarks(radio.serverInfo);
     // Whether the measure tool has the pointer, for the hover band — see
     // hoverBandPx. Marked dirty on the change rather than left to the next
     // frame: the spectrum can be paused, and toggling the tool would then leave
@@ -2178,6 +2303,13 @@ export default function SpectrumView() {
         // Right button: the context menu handler deals with it, and starting a
         // pan here would drag the view out from under the menu.
         if (e.button === 2) return;
+        // A tile that has just been clicked into being the main spectrum: the
+        // second press of a double-click lands here, and a click on a tile
+        // never tunes. See TILE_SETTLE_MS.
+        if (performance.now() - (gfx.current.activatedAt || -Infinity) < TILE_SETTLE_MS) {
+            e.preventDefault();
+            return;
+        }
         const el = wrapRef.current;
         if (!el) return;
         el.setPointerCapture(e.pointerId);
@@ -2806,10 +2938,10 @@ export default function SpectrumView() {
     // listener has to be registered explicitly as non-passive.
     useEffect(() => {
         const el = wrapRef.current;
-        if (!el) return undefined;
+        if (!el || inactive) return undefined;
         el.addEventListener('wheel', onWheel, { passive: false });
         return () => el.removeEventListener('wheel', onWheel);
-    }, [onWheel]);
+    }, [onWheel, inactive]);
 
     const span = view.span || 0;
     const anchorTuned = resolveZoomAnchor(display.zoomAnchor, mobile) === 'tuned';
@@ -2850,10 +2982,28 @@ export default function SpectrumView() {
     }, []));
 
     return (
-        <div className="spectrum">
-            {!bare && (
+        <div className={`spectrum${inactive ? ' spectrum--tile' : ''}`}>
+            {inactive && <TileHeader id={tile.id} feed={feed} />}
+            {/* The marker bar's room, kept empty: the main tile has the bar
+                under its toolbar and this one has neither, and without the gap
+                tiles side by side would not line up, and a click would change
+                both pictures' heights. Measured by the grid (--sgrid-gap). */}
+            {inactive && <div className="spectrum__tilegap" aria-hidden="true" />}
+            {!bare && !inactive && (
                 <div className="spectrum__toolbar">
                     <div className="spectrum__meta" ref={metaRef}>
+                        {/* The active tile's VFO, when there is a grid of them:
+                            the one thing that says which of the tiles is the
+                            receiver you are tuning. */}
+                        {vfoTag && (
+                            <span
+                                className="tag tag--vfo"
+                                style={{ '--vfo-colour': vfoColour(vfoTag.id) }}
+                                title={`VFO ${vfoTag.id} — the main receiver; click another tile to switch to it`}
+                            >
+                                {vfoTag.id}
+                            </span>
+                        )}
                         {/* The span, the centre and the receiver's frequency accuracy are
                             all off on a phone, and the first to go on anything else — see
                             the keep order above. They are context rather than control:
@@ -3282,18 +3432,46 @@ export default function SpectrumView() {
                 </div>
             )}
 
-            <MarkerBar width={sizes.w} />
+            {!inactive && <MarkerBar width={sizes.w} />}
 
+            {/* One element whether this is the main spectrum or an inactive
+                tile, with every child in the same place either way: a click
+                swaps which tile is which, and a remounted canvas would come
+                back blank. Only the handlers change. */}
             <div
-                className={`spectrum__canvas${measuring ? ' spectrum__canvas--measuring' : ''}`}
+                className={`spectrum__canvas${measuring && !inactive ? ' spectrum__canvas--measuring' : ''}`
+                    + (inactive ? ' spectrum__canvas--tile' : '')}
                 ref={wrapRef}
-                onContextMenu={onContextMenu}
-                onPointerDown={onPointerDown}
-                onPointerMove={onPointerMove}
-                onPointerUp={onPointerUp}
-                onPointerCancel={onPointerCancel}
-                onPointerLeave={onPointerLeave}
+                {...(inactive ? {
+                    role: 'button',
+                    tabIndex: 0,
+                    'aria-label': `Switch to VFO ${tile.id}`,
+                    title: `Switch to VFO ${tile.id}`,
+                    // A press picks; it never tunes, so where on the tile it
+                    // lands does not matter. The primary button only — a
+                    // right-click is not a request to switch.
+                    onPointerDown: (e) => {
+                        if (e.button !== 0) return;
+                        e.preventDefault();
+                        tile.onSelect();
+                    },
+                    onContextMenu: (e) => e.preventDefault(),
+                    onKeyDown: (e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            tile.onSelect();
+                        }
+                    },
+                } : {
+                    onContextMenu,
+                    onPointerDown,
+                    onPointerMove,
+                    onPointerUp,
+                    onPointerCancel,
+                    onPointerLeave,
+                })}
             >
+                {inactive && <TileOverlay feed={feed} />}
                 {/* Paused: the display is not live, and says so over the middle
                     of itself. Inside the canvas box on purpose — it dims the
                     spectrum and the waterfall and nothing else, so the toolbar
@@ -3305,7 +3483,7 @@ export default function SpectrumView() {
                     there twenty minutes ago is the one thing a stale display must
                     not offer, and the gesture it would otherwise start belongs to
                     the wrapper this sits inside — hence the stopPropagation. */}
-                {paused && (
+                {paused && !inactive && (
                     <div
                         className="spectrum__paused"
                         onPointerDown={(e) => e.stopPropagation()}
@@ -3342,15 +3520,15 @@ export default function SpectrumView() {
                     presses belong to it. Given the same clearance the stats
                     readout gets, and for the same reason: the ruler along the
                     bottom is a different height in each view mode. */}
-                <MeasureOverlay view={view} bottom={(wfScaleH || SCALE_H) + STATS_GAP} />
-                {statsAt !== 'off' && (
+                {!inactive && <MeasureOverlay view={view} bottom={(wfScaleH || SCALE_H) + STATS_GAP} />}
+                {!inactive && statsAt !== 'off' && (
                     <SpectrumStats
                         place={statsAt}
                         bottom={(wfScaleH || SCALE_H) + STATS_GAP}
                         onClose={() => display.set({ spectrumStats: 'off' })}
                     />
                 )}
-                {hoverInfo && hoverInfo.db != null && (
+                {!inactive && hoverInfo && hoverInfo.db != null && (
                     <div
                         className="spec-tip"
                         style={{
@@ -3406,17 +3584,17 @@ export default function SpectrumView() {
                     ref={scaleRef}
                     className={'spectrum__pane spectrum__pane--scale'
                         + (viewMode === 'split' ? ' spectrum__pane--split' : '')
-                        + (canSplitDrag ? ' spectrum__pane--grab' : '')}
-                    title={viewMode === 'split'
+                        + (canSplitDrag && !inactive ? ' spectrum__pane--grab' : '')}
+                    title={!inactive && viewMode === 'split'
                         ? (canSplitDrag
                             ? 'Drag up or down to share the height between the spectrum and the waterfall — double-click to reset'
                             : 'Double-click to reset the split — dragging is switched off in the Display panel')
                         : undefined}
-                    onPointerDown={onSplitDown}
-                    onPointerMove={onSplitMove}
-                    onPointerUp={onSplitUp}
-                    onPointerCancel={onSplitUp}
-                    onDoubleClick={onSplitDouble}
+                    onPointerDown={inactive ? undefined : onSplitDown}
+                    onPointerMove={inactive ? undefined : onSplitMove}
+                    onPointerUp={inactive ? undefined : onSplitUp}
+                    onPointerCancel={inactive ? undefined : onSplitUp}
+                    onDoubleClick={inactive ? undefined : onSplitDouble}
                 />
                 {/* The waterfall canvas overhangs this box and the box clips it,
                     which is what gives the scroll a row to slide in. The marks
@@ -3945,7 +4123,8 @@ function drawFrame(g, d, ctx) {
     const ceil = d.autoRange ? (g.clampedCeil != null ? g.clampedCeil : g.autoCeil) : d.ceilDb;
     const range = Math.max(1, ceil - floor);
 
-    const { dial: colVfoLine, edge: colEdge } = markColors(d);
+    // An inactive tile wears its VFO's colour on its passband instead.
+    const { dial: colVfoLine, edge: colEdge } = g.markOverride || markColors(d);
 
     drawWaterfall(g, d, wf, wfMarks, heatH != null ? heatH : wfH, pxW, floor, range,
         commitRow, cfg, tuning, colVfoLine, colEdge);
@@ -4536,7 +4715,7 @@ function drawDss(g, d, dss, dssH, pxW, floor, range, commitRow, now, cfg, tuning
     // Over the terrain, after it — the rasteriser writes the whole canvas, so
     // anything drawn before it would be painted out.
     if (cfg && tuning) {
-        const { dial, edge } = markColors(d);
+        const { dial, edge } = g.markOverride || markColors(d);
         drawDssMarks(ctx, dss.width, dss.height, cfg, tuning, g.dpr, dial, edge);
     }
 }

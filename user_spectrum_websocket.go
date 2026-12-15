@@ -180,6 +180,18 @@ func (swsh *UserSpectrumWebSocketHandler) HandleSpectrumWebSocket(w http.Respons
 	// replace are not what any client asks for.
 	useV2 := spectrumVersion >= 2 && useBinary8
 
+	// Which of the listener's VFOs this spectrum is for: absent is 0, the
+	// primary, exactly as before.  1..N-1 is a secondary spectrum -- a VFO's
+	// own tile -- see session_secondary_spectrum.go.  Anything that is not a
+	// non-negative integer is refused rather than read as 0: a client asking
+	// for a secondary and silently getting a replacement primary would tear
+	// down its own main spectrum.
+	vfo, err := parseAudioVFOParam(query.Get("vfo"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
 	// Optional initial view parameters — client passes these on reconnect so the
 	// session starts at the correct frequency/zoom immediately, with no post-connect
 	// zoom/pan round-trip needed.
@@ -284,7 +296,12 @@ func (swsh *UserSpectrumWebSocketHandler) HandleSpectrumWebSocket(w http.Respons
 	startStatsLogger()
 
 	// Create spectrum session with IP tracking, user session ID, and bypass password
-	session, err := swsh.sessions.CreateSpectrumSessionWithUserIDAndPassword(sourceIP, clientIP, userSessionID, password)
+	var session *Session
+	if vfo > 0 {
+		session, err = swsh.sessions.CreateSecondarySpectrumSession(sourceIP, clientIP, userSessionID, password, vfo)
+	} else {
+		session, err = swsh.sessions.CreateSpectrumSessionWithUserIDAndPassword(sourceIP, clientIP, userSessionID, password)
+	}
 	if err != nil {
 		log.Printf("Failed to create spectrum session: %v", err)
 
@@ -405,7 +422,7 @@ func (swsh *UserSpectrumWebSocketHandler) handleMessages(conn *wsConn, session *
 		swsh.sessions.TouchSession(session.ID)
 
 		// Check rate limit for this UUID (skip ping messages)
-		if msg.Type != "ping" && !swsh.rateLimiterManager.AllowSpectrum(session.UserSessionID) {
+		if msg.Type != "ping" && !swsh.rateLimiterManager.AllowSpectrumVFO(session.UserSessionID, session.VFO) {
 			// Record rate limit error in Prometheus
 			if swsh.prometheusMetrics != nil {
 				swsh.prometheusMetrics.RecordRateLimitError("spectrum")

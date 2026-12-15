@@ -27,13 +27,24 @@
 // a button that matches main's again. The main row's sliders are simply main's,
 // so every heard row has the same controls in the same places. The squelch
 // slider carries the live SNR on its track, which is the row's meter too.
+//
+// And, where the desktop layout has a grid to put it in, a spectrum toggle on
+// every row: give this VFO a spectrum and waterfall of its own beside the main
+// one (components/SpectrumGrid.jsx). Off by default. Independent of the speaker
+// — a VFO can be watched without being heard — and on the active row it means
+// "keep a tile when I switch away", since the active VFO is always the main
+// spectrum anyway. Clicking a tile switches to it, and turns this on for the
+// VFO it left so the grid does not reshuffle — which is why it can come on
+// here without being pressed.
 
 import React, { useEffect, useRef, useState } from '../react.js';
 import { useRadio } from '../radio/RadioContext.jsx';
 import {
     LISTEN_IQ_REASON, VFO_IDS, copyVfo, getVfos, isListening, listenEdges, listenOf, listenThreshold,
-    listenTuning, listeningVfos, nextScanVfo, onVfosChanged, scannableVfos, selectVfo,
+    listenTuning, listeningVfos, nextScanVfo, onVfosChanged, scannableVfos, selectVfo, setVfoSpectrum,
 } from '../lib/vfos.js';
+import { spectrumToggle } from '../lib/spectrumTiles.js';
+import { getSpectrumTiles } from '../radio/spectrumTiles.js';
 import {
     SCAN_DWELL_MS, SCAN_MODE_DWELL_MS, SCAN_MODE_SETTLE_MS, SCAN_SETTLE_MS,
 } from '../lib/scanner.js';
@@ -43,10 +54,27 @@ import {
     FILTER_WIDTH_MIN, FILTER_WIDTH_STEP, SQUELCH_MAX, SQUELCH_MIN, SQUELCH_STEP, edgesForWidth, isIQ,
     isWideIQ, maxFilterWidth,
 } from '../radio/constants.js';
-import { useSubReceivers } from '../radio/useSubReceivers.js';
+import { useSpectrumVfoLimit, useSubReceivers } from '../radio/useSubReceivers.js';
 import { vfoColour } from '../lib/vfoColours.js';
 import { touchVfo } from '../lib/vfoMarks.js';
 import { Icon, Slider } from '../components/ui.jsx';
+
+/**
+ * Whether there is a tile grid on screen for a spectrum toggle to act on: the
+ * desktop layout's centre mounts one, the phone layout does not — and a toggle
+ * that could never show anything is worse than none.
+ */
+function useTileGrid(radio) {
+    const tiles = radio && radio.spectrumConn ? getSpectrumTiles(radio.spectrumConn) : null;
+    const [on, setOn] = useState(() => !!(tiles && tiles.enabled));
+    useEffect(() => {
+        if (!tiles) return undefined;
+        setOn(tiles.enabled);
+        return tiles.on('change', (snap) => setOn(!!snap.enabled));
+    }, [tiles]);
+    return on;
+}
+
 
 /**
  * What each slot holds, with the active one taken from live tuning.
@@ -349,6 +377,11 @@ export default function VfosPanel({ minimal }) {
     const full = extras >= spare;
     const rows = rowsFor(vfos, tuning, canListen);
     const anyListening = rows.some((v) => v.listening);
+    // The spectrum toggles, where there is a grid for them to fill and a
+    // server that can feed more than one spectrum — its own count, which a
+    // server from before tiles leaves at 1 however many VFOs it plays.
+    const specLimit = useSpectrumVfoLimit();
+    const tileGrid = useTileGrid(radio) && specLimit > 1;
 
     // Picking a VFO by hand is taking the dial back, so it ends the scan rather
     // than being stepped off 250 ms later. A listening one swaps with the main
@@ -497,6 +530,31 @@ export default function VfosPanel({ minimal }) {
         );
     };
 
+    // "Show this one's spectrum as well" — a tile of its own. The same shape as
+    // the speaker beside it and the same rules for being disabled: never while
+    // on, so it can always be switched off.
+    const spectrumButton = (v) => {
+        const { on, blocked, title } = spectrumToggle(vfos, v, specLimit);
+        return (
+            <button
+                type="button"
+                className={`vfos__spk vfos__spec${on ? ' is-on' : ''}${blocked ? ' is-disabled' : ''}`}
+                style={{ '--vfo-colour': v.active ? 'var(--accent)' : vfoColour(v.id) }}
+                aria-pressed={on}
+                aria-disabled={!!blocked}
+                aria-label={`Show VFO ${v.id}'s spectrum`}
+                title={title}
+                onClick={(e) => {
+                    if (e && e.stopPropagation) e.stopPropagation();
+                    if (blocked) return;
+                    setVfoSpectrum(v.id, !on);
+                }}
+            >
+                <Icon.ViewSpectrum size={14} />
+            </button>
+        );
+    };
+
     // The second line of the expanded view, in two rows: how the VFO is heard
     // (where, whether, how loud), then what it lets through (squelch and
     // filter width) — two sliders side by side, so the rows of four VFOs line
@@ -635,6 +693,7 @@ export default function VfosPanel({ minimal }) {
                 <div className="vfos__line">
                     {rowButton(v)}
                     {v.active ? <span className="vfos__ctl-gap" /> : speaker(v)}
+                    {tileGrid && spectrumButton(v)}
                     {/* Compact: the same answers in one line — the meter for
                         a VFO beside the main one, and where each is heard. */}
                     {minimal && v.listening && <MiniMeter live={live} title={refused ? note : null} />}
@@ -655,6 +714,7 @@ export default function VfosPanel({ minimal }) {
                 <div className="vfos__hint">
                     <span className="vfos__hint-text">
                         Click a VFO to switch · <Icon.Volume size={12} /> to listen at the same time
+                        {tileGrid && <> · <Icon.ViewSpectrum size={12} /> to see its spectrum</>}
                     </span>
                     <span className="vfos__hint-count" title={`Up to ${spare} VFO${spare === 1 ? '' : 's'} can play beside the main one on this receiver`}>
                         {extras} of {spare} extra

@@ -2128,7 +2128,30 @@ button.lsn-dot::after {
     overflow: hidden;
     text-overflow: ellipsis;
 }
-.spectrum--tile .spectrum__canvas--tile { cursor: pointer; }
+.spectrum--tile .spectrum__canvas--tile,
+.spectrum--tile .spectrum__tilehead { cursor: pointer; }
+/* Close this tile: the same as its switch in the VFOs panel. */
+.spectrum__tileclose {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    margin-left: 2px;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-dim);
+    cursor: pointer;
+}
+.spectrum__tileclose:hover {
+    color: var(--text);
+    background: rgba(255, 255, 255, 0.08);
+    border-color: var(--border);
+}
+.spectrum__tileclose:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .spectrum--tile:hover { border-color: var(--vfo-colour-hover, var(--text-dim)); }
 .spectrum__canvas--tile:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 

@@ -1036,7 +1036,11 @@ function SpectrumStats({ place, bottom, onClose }) {
 // In place of the toolbar: whose tile this is and where that VFO is, in one
 // slim row. Subscribed to the feed rather than to React, so a listening VFO
 // being tuned updates its row without re-rendering the whole spectrum.
-function TileHeader({ id, feed }) {
+//
+// The row is part of the tile, so a press on it switches like a press on the
+// picture does. The × at its end closes the tile instead — the same as its
+// switch in the VFOs panel — and keeps its press to itself.
+function TileHeader({ id, feed, onSelect, onClose }) {
     const [tn, setTn] = useState(feed.tuning);
     useEffect(() => {
         setTn(feed.tuning);
@@ -1044,7 +1048,16 @@ function TileHeader({ id, feed }) {
     }, [feed]);
     const mode = tn ? ((MODE_BY_ID[tn.mode] || {}).label || String(tn.mode || '').toUpperCase()) : '';
     return (
-        <div className="spectrum__tilehead" style={{ '--vfo-colour': vfoColour(id) }}>
+        <div
+            className="spectrum__tilehead"
+            style={{ '--vfo-colour': vfoColour(id) }}
+            title={`Switch to VFO ${id}`}
+            onPointerDown={(e) => {
+                if (e.button !== 0) return;
+                e.preventDefault();
+                onSelect();
+            }}
+        >
             <span className="tag tag--vfo">{id}</span>
             {tn && tn.frequency > 0 && (
                 <>
@@ -1055,6 +1068,21 @@ function TileHeader({ id, feed }) {
                 </>
             )}
             <span className="spectrum__tilehint">Click to switch</span>
+            {onClose && (
+                <button
+                    type="button"
+                    className="spectrum__tileclose"
+                    title={`Close VFO ${id}'s spectrum — the VFO itself is kept`}
+                    aria-label={`Close VFO ${id}'s spectrum`}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        onClose();
+                    }}
+                >
+                    <Icon.Close size={14} />
+                </button>
+            )}
         </div>
     );
 }
@@ -1109,10 +1137,11 @@ const NO_TUNING = Object.freeze({ frequency: 0, mode: 'usb', bandwidthLow: 0, ba
  *          connection itself — the same frames, held back across a swap, so a
  *          tile's history is never re-aligned to another band's frames.
  *   vfoTag {id} — the active tile's VFO letter, on its toolbar.
- *   tile   {id, onSelect} — an inactive tile. It draws its feed and the
+ *   tile   {id, onSelect, onClose} — an inactive tile. It draws its feed and the
  *          passband its VFO is on, in that VFO's colour, and does nothing else:
  *          no toolbar, no gestures, no overlays. A press anywhere on it calls
- *          onSelect, which makes its VFO the current one without tuning.
+ *          onSelect, which makes its VFO the current one without tuning;
+ *          the × in its header calls onClose, which takes the tile away.
  */
 export default function SpectrumView({ feed = null, vfoTag = null, tile = null } = {}) {
     const radio = useRadio();
@@ -2299,6 +2328,14 @@ export default function SpectrumView({ feed = null, vfoTag = null, tile = null }
         if (openMenu(e.clientX, e.clientY)) e.preventDefault();
     }, [openMenu]);
 
+    // Whether this tile has only just become the main spectrum — see
+    // TILE_SETTLE_MS. Swallows the press if so.
+    const settleGuard = useCallback((e) => {
+        if (performance.now() - (gfx.current.activatedAt || -Infinity) < TILE_SETTLE_MS) {
+            e.stopPropagation();
+            e.preventDefault();
+        }
+    }, []);
     const onPointerDown = useCallback((e) => {
         // Right button: the context menu handler deals with it, and starting a
         // pan here would drag the view out from under the menu.
@@ -2983,14 +3020,23 @@ export default function SpectrumView({ feed = null, vfoTag = null, tile = null }
 
     return (
         <div className={`spectrum${inactive ? ' spectrum--tile' : ''}`}>
-            {inactive && <TileHeader id={tile.id} feed={feed} />}
+            {inactive && <TileHeader id={tile.id} feed={feed} onSelect={tile.onSelect} onClose={tile.onClose} />}
             {/* The marker bar's room, kept empty: the main tile has the bar
                 under its toolbar and this one has neither, and without the gap
                 tiles side by side would not line up, and a click would change
                 both pictures' heights. Measured by the grid (--sgrid-gap). */}
             {inactive && <div className="spectrum__tilegap" aria-hidden="true" />}
             {!bare && !inactive && (
-                <div className="spectrum__toolbar">
+                <div
+                    className="spectrum__toolbar"
+                    // A tile's header switches on a press and this toolbar
+                    // takes its place: the second press of a double-click
+                    // there would land on whatever button is under it — the
+                    // pause, the lock. Swallowed for TILE_SETTLE_MS, as the
+                    // picture does.
+                    onPointerDownCapture={settleGuard}
+                    onClickCapture={settleGuard}
+                >
                     <div className="spectrum__meta" ref={metaRef}>
                         {/* The active tile's VFO, when there is a grid of them:
                             the one thing that says which of the tiles is the

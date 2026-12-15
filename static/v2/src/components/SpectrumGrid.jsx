@@ -25,7 +25,7 @@ import React, { useCallback, useEffect, useRef, useState } from '../react.js';
 import { useRadio } from '../radio/RadioContext.jsx';
 import { useDisplay } from '../display/DisplayContext.jsx';
 import { getSpectrumTiles } from '../radio/spectrumTiles.js';
-import { selectFromTile } from '../lib/vfos.js';
+import { selectFromTile, setVfoSpectrum } from '../lib/vfos.js';
 import { gridLayout } from '../lib/spectrumTiles.js';
 import { pushNotification } from '../lib/notifications.js';
 import SpectrumView from './SpectrumView.jsx';
@@ -152,7 +152,9 @@ export default function SpectrumGrid() {
                     <SpectrumView
                         feed={multi ? t.feed : null}
                         vfoTag={multi && t.active ? { id: t.id } : null}
-                        tile={multi && !t.active ? { id: t.id, onSelect: () => select(t.id) } : null}
+                        tile={multi && !t.active
+                            ? { id: t.id, onSelect: () => select(t.id), onClose: () => setVfoSpectrum(t.id, false) }
+                            : null}
                     />
                 </div>
             ))}

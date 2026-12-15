@@ -219,6 +219,33 @@ t('the DX tab stays a list however the store was seeded — and by default', () 
     }
 });
 
+// --- the RTTY tab ------------------------------------------------------------
+
+t('a skimmer gives a CW tab and an RTTY tab, and the RTTY tab has its own graph', () => {
+    show('rtty', 'list');
+    reset();
+    const ctx = context({ serverInfo: { ...context().serverInfo, dx_cluster: false, digital_decodes: false } });
+    const first = render(SpotsPanel, {}, ctx);
+    const tabs = walk(first.tree).find((n) => Array.isArray(n.props?.options)
+        && n.props.options.some((o) => o.value === 'cw'));
+    assert.ok(tabs, 'no tab picker');
+    assert.deepStrictEqual(tabs.props.options.map((o) => o.label), ['CW', 'RTTY']);
+    for (const off of first.cleanups) off();
+
+    // Choose RTTY, as the picker would, and draw again with the state kept.
+    tabs.props.onChange('rtty');
+    const { tree, cleanups } = render(SpotsPanel, {}, ctx);
+    const titles = deep(tree).map((n) => n.props?.title).filter((x) => typeof x === 'string');
+    assert.ok(titles.includes('Open the RTTY spot graph'), titles.join(' | '));
+    assert.ok(!titles.includes('Open the CW spot graph'));
+    const text = words(tree);
+    assert.ok(text.includes('Calls'), 'RTTY offers CQ / CQ + DE');
+    assert.ok(!text.includes('Min WPM'), 'RTTY has no CW speed to filter on');
+    assert.ok(!text.includes('10m beacons'));
+    assert.strictEqual(nodes(tree, 'spots__list--rtty').length, 1, 'the RTTY list');
+    for (const off of cleanups) off();
+});
+
 // --- what the map is given -------------------------------------------------
 
 t('the panel map draws the filtered spots that reported a locator', () => {

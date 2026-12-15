@@ -16,23 +16,27 @@
 // already in Hz by the time it reaches us.
 
 import { AUTO_BAND, resolveBandFilter } from './bands.js';
+import { presetConfig } from '../extensions/fsk/presets.js';
 
 // v1's list caps. The DX cluster is a slow feed and 500 is generous; the
 // skimmer and decoder feeds can run to thousands an hour on a good day.
-export const MAX_SPOTS = { dx: 500, digital: 5000, cw: 5000 };
+export const MAX_SPOTS = { dx: 500, digital: 5000, cw: 5000, rtty: 5000 };
 
 // Default age windows, from the v1 templates' `selected` options.
-export const DEFAULT_AGE_MIN = { dx: 30, digital: 10, cw: 10 };
+// RTTY's is longer: it is a much quieter feed than CW outside a contest.
+export const DEFAULT_AGE_MIN = { dx: 30, digital: 10, cw: 10, rtty: 30 };
 
 export const AGE_OPTIONS = {
     dx: [1, 5, 10, 20, 30, 60, null],
     digital: [5, 10, 15, 30, 60, null],
     cw: [1, 5, 10, 15, 30, 60, null],
+    rtty: [1, 5, 10, 15, 30, 60, null],
 };
 
 export const SNR_OPTIONS = {
     digital: [null, 20, 15, 10, 5, 0, -5, -10, -15, -20],
     cw: [null, 20, 15, 10, 5, 0, -5, -10],
+    rtty: [null, 20, 15, 10, 5, 0, -5, -10],
 };
 
 export const WPM_OPTIONS = [null, 10, 15, 20, 25, 30];
@@ -119,6 +123,9 @@ export function cwSpotMode(raw) {
 /** Whether a raw skimmer spot is CW: the CW feed keeps nothing else. */
 export const isCwSpot = (raw) => cwSpotMode(raw) === 'CW';
 
+/** Whether a raw skimmer spot is RTTY: the RTTY feed's. JTTY is in neither. */
+export const isRttySpot = (raw) => cwSpotMode(raw) === 'RTTY';
+
 // What the station was doing, from the comment's first word: 'CQ', 'DE', or
 // '' for anything else — heard in somebody else's QSO, a beacon, NCDXF. The
 // server sorts spots the same way (cwskimmer.go cwSpotClass).
@@ -156,7 +163,15 @@ export function normaliseCW(raw) {
     };
 }
 
-export const NORMALISE = { dx: normaliseDX, digital: normaliseDigital, cw: normaliseCW };
+// An RTTY spot is a skimmer spot like CW's, from the same stream, with the
+// speed in baud where CW has words a minute (the server sends both as `wpm`).
+// Its frequency is the mark tone's, as RBN's are; the space is 170 Hz below.
+export function normaliseRTTY(raw) {
+    const spot = normaliseCW(raw);
+    return { ...spot, kind: 'rtty', baud: spot.wpm, wpm: null };
+}
+
+export const NORMALISE = { dx: normaliseDX, digital: normaliseDigital, cw: normaliseCW, rtty: normaliseRTTY };
 
 // A stable identity for a spot, so re-subscribing (which replays the server's
 // buffer) does not duplicate rows already on screen. Frequency, callsign and
@@ -187,8 +202,30 @@ export function modeForSpot(spot) {
         // Every digital mode this decodes is upper sideband, on every band.
         case 'digital': return 'usb';
         case 'cw': return spot.frequency >= SIDEBAND_CROSSOVER_HZ ? 'cwu' : 'cwl';
+        // USB on every band, as the FSK decoder wants it (see tuneForSpot).
+        case 'rtty': return 'usb';
         default: return modeForDX(spot);
     }
+}
+
+// Where an RTTY spot's mark tone sits in the audio once tuned: the FSK
+// extension's Ham preset's (centre 1000 Hz, 170 Hz shift, not inverted, so
+// mark 1085 Hz and space 915 Hz, in USB). Tuned like this, the FSK extension
+// copies the station as it opens, with nothing to line up.
+const HAM_RTTY = presetConfig('ham');
+export const RTTY_MARK_AUDIO_HZ = HAM_RTTY.center_frequency + HAM_RTTY.shift / 2;
+
+/**
+ * The dial and mode a spot tunes to. Its own frequency in every feed but
+ * RTTY's, whose spot frequency is the mark: the dial goes RTTY_MARK_AUDIO_HZ
+ * below it, so the tones land on the FSK decoder's.
+ */
+export function tuneForSpot(spot) {
+    const mode = modeForSpot(spot);
+    const frequency = spot.kind === 'rtty'
+        ? Math.round(spot.frequency - RTTY_MARK_AUDIO_HZ)
+        : Math.round(spot.frequency);
+    return { frequency, mode };
 }
 
 // The live map for each feed: v1's own pages, which plot the same spots on a world map
@@ -227,7 +264,7 @@ export const DEFAULT_FILTERS = {
     minWpm: null,       // CW only
     minDistance: null,
     tenMeterBeacons: false,   // CW only; v1 hides them by default
-    cwCalls: 'cq',      // CW only: 'cq' or 'cq_de' (CW_CALLS)
+    cwCalls: 'cq',      // CW and RTTY: 'cq' or 'cq_de' (CW_CALLS)
 };
 
 // The band picker's 'auto' lives in lib/bands.js, because the voice skimmer's picker has to
@@ -256,7 +293,7 @@ export function filterSpots(spots, filters, now = Date.now(), dialBand = null) {
         if (f.minWpm != null && (s.wpm == null || s.wpm < f.minWpm)) return false;
         if (f.minDistance != null && (s.distanceKm == null || s.distanceKm < f.minDistance)) return false;
         if (s.kind === 'cw' && !f.tenMeterBeacons && s.frequency >= TEN_M_BEACON_HZ) return false;
-        if (s.kind === 'cw' && !cwCallsAccept(f.cwCalls, s.spotClass)) return false;
+        if ((s.kind === 'cw' || s.kind === 'rtty') && !cwCallsAccept(f.cwCalls, s.spotClass)) return false;
         return true;
     });
 }

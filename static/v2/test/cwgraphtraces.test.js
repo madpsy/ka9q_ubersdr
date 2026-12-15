@@ -23,18 +23,29 @@ const path = require('path');
 const vm = require('vm');
 
 const FILE = path.resolve(__dirname, '../../extensions/cw-spots/graph-waterfall.js');
-const sandbox = {
-    console, Math, Date, Uint8Array, Uint16Array, Uint32Array, Float32Array, Float64Array, Number, Object, Array, String, Set,
-    // The view draws on the next animation frame; nothing here waits for one.
-    requestAnimationFrame: () => 0,
-    // The view's offscreen picture; nothing is drawn.
-    document: { createElement: () => ({ getContext: () => ({}), width: 0, height: 0 }) },
-    window: {},
-};
-vm.createContext(sandbox);
-// The file is a plain script: its top-level class and functions become the
-// context's own once it has run.
-vm.runInContext(`${fs.readFileSync(FILE, 'utf8')}\nthis.CwWaterfallHistory = CwWaterfallHistory; this.cwWfFindTraces = cwWfFindTraces; this.CwWaterfallView = CwWaterfallView;`, sandbox);
+// Loaded before it in the page: which graph this is, CW or RTTY (?mode=rtty).
+const MODE_FILE = path.resolve(__dirname, '../../extensions/cw-spots/graph-mode.js');
+
+// The scripts as the page runs them, in a context of their own: the CW graph's
+// (search ''), or the RTTY graph's ('?mode=rtty').
+function loadGraph(search) {
+    const box = {
+        console, Math, Date, Uint8Array, Uint16Array, Uint32Array, Float32Array, Float64Array, Number, Object, Array, String, Set,
+        URLSearchParams,
+        // The view draws on the next animation frame; nothing here waits for one.
+        requestAnimationFrame: () => 0,
+        // The view's offscreen picture; nothing is drawn.
+        document: { createElement: () => ({ getContext: () => ({}), width: 0, height: 0 }) },
+        window: { location: { search } },
+    };
+    vm.createContext(box);
+    // The files are plain scripts: their top-level classes and functions
+    // become the context's own once they have run.
+    vm.runInContext(`${fs.readFileSync(MODE_FILE, 'utf8')}\n${fs.readFileSync(FILE, 'utf8')}\nthis.CwWaterfallHistory = CwWaterfallHistory; this.cwWfFindTraces = cwWfFindTraces; this.CwWaterfallView = CwWaterfallView; this.CW_GRAPH_MODE = CW_GRAPH_MODE; this.cwGraphKeeps = cwGraphKeeps;`, box);
+    return box;
+}
+const sandbox = loadGraph('');
+const rttySandbox = loadGraph('?mode=rtty');
 const { CwWaterfallHistory, CwWaterfallView } = sandbox;
 // Its arrays are the vm's own, which deepStrictEqual tells from ours: plain
 // copies compare as data.
@@ -158,7 +169,7 @@ t('with several frames a second, a steady signal that stops and starts is not a 
 });
 
 // A view on a canvas that draws nothing, for a graph that records its tuning.
-function viewOf(hist, spots, { hoverTune = true } = {}) {
+function viewOf(hist, spots, { hoverTune = true, runners = [], View = CwWaterfallView } = {}) {
     const canvas = {
         getContext: () => ({}),
         addEventListener: () => {},
@@ -170,12 +181,12 @@ function viewOf(hist, spots, { hoverTune = true } = {}) {
         bandFilter: '40m',
         hoverTune,
         getFilteredSpots: () => spots,
-        getRunners: () => [],
+        getRunners: () => runners,
         waterfallActive: () => false,
         tuneToSpot: (s) => tuned.push(['tune', s]),
         tuneToSpotClick: (s) => tuned.push(['click', s]),
     };
-    const view = new CwWaterfallView(graph, canvas);
+    const view = new View(graph, canvas);
     view.stream = { history: hist };
     return { view, tuned, graph };
 }
@@ -258,6 +269,36 @@ t('the Unknowns toggle is on at first, and is remembered', () => {
     view.setShowUnknowns(true);
     assert.strictEqual(viewOf(three(), []).view.showUnknowns, true);
     delete sandbox.localStorage;
+});
+
+// ── the RTTY graph (graph.html?mode=rtty) ──────────────────────────────────
+
+t('the RTTY graph keeps RTTY spots, the CW graph CW, and neither JTTY', () => {
+    const spots = [
+        { mode: 'CW', comment: 'CQ' },
+        { mode: 'RTTY', comment: 'CQ RTTY' },
+        { mode: 'JTTY', comment: 'CQ JTTY' },
+        // From a server that sent no mode: the comment's word, else CW.
+        { comment: 'DE RTTY' },
+        { comment: 'CQ' },
+    ];
+    assert.deepStrictEqual(spots.map((s) => sandbox.cwGraphKeeps(s)), [true, false, false, false, true]);
+    assert.deepStrictEqual(spots.map((s) => rttySandbox.cwGraphKeeps(s)), [false, true, false, true, false]);
+    assert.strictEqual(sandbox.CW_GRAPH_MODE.dialOffsetHz, 0);
+    assert.strictEqual(rttySandbox.CW_GRAPH_MODE.dialOffsetHz, 1085, 'the FSK decoder\'s Ham mark tone');
+});
+
+t('the RTTY graph lists no Unknowns, whatever the CW graph\'s toggle says', () => {
+    rttySandbox.localStorage = { getItem: () => 'on', setItem: () => {} };
+    const runner = { dx_call: 'G4ABC', frequency: 7010100, timestamp: at(0), comment: 'CQ RTTY' };
+    const { view } = viewOf(three(), [runner], { runners: [runner], View: rttySandbox.CwWaterfallView });
+    assert.strictEqual(view.showUnknowns, false);
+    view.setShowUnknowns(true);
+    assert.strictEqual(view.showUnknowns, false, 'the toggle is not there to turn on');
+    const list = view._columnList(F);
+    assert.strictEqual(list.length, 1, JSON.stringify(list));
+    assert.strictEqual(list[0], runner, 'the runners alone, no traces');
+    delete rttySandbox.localStorage;
 });
 
 console.log(`\nall ${pass} CW graph trace tests ${process.exitCode ? 'run, some failed' : 'passed'}`);

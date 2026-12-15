@@ -297,6 +297,8 @@ esbuild ../src/lib/callsign.js --bundle --format=cjs --platform=node \
     --outfile=.build/callsign.cjs --log-level=warning
 esbuild ../src/lib/spots.js --bundle --format=cjs --platform=node \
     --outfile=.build/spots.cjs --log-level=warning
+esbuild spotstore.entry.js --bundle --format=cjs --platform=node \
+    --outfile=.build/spotstore.cjs --log-level=warning
 esbuild ../src/controls/functions.js --bundle --format=cjs --platform=node \
     --outfile=.build/functions.cjs --log-level=warning
 esbuild ../src/controls/mappings.js --bundle --format=cjs --platform=node \
@@ -649,6 +651,7 @@ node gamepadpanel.test.js
 node tm2panel.test.js
 node radiocontrolpanel.test.js
 node spots.test.js
+node spotstore.test.js
 node spotspanel.test.js
 node extensions.test.js
 node fsk.test.js

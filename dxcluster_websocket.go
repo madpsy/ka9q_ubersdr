@@ -62,10 +62,14 @@ type DXClusterWebSocketHandler struct {
 	cwSpotCache   map[cwSpotKey]time.Time
 	cwSpotCacheMu sync.RWMutex
 
-	// CW spot buffer for new connections
-	cwSpotBuffer   []map[string]interface{}
-	cwSpotBufferMu sync.RWMutex
-	maxCWSpots     int
+	// CW spot buffer for new connections: the skimmer's stream, every mode
+	// in it (CW, RTTY, JTTY), oldest first.  maxCWSpots is per mode, so a busy
+	// CW band does not push the RTTY spots out before an RTTY view can be sent
+	// them (the RTTY graph replays this when it opens).
+	cwSpotBuffer     []map[string]interface{}
+	cwSpotModeCounts map[string]int
+	cwSpotBufferMu   sync.RWMutex
+	maxCWSpots       int
 
 	// Receiver location for distance/bearing calculation
 	receiverLocator string
@@ -123,6 +127,7 @@ func NewDXClusterWebSocketHandler(dxCluster *DXClusterClient, sessions *SessionM
 		maxDigitalSpots:   100,
 		cwSpotCache:       make(map[cwSpotKey]time.Time),
 		cwSpotBuffer:      make([]map[string]interface{}, 0, 100),
+		cwSpotModeCounts:  make(map[string]int),
 		maxCWSpots:        100,
 		receiverLocator:   receiverLocator,
 		connToSessionID:   make(map[*websocket.Conn]string),
@@ -979,18 +984,38 @@ func (h *DXClusterWebSocketHandler) GetRecentCWSpots(n int, band string) []map[s
 	return src
 }
 
-// addCWSpotToBuffer adds a CW spot to the buffer, maintaining max size
+// cwSpotBufferMode is the mode a buffered skimmer spot is counted under:
+// its `mode` (CW, RTTY, JTTY), CW when it has none.
+func cwSpotBufferMode(spotData map[string]interface{}) string {
+	if m, _ := spotData["mode"].(string); m != "" {
+		return strings.ToUpper(m)
+	}
+	return "CW"
+}
+
+// addCWSpotToBuffer adds a skimmer spot to the buffer, keeping the latest
+// maxCWSpots of each mode: past that, the oldest spot of the same mode goes.
+// The buffer stays in arrival order, so the replay to a new subscriber does.
 func (h *DXClusterWebSocketHandler) addCWSpotToBuffer(spotData map[string]interface{}) {
 	h.cwSpotBufferMu.Lock()
 	defer h.cwSpotBufferMu.Unlock()
 
-	// Add spot to buffer
+	if h.cwSpotModeCounts == nil {
+		h.cwSpotModeCounts = make(map[string]int)
+	}
+	mode := cwSpotBufferMode(spotData)
 	h.cwSpotBuffer = append(h.cwSpotBuffer, spotData)
+	h.cwSpotModeCounts[mode]++
 
-	// If buffer exceeds max size, remove oldest spots
-	if len(h.cwSpotBuffer) > h.maxCWSpots {
-		// Keep only the most recent maxCWSpots
-		h.cwSpotBuffer = h.cwSpotBuffer[len(h.cwSpotBuffer)-h.maxCWSpots:]
+	if h.maxCWSpots <= 0 || h.cwSpotModeCounts[mode] <= h.maxCWSpots {
+		return
+	}
+	for i, s := range h.cwSpotBuffer {
+		if cwSpotBufferMode(s) == mode {
+			h.cwSpotBuffer = append(h.cwSpotBuffer[:i], h.cwSpotBuffer[i+1:]...)
+			h.cwSpotModeCounts[mode]--
+			break
+		}
 	}
 }
 

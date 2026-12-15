@@ -11,7 +11,7 @@ const assert = require('assert');
 const {
     MAX_SPOTS, DEFAULT_AGE_MIN, TEN_M_BEACON_HZ, DEFAULT_FILTERS, MARKER_AGE_MIN,
     normaliseDX, normaliseDigital, normaliseCW,
-    CW_CALLS, cwSpotMode, cwSpotClass, isCwSpot,
+    CW_CALLS, cwSpotMode, cwSpotClass, isCwSpot, isRttySpot, normaliseRTTY, tuneForSpot, RTTY_MARK_AUDIO_HZ,
     modeForSpot, filterSpots, countriesIn, addSpot, spotKey, ageLabel, markerSpots,
     AUTO_BAND, resolveBandFilter, spotMapUrl,
 } = require('./.build/spots.cjs');
@@ -151,8 +151,9 @@ t('the newest spot is first and the list is capped', () => {
 });
 
 t('v1’s list caps and default ages are carried over', () => {
-    assert.deepStrictEqual(MAX_SPOTS, { dx: 500, digital: 5000, cw: 5000 });
-    assert.deepStrictEqual(DEFAULT_AGE_MIN, { dx: 30, digital: 10, cw: 10 });
+    // And RTTY's, which v1 never had: CW's cap, and a longer age for a quieter feed.
+    assert.deepStrictEqual(MAX_SPOTS, { dx: 500, digital: 5000, cw: 5000, rtty: 5000 });
+    assert.deepStrictEqual(DEFAULT_AGE_MIN, { dx: 30, digital: 10, cw: 10, rtty: 30 });
 });
 
 // --- filtering -------------------------------------------------------------
@@ -421,6 +422,60 @@ t('each feed with a live map has one, and the cluster does not', () => {
     assert.strictEqual(spotMapUrl('cw'), '/cwskimmer_map.html');
     assert.strictEqual(spotMapUrl('dx'), '');
     assert.strictEqual(spotMapUrl(undefined), '');
+});
+
+// --- RTTY: the skimmer's RTTY spots, its own feed ------------------------------
+
+const rttyRaw = {
+    ...cwRaw, frequency: 14083500, wpm: 45, mode: 'RTTY', comment: 'CQ RTTY', band: '20m',
+};
+
+t('the RTTY feed keeps RTTY, and neither CW nor JTTY', () => {
+    assert.strictEqual(isRttySpot(rttyRaw), true);
+    assert.strictEqual(isRttySpot(cwRaw), false);
+    assert.strictEqual(isRttySpot({ ...cwRaw, mode: 'JTTY', comment: 'CQ JTTY' }), false);
+    // A server from before `mode`: the comment's word.
+    const { mode, ...old } = rttyRaw;
+    assert.strictEqual(isRttySpot(old), true);
+});
+
+t('an RTTY spot reads its speed as baud, and its class through the mode word', () => {
+    const s = normaliseRTTY(rttyRaw);
+    assert.strictEqual(s.kind, 'rtty');
+    assert.strictEqual(s.baud, 45);
+    assert.strictEqual(s.wpm, null, 'not a CW speed: Min WPM must not apply to it');
+    assert.strictEqual(s.spotClass, 'CQ');
+    assert.strictEqual(s.callsign, 'W1AW');
+    assert.notStrictEqual(spotKey(s), spotKey(normaliseCW(rttyRaw)), 'its own key, in its own list');
+});
+
+t('an RTTY spot tunes USB, its mark onto the FSK decoder\'s Ham mark tone', () => {
+    assert.strictEqual(RTTY_MARK_AUDIO_HZ, 1085, 'centre 1000 Hz + half of 170 Hz');
+    assert.deepStrictEqual(tuneForSpot(normaliseRTTY(rttyRaw)), { frequency: 14083500 - 1085, mode: 'usb' });
+    // Below 10 MHz as well: the decoder wants USB on every band.
+    assert.deepStrictEqual(
+        tuneForSpot(normaliseRTTY({ ...rttyRaw, frequency: 7040000, band: '40m' })),
+        { frequency: 7040000 - 1085, mode: 'usb' },
+    );
+    // Every other feed tunes to the spot's own frequency.
+    assert.deepStrictEqual(tuneForSpot(normaliseCW(cwRaw)), { frequency: 7025000, mode: 'cwl' });
+    assert.strictEqual(modeForSpot(normaliseRTTY(rttyRaw)), 'usb');
+});
+
+t('the RTTY list takes the Calls filter, and not CW\'s Min WPM or 10m beacon rule', () => {
+    const spots = [
+        normaliseRTTY({ ...rttyRaw, dx_call: 'CQ1', comment: 'CQ RTTY', time: new Date(NOW).toISOString() }),
+        normaliseRTTY({ ...rttyRaw, dx_call: 'DE1', comment: 'DE RTTY', time: new Date(NOW).toISOString() }),
+        normaliseRTTY({ ...rttyRaw, dx_call: 'HRD', comment: '', time: new Date(NOW).toISOString() }),
+        normaliseRTTY({
+            ...rttyRaw, dx_call: 'TEN', frequency: 28085000, band: '10m', time: new Date(NOW).toISOString(),
+        }),
+    ];
+    const calls = (f) => filterSpots(spots, { band: 'all', ...f }, NOW).map((s) => s.callsign);
+    assert.deepStrictEqual(calls({}), ['CQ1', 'TEN']);
+    assert.deepStrictEqual(calls({ cwCalls: 'cq_de' }), ['CQ1', 'DE1', 'TEN']);
+    assert.strictEqual(DEFAULT_AGE_MIN.rtty, 30);
+    assert.strictEqual(MAX_SPOTS.rtty, 5000);
 });
 
 console.log(`\nall ${pass} spots tests passed`);

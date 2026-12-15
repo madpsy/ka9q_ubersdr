@@ -1,4 +1,5 @@
-// Spots — DX cluster, digital-mode decodes and CW skimmer, in one panel.
+// Spots — DX cluster, digital-mode decodes and the CW skimmer's CW and RTTY,
+// in one panel.
 //
 // v1 ships these as three separate extensions the operator has to enable in
 // extensions.yaml, only one of which can be open at a time. Here they are three
@@ -30,13 +31,11 @@ import { dxcluster } from '../radio/dxcluster-connection.js';
 import { clearSpots, subscribeSpots } from '../lib/spotStore.js';
 import { setCwCalls } from '../lib/cwCalls.js';
 import { useCwCalls } from '../lib/useCwCalls.js';
-import {
-    cwGraphBand, cwGraphCleared, cwGraphFrequency, openCwGraph, setCwGraphContext,
-} from '../compat/cwGraph.js';
+import { spotGraphFor } from '../compat/cwGraph.js';
 import {
     AGE_OPTIONS, AUTO_BAND, CW_CALLS, DEFAULT_AGE_MIN, DEFAULT_FILTERS, DIGITAL_MODES,
     DISTANCE_OPTIONS, SNR_OPTIONS, WPM_OPTIONS,
-    ageLabel, countriesIn, filterSpots, modeForSpot, resolveBandFilter, spotMapUrl,
+    ageLabel, countriesIn, filterSpots, modeForSpot, resolveBandFilter, spotMapUrl, tuneForSpot,
 } from '../lib/spots.js';
 import { bandChoices, bandForFrequency } from '../lib/bands.js';
 import { MAX_FREQ, MIN_FREQ } from '../radio/constants.js';
@@ -60,7 +59,14 @@ const TABS = [
     { id: 'dx', label: 'DX', requires: (i) => !!(i && i.dx_cluster) },
     { id: 'digital', label: 'Digital', requires: (i) => !!(i && i.digital_decodes) },
     { id: 'cw', label: 'CW', requires: (i) => !!(i && i.cw_skimmer) },
+    // The skimmer's RTTY spots, from the same stream as CW's: a skimmer that
+    // decodes no RTTY leaves this tab waiting for spots.
+    { id: 'rtty', label: 'RTTY', requires: (i) => !!(i && i.cw_skimmer) },
 ];
+
+// The tabs whose spots come from the skimmer: the same columns and filters,
+// and a graph each (compat/cwGraph.js).
+const SKIMMER_TABS = new Set(['cw', 'rtty']);
 
 export function spotTabs(serverInfo) {
     return TABS.filter((t) => t.requires(serverInfo));
@@ -74,7 +80,7 @@ export function spotTabs(serverInfo) {
 // addition, so it is off by default: a modal over the list every time you moved
 // the dial would be a modal between you and the band you had just tuned to.
 const MAP_MODAL_KEY = 'ubersdr.v2.spotMapModal';
-const MAP_MODAL_DEFAULT = { digital: true, cw: false, dx: false };
+const MAP_MODAL_DEFAULT = { digital: true, cw: false, rtty: false, dx: false };
 
 const mapModalWanted = (tab) => {
     const fallback = !!MAP_MODAL_DEFAULT[tab];
@@ -107,7 +113,7 @@ const mapModalWanted = (tab) => {
 // DX is false and could not be anything else — a cluster spot carries no locator
 // at all, so there is nothing there to draw. See `canMap`.
 const VIEW_KEY = 'ubersdr.v2.spotsView';
-const VIEW_DEFAULT = { digital: true, cw: false, dx: false };
+const VIEW_DEFAULT = { digital: true, cw: false, rtty: false, dx: false };
 
 const mapViewWanted = (tab) => {
     const fallback = !!VIEW_DEFAULT[tab];
@@ -171,7 +177,7 @@ function Filters({ tab, filters, set, countries, dialBand }) {
                 </Select>
             )}
 
-            {tab === 'cw' && (
+            {SKIMMER_TABS.has(tab) && (
                 <Select label="Calls" value={filters.cwCalls} onChange={(v) => set({ cwCalls: v })}>
                     {CW_CALLS.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
                 </Select>
@@ -256,6 +262,8 @@ function Row({ spot, tab, now, tuned, onTune, onLookup, minimal }) {
 
     const title = [
         tunes ? `${mhz} MHz — ${modeForSpot(spot).toUpperCase()}` : `${mhz} MHz`,
+        // Tuned below the mark, so the FSK decoder hears the tones it expects.
+        tab === 'rtty' ? `Mark ${mhz} MHz: tunes USB ${(tuneForSpot(spot).frequency / 1e6).toFixed(4)} for the FSK decoder` : null,
         looksUp ? `Look up ${spot.callsign}` : null,
         // Only when the column is not on screen, which is the minimal view —
         // the Age beside it says how long ago, but not at what time.
@@ -266,6 +274,7 @@ function Row({ spot, tab, now, tuned, onTune, onLookup, minimal }) {
         spot.distanceKm != null ? `${Math.round(spot.distanceKm)} km at ${Math.round(spot.bearingDeg || 0)}°` : null,
         spot.snr != null ? `SNR ${spot.snr} dB` : null,
         spot.wpm != null ? `${spot.wpm} WPM` : null,
+        spot.baud != null ? `${spot.baud} baud` : null,
         spot.message || spot.comment || null,
     ].filter(Boolean).join('\n');
 
@@ -277,6 +286,7 @@ function Row({ spot, tab, now, tuned, onTune, onLookup, minimal }) {
             <span className="spot-row__call">{flag ? `${flag} ${spot.callsign}` : spot.callsign}</span>
             {tab === 'digital' && <span className="spot-row__mode">{spot.submode ? `${spot.mode}/${spot.submode}` : spot.mode}</span>}
             {tab === 'cw' && <span className="spot-row__mode">{spot.wpm != null ? `${spot.wpm}` : ''}</span>}
+            {tab === 'rtty' && <span className="spot-row__mode">{spot.baud != null ? `${spot.baud}` : ''}</span>}
             <span className="spot-row__country">{spot.country}</span>
             {tab !== 'dx' && (
                 <span className="spot-row__snr">{spot.snr != null ? `${spot.snr > 0 ? '+' : ''}${spot.snr}` : ''}</span>
@@ -327,6 +337,7 @@ const HEADINGS = {
     dx: [[T, 'UTC'], [A, 'Age'], [F, 'MHz'], [C, 'Call'], [X, 'Country'], [O, 'Comment']],
     digital: [[T, 'UTC'], [A, 'Age'], [F, 'MHz'], [C, 'Call'], [N, 'Mode'], [X, 'Country'], [S, 'SNR'], [D, 'km'], [O, 'Message']],
     cw: [[T, 'UTC'], [A, 'Age'], [F, 'MHz'], [C, 'Call'], [N, 'WPM'], [X, 'Country'], [S, 'SNR'], [D, 'km'], [O, 'Spotter']],
+    rtty: [[T, 'UTC'], [A, 'Age'], [F, 'MHz'], [C, 'Call'], [N, 'Bd'], [X, 'Country'], [S, 'SNR'], [D, 'km'], [O, 'Spotter']],
 };
 
 function Head({ tab, minimal }) {
@@ -340,7 +351,7 @@ function Head({ tab, minimal }) {
 }
 
 // `minimal` keeps the list and drops what is around it: the filter row, the UTC
-// column, and the CW tab's Graph button.
+// column, and the CW and RTTY tabs' Graph buttons.
 //
 // The time goes because Age is right beside it saying the same thing in the
 // form you actually read — "4m" rather than a clock you have to subtract from —
@@ -365,6 +376,9 @@ export default function SpotsPanel({ minimal }) {
         dx: { ...DEFAULT_FILTERS, age: DEFAULT_AGE_MIN.dx },
         digital: { ...DEFAULT_FILTERS, age: DEFAULT_AGE_MIN.digital },
         cw: { ...DEFAULT_FILTERS, age: DEFAULT_AGE_MIN.cw },
+        // Its own Calls filter, in here: the shared one (lib/cwCalls.js) is
+        // CW's, for the CW markers. RTTY has no markers.
+        rtty: { ...DEFAULT_FILTERS, age: DEFAULT_AGE_MIN.rtty },
     }));
     // The CW Calls filter is not in `filters`: the CW markers follow it too, and
     // they are drawn while this panel is unmounted. See lib/cwCalls.js.
@@ -408,34 +422,42 @@ export default function SpotsPanel({ minimal }) {
     // A filter change should show the top of the new list, not page 4 of it.
     useEffect(() => { setShown(PAGE); }, [active, filters]);
 
-    // What the CW graph reads back off us — everything except the spots, which
-    // it subscribes to itself. Refreshed on every render rather than captured
-    // once: the panel is unmounted whenever its section is collapsed, and the
-    // graph has to keep working through that.
-    setCwGraphContext({
-        // Resolved, never 'auto': v1's graph takes a band name or 'all', and handing it
-        // a word it has never heard of would filter to nothing.
-        band: () => resolveBandFilter(filters.cw.band, bandForFrequency(tuning.frequency)),
-        frequency: () => tuning.frequency,
-        lookups: () => !!(serverInfo && serverInfo.lookup_service),
-        uuid: () => getSessionId(),
-        tune: (t) => { if (t && freqInRange(t.frequency)) actions.tuneTo(t); },
-        // Whether a lookup panel here took it: the graph's decoder opens the
-        // lookup page itself when none did.
-        lookup: (call) => requestLookup(call),
-        // The graph's CW decoder takes the receiver's audio from this.
-        player: () => player,
-        clear: () => clearSpots('cw'),
-    });
+    // What the CW and RTTY graphs read back off us — everything except the
+    // spots, which each subscribes to itself. Refreshed on every render rather
+    // than captured once: the panel is unmounted whenever its section is
+    // collapsed, and the graphs have to keep working through that.
+    for (const kind of SKIMMER_TABS) {
+        spotGraphFor(kind).setContext({
+            // Resolved, never 'auto': v1's graph takes a band name or 'all', and handing it
+            // a word it has never heard of would filter to nothing.
+            band: () => resolveBandFilter(filters[kind].band, bandForFrequency(tuning.frequency)),
+            frequency: () => tuning.frequency,
+            lookups: () => !!(serverInfo && serverInfo.lookup_service),
+            uuid: () => getSessionId(),
+            tune: (t) => { if (t && freqInRange(t.frequency)) actions.tuneTo(t); },
+            // Whether a lookup panel here took it: the graph's decoder opens the
+            // lookup page itself when none did.
+            lookup: (call) => requestLookup(call),
+            // The CW graph's decoder takes the receiver's audio from this.
+            player: () => player,
+            clear: () => clearSpots(kind),
+        });
+    }
 
-    // The graph mirrors our band filter and follows the dial for its
-    // auto-lookup. Both are no-ops when it is not open.
+    // The graphs mirror our band filters and follow the dial for their
+    // auto-lookup. All no-ops when they are not open.
     // Resolved for the same reason, and re-pushed when the dial changes band as well as
     // when the filter does: on auto, moving to another band is a change of filter.
     useEffect(() => {
-        cwGraphBand(resolveBandFilter(filters.cw.band, bandForFrequency(tuning.frequency)));
+        spotGraphFor('cw').band(resolveBandFilter(filters.cw.band, bandForFrequency(tuning.frequency)));
     }, [filters.cw.band, tuning.frequency]);
-    useEffect(() => { cwGraphFrequency(tuning.frequency); }, [tuning.frequency]);
+    useEffect(() => {
+        spotGraphFor('rtty').band(resolveBandFilter(filters.rtty.band, bandForFrequency(tuning.frequency)));
+    }, [filters.rtty.band, tuning.frequency]);
+    useEffect(() => {
+        spotGraphFor('cw').frequency(tuning.frequency);
+        spotGraphFor('rtty').frequency(tuning.frequency);
+    }, [tuning.frequency]);
 
     if (!tabs.length) return <Empty>This receiver publishes no spots.</Empty>;
 
@@ -451,7 +473,11 @@ export default function SpotsPanel({ minimal }) {
     const page = matched.slice(0, shown);
 
     const set = ({ cwCalls: calls, ...patch }) => {
-        if (calls !== undefined) setCwCalls(calls);
+        // CW's Calls setting is shared with the CW markers; RTTY's is the tab's own.
+        if (calls !== undefined) {
+            if (active === 'cw') setCwCalls(calls);
+            else patch.cwCalls = calls;
+        }
         setFilters((prev) => ({ ...prev, [active]: { ...prev[active], ...patch } }));
     };
 
@@ -527,8 +553,11 @@ export default function SpotsPanel({ minimal }) {
         // by a frequency change — the v1 extensions pass preserveBandwidth=false
         // for the same reason, so the row lands on the mode's own filter.
         // Same rule as the marker bar: out of range is refused rather than clamped.
-        if (!freqInRange(Math.round(spot.frequency))) return;
-        actions.tuneTo({ frequency: Math.round(spot.frequency), mode: modeForSpot(spot) });
+        // An RTTY spot's dial is below its mark, where the FSK decoder wants it
+        // (tuneForSpot); every other spot's is its own frequency.
+        const target = tuneForSpot(spot);
+        if (!freqInRange(target.frequency)) return;
+        actions.tuneTo(target);
         // And look the callsign up, as the v1 rows do.
         lookup(spot.callsign);
         // And, where it has been asked for, show where they are. The tune above
@@ -603,20 +632,24 @@ export default function SpotsPanel({ minimal }) {
                 </span>
                 {/* v1 ships this as the CW skimmer extension's "View Spots"
                     button. The page is a chart of the same spots over time,
-                    with its own filters, map and morse decoder — see
-                    compat/cwGraph.js for what it expects from us.
+                    with its own filters, map and (CW's) morse decoder — see
+                    compat/cwGraph.js for what it expects from us. The RTTY tab
+                    opens its own, a second window: both can be open at once.
 
                     Not in the minimal view: it opens a whole second window, so
                     it belongs with the setup this view drops rather than with
                     the list it keeps — and its label is the widest thing in a
                     row that has the spot count to fit as well. */}
-                {active === 'cw' && !minimal && (
+                {SKIMMER_TABS.has(active) && !minimal && (
                     <Button
                         size="sm"
                         variant="ghost"
                         icon={<Icon.External size={13} />}
-                        title="Open the CW spot graph"
-                        onClick={() => openCwGraph((fn) => subscribeSpots('cw', fn))}
+                        title={`Open the ${active === 'rtty' ? 'RTTY' : 'CW'} spot graph`}
+                        onClick={() => {
+                            const kind = active;
+                            spotGraphFor(kind).open((fn) => subscribeSpots(kind, fn));
+                        }}
                     >
                         Graph
                     </Button>
@@ -630,7 +663,7 @@ export default function SpotsPanel({ minimal }) {
                     onClick={() => {
                         clearSpots(active);
                         // The graph holds its own copy, so it has to be told.
-                        if (active === 'cw') cwGraphCleared();
+                        if (SKIMMER_TABS.has(active)) spotGraphFor(active).cleared();
                     }}
                 />
             </div>
@@ -692,7 +725,7 @@ export default function SpotsPanel({ minimal }) {
                         spot={spot}
                         tab={active}
                         now={now}
-                        tuned={Math.abs(spot.frequency - tuning.frequency) < 200}
+                        tuned={Math.abs(tuneForSpot(spot).frequency - tuning.frequency) < 200}
                         onTune={tune}
                         // Only where there is a lookup service to ask. Without
                         // one a digital row goes back to being a reading row

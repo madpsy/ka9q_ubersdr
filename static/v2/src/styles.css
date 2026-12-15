@@ -9183,7 +9183,7 @@ a.btn { text-decoration: none; }
    produced a scrollbar that revealed almost nothing. */
 .spots__list--dx { --spot-cols: 38px 30px 62px 92px minmax(80px, 1fr) minmax(110px, 1.8fr); }
 .spots__list--digital { --spot-cols: 38px 30px 62px 92px 58px minmax(0, 1fr) 34px 46px minmax(0, 1.6fr); }
-.spots__list--cw { --spot-cols: 38px 30px 62px 92px 34px minmax(0, 1fr) 34px 46px minmax(0, 1fr); }
+.spots__list--cw, .spots__list--rtty { --spot-cols: 38px 30px 62px 92px 34px minmax(0, 1fr) 34px 46px minmax(0, 1fr); }
 
 /* The minimal view drops the UTC cell — see SpotsPanel — so the track it sat in
    has to go with it, or every column after it lands one place to the left of
@@ -9196,7 +9196,7 @@ a.btn { text-decoration: none; }
    plain lines are worth. */
 .spots__list--min.spots__list--dx { --spot-cols: 30px 62px 92px minmax(80px, 1fr) minmax(110px, 1.8fr); }
 .spots__list--min.spots__list--digital { --spot-cols: 30px 62px 92px 58px minmax(0, 1fr) 34px 46px minmax(0, 1.6fr); }
-.spots__list--min.spots__list--cw { --spot-cols: 30px 62px 92px 34px minmax(0, 1fr) 34px 46px minmax(0, 1fr); }
+.spots__list--min.spots__list--cw, .spots__list--min.spots__list--rtty { --spot-cols: 30px 62px 92px 34px minmax(0, 1fr) 34px 46px minmax(0, 1fr); }
 
 .spot-row {
     display: grid;

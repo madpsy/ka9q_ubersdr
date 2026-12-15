@@ -1,5 +1,8 @@
 // CW Spots Graph Popup JavaScript
 // Receives spot data from parent window via postMessage
+//
+// The CW graph, and with ?mode=rtty the RTTY graph: graph-mode.js, loaded
+// first, says which (CW_GRAPH_MODE) and what differs.
 
 // Register the datalabels plugin with Chart.js
 Chart.register(ChartDataLabels);
@@ -147,14 +150,20 @@ function cwGraphFreqWindow(lo, hi, band) {
 
 // The range (Hz) to show before there are any spots: the minimum span about
 // the dial when it is in the band (or anywhere, for All Bands), otherwise at
-// the bottom of the band, where its CW is. Null when there is nothing to go
-// on: All Bands and no dial.
+// the bottom of the band, where its CW is — or, in the RTTY graph, from the
+// start of the band's RTTY segment (CW_GRAPH_MODE.idleStart). Null when there
+// is nothing to go on: All Bands and no dial.
 function cwGraphIdleWindow(band, dialHz) {
     const edges = band && CW_GRAPH_BAND_EDGES[band];
     const dial = Number.isFinite(dialHz) && dialHz > 0 &&
         (!edges || (dialHz >= edges[0] && dialHz <= edges[1])) ? dialHz : null;
     if (dial !== null) return cwGraphFreqWindow(dial, dial, band);
     if (!edges) return null;
+    const start = CW_GRAPH_MODE.idleStart[band];
+    if (start) {
+        const mid = start + CW_GRAPH_MIN_SPAN_HZ / 2;
+        return cwGraphFreqWindow(mid, mid, band);
+    }
     return { lo: edges[0], hi: edges[0] + CW_GRAPH_MIN_SPAN_HZ };
 }
 
@@ -245,8 +254,10 @@ function cwGraphDrawRunners(ctx, { list, yOf, area, x0, headY, activeSpot, tuned
 
     const textX = x0 + CW_RUNNER_LEADER + 4;
     for (const r of rows) {
-        // The call, and the speed he is sending at: "M1NG (22)".
-        const wpm = Number(r.spot.wpm) > 0 ? ` (${Math.round(Number(r.spot.wpm))})` : '';
+        // The call, and the speed he is sending at: "M1NG (22)". Not in the
+        // RTTY graph, where it is 45 baud all the way down.
+        const wpm = CW_GRAPH_MODE.runnerSpeed && Number(r.spot.wpm) > 0
+            ? ` (${Math.round(Number(r.spot.wpm))})` : '';
         // A call too long for the column (VP2E/K1ABCD) is shortened, not the
         // speed: the column cannot grow, and the canvas ends at maxRight.
         const flag = cwGraphIso2ToFlag(r.spot.country_code);
@@ -336,15 +347,14 @@ function cwGraphIso2ToFlag(code) {
     ) + ' ';
 }
 
-// What a skimmer spot is. The CW stream also carries the skimmer's RTTY and
-// JTTY spots; this page is CW only. The server sends `mode`; an older one
-// still names the mode in the comment ("CQ RTTY"), and no word there is CW.
-// The same rules as v2's lib/spots.js (cwSpotMode, cwSpotClass).
-function cwGraphIsCW(spot) {
-    const mode = String((spot && spot.mode) || '').trim().toUpperCase();
-    if (mode) return mode === 'CW';
-    const words = String((spot && spot.comment) || '').toUpperCase().split(/\s+/);
-    return !words.includes('RTTY') && !words.includes('JTTY');
+// What a skimmer spot is. The skimmer's stream carries CW, RTTY and JTTY;
+// this page keeps its own mode's (cwGraphKeeps, graph-mode.js), with the same
+// rules as v2's lib/spots.js (cwSpotMode, cwSpotClass).
+
+// A spot's speed with its unit: "22 WPM", "45 Bd". The server sends either
+// as `wpm`.
+function cwGraphSpeed(spot) {
+    return spot && spot.wpm ? `${spot.wpm} ${CW_GRAPH_MODE.speedUnit}` : 'N/A';
 }
 
 // A spot's SNR colour: the dots, the tooltip border, the map markers.
@@ -374,7 +384,7 @@ function cwGraphTooltipLines(spot) {
     lines.push(`Freq: ${(spot.frequency / 1e6).toFixed(4)} MHz`);
     lines.push(`Band: ${spot.band || 'Unknown'}`);
     lines.push(`SNR: ${spot.snr} dB`);
-    lines.push(`WPM: ${spot.wpm || 'N/A'}`);
+    lines.push(`Speed: ${cwGraphSpeed(spot)}`);
     if (spot.country) lines.push(`Country: ${spot.country}`);
     if (spot.distance_km) lines.push(`Distance: ${Math.round(spot.distance_km)} km`);
     return lines;
@@ -625,7 +635,7 @@ class CWSpotsGraph {
                 break;
             case 'cw_spots_initial':
                 if (event.data.currentFrequency != null) {
-                    this.currentFrequency = event.data.currentFrequency;
+                    this.currentFrequency = this.listeningAt(event.data.currentFrequency);
                     if (this.decoder) this.decoder.setFrequency(this.currentFrequency);
                 }
                 // Store UUID for lookup popup authentication
@@ -660,7 +670,7 @@ class CWSpotsGraph {
                 this.updateUI();
                 break;
             case 'frequency_changed':
-                this.currentFrequency = event.data.frequency;
+                this.currentFrequency = this.listeningAt(event.data.frequency);
                 // A retune starts a new line in the decoder, labelled with it.
                 if (this.decoder) this.decoder.setFrequency(this.currentFrequency);
                 this.updateViews();
@@ -702,6 +712,15 @@ class CWSpotsGraph {
         }
     }
     
+    // Where the receiver is listening, from its dial: the dial itself for CW;
+    // for RTTY the mark tone it is tuned for (CW_GRAPH_MODE.dialOffsetHz), as
+    // that is the frequency RTTY spots carry, so the spot tuned to is the one
+    // drawn as tuned and the waterfall's line sits on its mark.
+    listeningAt(dialHz) {
+        if (dialHz == null || !Number.isFinite(Number(dialHz))) return dialHz;
+        return Number(dialHz) + CW_GRAPH_MODE.dialOffsetHz;
+    }
+
     requestInitialData() {
         // Ask parent window for current spots
         if (window.opener) {
@@ -711,7 +730,7 @@ class CWSpotsGraph {
     
     loadInitialSpots(spots, bandFilter) {
         console.log('CW Spots Graph: Loading', spots.length, 'initial spots');
-        this.spots = spots.filter(cwGraphIsCW).map(spot => ({
+        this.spots = spots.filter(cwGraphKeeps).map(spot => ({
             ...spot,
             timestamp: new Date(spot.time)
         }));
@@ -727,8 +746,8 @@ class CWSpotsGraph {
     }
     
     addSpot(spot) {
-        // CW only: the stream's RTTY and JTTY spots are not kept at all
-        if (!cwGraphIsCW(spot)) return;
+        // This graph's mode only: the stream's others are not kept at all
+        if (!cwGraphKeeps(spot)) return;
 
         // Add timestamp
         spot.timestamp = new Date(spot.time);
@@ -1524,7 +1543,7 @@ class CWSpotsGraph {
         rows.push(`<div class="cw-map-popup-row">Freq: ${(spot.frequency / 1e6).toFixed(4)} MHz</div>`);
         rows.push(`<div class="cw-map-popup-row">Band: ${cwGraphEsc(spot.band || 'Unknown')}</div>`);
         rows.push(`<div class="cw-map-popup-row">SNR: ${cwGraphEsc(spot.snr)} dB</div>`);
-        rows.push(`<div class="cw-map-popup-row">WPM: ${cwGraphEsc(spot.wpm || 'N/A')}</div>`);
+        rows.push(`<div class="cw-map-popup-row">Speed: ${cwGraphEsc(cwGraphSpeed(spot))}</div>`);
         if (spot.country) rows.push(`<div class="cw-map-popup-row">Country: ${cwGraphEsc(spot.country)}</div>`);
         if (spot.distance_km) rows.push(`<div class="cw-map-popup-row">Distance: ${Math.round(spot.distance_km)} km</div>`);
         if (approx) {
@@ -1774,11 +1793,10 @@ class CWSpotsGraph {
         const flag = cwGraphIso2ToFlag(spot.country_code);
         const callsign = spot.dx_call || 'Unknown';
         const frequency = (spot.frequency / 1e6).toFixed(4);
-        const wpm = spot.wpm || 'N/A';
         const country = spot.country || '';
         const countryText = country ? ` • ${country}` : '';
 
-        latestSpotEl.textContent = `${flag}${callsign} • ${frequency} MHz • ${wpm} WPM${countryText}`;
+        latestSpotEl.textContent = `${flag}${callsign} • ${frequency} MHz • ${cwGraphSpeed(spot)}${countryText}`;
         latestSpotEl.className = `latest-spot ${snrClass}`;
         latestSpotEl.style.cursor = 'pointer';
 
@@ -1847,6 +1865,8 @@ class CWSpotsGraph {
     // that opened this one (static/v2/src/compat/cwGraph.js); the bundle talks
     // to it directly.
     setupDecoder() {
+        // The RTTY graph has none (graph-mode.js took its panel away).
+        if (!CW_GRAPH_MODE.decoder) return;
         const root = document.getElementById('cw-decoder-panel');
         if (!root || !window.CwGraphDecoder) return;
         this.decoder = window.CwGraphDecoder.mount(root, {

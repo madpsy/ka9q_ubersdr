@@ -938,7 +938,9 @@ class CwWaterfallView {
         // a second rather than on every frame.
         this.unknowns = [];
         this.unknownsAt = null;      // the second and range they were found for
-        this.showUnknowns = cwWfSavedUnknowns();
+        // Never in the RTTY graph (CW_GRAPH_MODE.unknowns): the finder looks
+        // for keying, and RTTY is not keyed.
+        this.showUnknowns = CW_GRAPH_MODE.unknowns && cwWfSavedUnknowns();
 
         canvas.addEventListener('mousemove', e => this._onMove(e));
         canvas.addEventListener('mouseleave', () => this._onLeave());
@@ -981,6 +983,7 @@ class CwWaterfallView {
     }
 
     setShowUnknowns(on) {
+        if (!CW_GRAPH_MODE.unknowns) return;
         this.showUnknowns = !!on;
         cwWfSaveUnknowns(this.showUnknowns);
         if (this.hovered && this.hovered.unknown && !this.showUnknowns) this.hovered = null;
@@ -1154,6 +1157,7 @@ class CwWaterfallView {
     // has named stays, as a runner would.
     _columnList(f) {
         const runners = this.graph.getRunners();
+        if (!CW_GRAPH_MODE.unknowns) return runners;
         const traces = this._unknownRunners(runners, f);
         return runners.concat(this.showUnknowns ? traces : traces.filter(u => !u.unknown));
     }
@@ -1263,7 +1267,8 @@ class CwWaterfallView {
         ctx.stroke();
     }
 
-    // Where the receiver is listening.
+    // Where the receiver is listening (in the RTTY graph, the mark tone it is
+    // tuned for: graph.js listeningAt).
     _drawTuned(ctx, plot, yOf) {
         const hz = this.graph.currentFrequency;
         if (hz == null) return;

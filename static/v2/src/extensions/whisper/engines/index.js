@@ -106,6 +106,10 @@ const userAgent = (win) => {
     }
 };
 
+// Chromium inside something else, Electron or Android's WebView: the page can
+// see on-device recognition and the browser process cannot provide it.
+const embeddedChromium = (ua) => /\bElectron\//.test(ua) || /; wv\)/.test(ua);
+
 /**
  * Web Speech's recogniser if it can work on the device, or null.
  *
@@ -126,6 +130,13 @@ const userAgent = (win) => {
  *     its own through `stt` instead — Whisper, in a helper process — and a
  *     build of it without one simply has no local mode, which is better than
  *     a receiver window that vanishes.
+ *   * Not Android's WebView, for the same reason: it has available() and
+ *     nothing behind it, so the first call kills the renderer. Seen on WebView
+ *     158 in the mobile app, on a phone with no on-device recognition service,
+ *     where this is the recogniser v2 falls back to and probes as it starts.
+ *     WebView's Web Speech recognition has never worked anyway. Its user agent
+ *     carries "; wv)". The app also hides the constructors itself
+ *     (clients/capacitor/src/webspeech.js), for servers older than this.
  *
  * `start(track)` — recognising a MediaStreamTrack rather than the microphone —
  * cannot be detected at all, and is tried at start. It shipped in Chrome 135,
@@ -139,7 +150,7 @@ export function browserRecognition(win = theWindow()) {
         if (typeof R !== 'function') return null;
         if (typeof R.available !== 'function') return null;
         if (!R.prototype || !('processLocally' in R.prototype)) return null;
-        if (/\bElectron\//.test(userAgent(win))) return null;
+        if (embeddedChromium(userAgent(win))) return null;
         return R;
     } catch (e) {
         return null;
@@ -315,7 +326,7 @@ export function localUnavailableReason(win = theWindow()) {
     }
     if (localEngineKind(win)) return '';
     const R = win && (win.SpeechRecognition || win.webkitSpeechRecognition);
-    if (R && /\bElectron\//.test(userAgent(win))) return 'Not supported in this app yet';
+    if (R && embeddedChromium(userAgent(win))) return 'Not supported in this app yet';
     if (typeof R === 'function') return 'This browser can only recognise speech on its own servers, not on the device';
     return LOCAL_UNSUPPORTED;
 }

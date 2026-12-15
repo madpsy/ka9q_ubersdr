@@ -26,5 +26,9 @@ esbuild ../src/hostbluetooth.js --bundle --format=cjs --platform=node \
 esbuild ../../../static/v2/src/controls/dial.js --bundle --format=cjs --platform=node \
     --outfile=.build/dial.cjs --log-level=warning
 
+esbuild ../src/webspeech.js --bundle --format=cjs --platform=node \
+    --outfile=.build/webspeech.cjs --log-level=warning
+
 node hostspeech.test.js
+node webspeech.test.js
 node hostbluetooth.test.js

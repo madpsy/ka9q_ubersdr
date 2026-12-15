@@ -23,6 +23,7 @@ import { createClient } from '../../../static/v2/src/bridge/client.js';
 import { INSTANCE_SECRETS, RETIRED_SECRETS } from '../../../static/v2/src/lib/backup.js';
 import { installHostSpeech } from './hostspeech.js';
 import { installHostBluetooth } from './hostbluetooth.js';
+import { hideWebSpeechRecognition } from './webspeech.js';
 
 // The channel ReceiverActivity opens with addWebMessageListener. Absent on a
 // system WebView too old for it, in which case the receiver simply stays open
@@ -669,6 +670,9 @@ if (channel) {
 // before anything the page does with either. That v2 should use it at all is
 // not decided here — the host says so through window.ubersdrDesktop.mediaSession
 // (set in ReceiverActivity), and support.js reads it.
+// First of all: on Android, v2 asking Web Speech whether it can recognise on
+// the device kills the page (./webspeech.js).
+hideWebSpeechRecognition();
 polyfillMediaSession();
 observeMediaSession();
 polyfillNotifications();

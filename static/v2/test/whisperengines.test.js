@@ -202,6 +202,29 @@ t('never in Electron, whose renderer dies on touching on-device recognition', ()
     assert.strictEqual(E.localEngineKind(win), 'host');
 });
 
+t('never in Android\'s WebView, which kills the page when available() is called', async () => {
+    // What the mobile app's receiver looks like on a phone with no on-device
+    // recognition service: the app's flags are there (so no WebAssembly) but
+    // no `stt`, and WebView 158's recogniser has available() and processLocally.
+    let asked = 0;
+    const Rec = fakeRecognition();
+    Rec.available = async () => { asked++; return 'available'; };
+    const win = {
+        SpeechRecognition: Rec,
+        ubersdrDesktop: { speech: true },
+        navigator: { userAgent: 'Mozilla/5.0 (Linux; Android 17; Pixel 10a Build/CP2A.261205.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/158.0.8127.94 Mobile Safari/537.36' },
+    };
+    assert.strictEqual(E.browserRecognition(win), null);
+    assert.strictEqual(E.localEngineKind(win), null);
+    assert.deepStrictEqual(E.usableLocalKind(win), { kind: null, pending: false });
+    assert.strictEqual(await E.probeBrowserTrack(win), false);
+    assert.strictEqual(E.localUnavailableReason(win), 'Not supported in this app yet');
+    assert.strictEqual(asked, 0, 'available() was never called');
+    // Chrome itself on Android is not a WebView, and keeps its recogniser.
+    win.navigator.userAgent = 'Mozilla/5.0 (Linux; Android 17; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36';
+    assert.strictEqual(E.browserRecognition(win), Rec);
+});
+
 t('the host is preferred, and the reasons say why there is none', () => {
     const Rec = fakeRecognition();
     const stt = { start() {}, push() {} };

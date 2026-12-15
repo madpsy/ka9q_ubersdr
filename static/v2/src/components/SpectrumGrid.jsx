@@ -99,37 +99,23 @@ export default function SpectrumGrid() {
     const list = snap.tiles;
     const multi = list.length > 1;
 
-    // The inactive tiles' chrome is held to the main tile's, so every picture
-    // in the grid is the same height: tiles side by side line up, and a click
-    // — which swaps which tile has which — changes neither picture's height.
-    // Two figures: the header row matches the toolbar (--sgrid-head), and an
-    // empty band under it matches the marker bar (--sgrid-gap), which only
-    // the main tile has. Measured rather than assumed, because the toolbar
-    // wraps on a narrow tile and the marker bar can be switched off. The
-    // picture box is watched as well as the toolbar: the marker bar coming
-    // or going resizes it and nothing else.
+    // The inactive tiles' header row is held to the main tile's toolbar
+    // height, so every picture in the grid is the same height: tiles side by
+    // side line up, and a click — which swaps which tile has which — changes
+    // neither picture's height. (The marker bar under it is on every tile, so
+    // needs no help.) Measured, because the toolbar wraps on a narrow tile and
+    // its height is whatever its tags make it.
     const activeKey = (list.find((t) => t.active) || {}).key;
     useEffect(() => {
         const el = ref.current;
         if (!el) return undefined;
-        const clear = () => {
-            el.style.removeProperty('--sgrid-head');
-            el.style.removeProperty('--sgrid-gap');
-        };
-        if (!multi) { clear(); return undefined; }
-        const cell = el.querySelector('.sgrid__cell.is-active');
-        const bar = cell && cell.querySelector('.spectrum__toolbar');
-        const pic = cell && cell.querySelector('.spectrum__canvas');
-        if (!bar || !pic) return undefined;
-        const put = () => {
-            el.style.setProperty('--sgrid-head', `${bar.offsetHeight}px`);
-            const gap = Math.round(pic.getBoundingClientRect().top - bar.getBoundingClientRect().bottom);
-            el.style.setProperty('--sgrid-gap', `${Math.max(0, gap)}px`);
-        };
+        if (!multi) { el.style.removeProperty('--sgrid-head'); return undefined; }
+        const bar = el.querySelector('.sgrid__cell.is-active .spectrum__toolbar');
+        if (!bar) return undefined;
+        const put = () => el.style.setProperty('--sgrid-head', `${bar.offsetHeight}px`);
         put();
         const ro = new ResizeObserver(put);
         ro.observe(bar);
-        ro.observe(pic);
         return () => ro.disconnect();
     }, [multi, activeKey]);
     const { cols, rows, spanLast } = gridLayout(list.length, size.w, size.h, display.viewMode || 'split');

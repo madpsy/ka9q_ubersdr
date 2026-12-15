@@ -1032,6 +1032,18 @@ function SpectrumStats({ place, bottom, onClose }) {
 }
 
 // ---- an inactive tile's chrome ----------------------------------------------
+
+// A TileFeed's `view` or `tuning`, as state: what it is now, and a render each
+// time it changes. Null without a feed.
+function useFeedValue(feed, key) {
+    const [value, setValue] = useState(() => (feed ? feed[key] : null));
+    useEffect(() => {
+        setValue(feed ? feed[key] : null);
+        if (!feed) return undefined;
+        return feed.on(key, setValue);
+    }, [feed, key]);
+    return value;
+}
 //
 // In place of the toolbar: whose tile this is and where that VFO is, in one
 // slim row. Subscribed to the feed rather than to React, so a listening VFO
@@ -1276,6 +1288,12 @@ export default function SpectrumView({ feed = null, vfoTag = null, tile = null }
     gfx.current.markOverride = inactive
         ? { dial: vfoColour(tile.id), edge: vfoRgba(tile.id, 0.75) }
         : null;
+    // The same two, as React state, for an inactive tile's marker bar — which
+    // lays out with React rather than per frame, and so needs a render when
+    // the tile's view moves or its VFO is retuned. Null on the main spectrum,
+    // whose bar reads the receiver's own.
+    const tileView = useFeedValue(inactive ? feed : null, 'view');
+    const tileTuning = useFeedValue(inactive ? feed : null, 'tuning');
     const dispRef = useRef(display);
     dispRef.current = display;
     // The VFOs listened to alongside the main receiver, and the squelch they
@@ -3021,11 +3039,6 @@ export default function SpectrumView({ feed = null, vfoTag = null, tile = null }
     return (
         <div className={`spectrum${inactive ? ' spectrum--tile' : ''}`}>
             {inactive && <TileHeader id={tile.id} feed={feed} onSelect={tile.onSelect} onClose={tile.onClose} />}
-            {/* The marker bar's room, kept empty: the main tile has the bar
-                under its toolbar and this one has neither, and without the gap
-                tiles side by side would not line up, and a click would change
-                both pictures' heights. Measured by the grid (--sgrid-gap). */}
-            {inactive && <div className="spectrum__tilegap" aria-hidden="true" />}
             {!bare && !inactive && (
                 <div
                     className="spectrum__toolbar"
@@ -3478,7 +3491,27 @@ export default function SpectrumView({ feed = null, vfoTag = null, tile = null }
                 </div>
             )}
 
-            {!inactive && <MarkerBar width={sizes.w} />}
+            {/* The marker bar, on every tile: the main one's tunes, an
+                inactive tile's shows the same markers over its own band and a
+                click on it selects the tile. One slot in both roles, so a swap
+                re-lays the bar rather than remounting it. The wrapper takes no
+                room; it is there for the guard — the second press of a
+                double-click that has just made this the main spectrum would
+                otherwise land on a marker and tune. */}
+            <div className="spectrum__marks" onPointerDownCapture={settleGuard} onClickCapture={settleGuard}>
+                {inactive ? (
+                    <MarkerBar
+                        width={sizes.w}
+                        view={tileView}
+                        tuning={tileTuning}
+                        marks={gfx.current.markOverride}
+                        self={tile.id}
+                        onPick={tile.onSelect}
+                    />
+                ) : (
+                    <MarkerBar width={sizes.w} />
+                )}
+            </div>
 
             {/* One element whether this is the main spectrum or an inactive
                 tile, with every child in the same place either way: a click

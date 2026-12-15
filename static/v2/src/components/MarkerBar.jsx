@@ -169,9 +169,35 @@ const ARROW_PAD = 2;                        // clear of the end of the bar
 const ARROW_GAP = 3;                        // between one arrow and the next
 const ARROW_HALO = 'rgba(0, 0, 0, 0.72)';
 
-export default function MarkerBar({ width }) {
+const NO_VIEW = Object.freeze({ centerFreq: 0, span: 0 });
+const NO_TUNING = Object.freeze({ frequency: 0, mode: '', bandwidthLow: 0, bandwidthHigh: 0 });
+
+/**
+ * With only `width`, the main spectrum's bar: laid out at the main view, marking
+ * the main receiver's dial, and a click tunes. The rest are a VFO's own tile's
+ * (components/SpectrumGrid.jsx), which shows the same markers over its own band:
+ *
+ *   view    the tile's view, to lay the markers out across.
+ *   tuning  the tile's VFO, whose dial and passband the arrows and the "tuned"
+ *           bookmark follow. The VFO circles still come from the main receiver
+ *           — they say where every VFO is, which does not depend on the tile.
+ *   marks   {dial, edge}: the tile's VFO colour in place of the dial's.
+ *   self    the tile's VFO, left out of the circles: its dial is the tile's own.
+ *   onPick  set on a tile that is not the main spectrum. A click anywhere on
+ *           the bar calls it instead of tuning — a press on such a tile only
+ *           ever selects it — and the tips stop promising what a click does.
+ */
+export default function MarkerBar({
+    width, view: tileView = null, tuning: tileTuning = null, marks: tileMarks = null, self = null, onPick = null,
+}) {
     const radio = useRadio();
-    const { view, actions, catalog, tuning, serverInfo } = radio;
+    const { actions, catalog, serverInfo } = radio;
+    // A tile with no view yet draws an empty bar, never the main band's markers
+    // in its place.
+    const isTile = self != null;
+    const view = isTile ? (tileView || NO_VIEW) : radio.view;
+    const tuning = isTile ? (tileTuning || NO_TUNING) : radio.tuning;
+    const mainTuning = radio.tuning;
     const display = useDisplay();
     const canvasRef = useRef(null);
     const hitsRef = useRef({ bookmarks: [], bands: [] });
@@ -231,7 +257,7 @@ export default function MarkerBar({ width }) {
     // The dial and passband colours the spectrum is drawing with — palette
     // defaults or the operator's own overrides, whichever is in force. Plain
     // strings, so they can go straight into the draw effect's dependencies.
-    const { dial: dialColor, edge: edgeColor } = markColors(display);
+    const { dial: dialColor, edge: edgeColor } = tileMarks || markColors(display);
     // The passband in absolute hertz. The tuning state holds it as offsets from
     // the dial, which are signed — an LSB filter's edges are both below it.
     const edgeLowHz = tuning.frequency + tuning.bandwidthLow;
@@ -283,9 +309,14 @@ export default function MarkerBar({ width }) {
     // Listening VFOs are marked whatever markerVfos says — see vfoMarkerItems —
     // so the bar has something to draw even with every layer switched off.
     const vfoLimit = useVfoLimit();
+    const allVfoItems = useMemo(
+        () => vfoMarkerItems(vfos, mainTuning, { showParked: showVfos, limit: vfoLimit }),
+        [vfos, mainTuning.frequency, mainTuning.mode, showVfos, vfoLimit],
+    );
+    // A tile leaves its own VFO out: its dial line already says where it is.
     const vfoItems = useMemo(
-        () => vfoMarkerItems(vfos, tuning, { showParked: showVfos, limit: vfoLimit }),
-        [vfos, tuning.frequency, tuning.mode, showVfos, vfoLimit],
+        () => (self ? allVfoItems.filter((v) => v.id !== self) : allVfoItems),
+        [allVfoItems, self],
     );
 
     // Read from the same store the Spots panel reads — see lib/spotStore.js.
@@ -913,7 +944,7 @@ export default function MarkerBar({ width }) {
             if (v.kind !== 'listening') continue;
             const a = offscreenArrows({
                 dialHz: v.frequency,
-                edgeHz: [v.frequency + tuning.bandwidthLow, v.frequency + tuning.bandwidthHigh],
+                edgeHz: [v.frequency + mainTuning.bandwidthLow, v.frequency + mainTuning.bandwidthHigh],
                 startFreq,
                 endFreq,
             });
@@ -934,7 +965,7 @@ export default function MarkerBar({ width }) {
         showVoice, voice, showConfirmed, confirmed,
         showDx, showCw, dxSpots, cwSpots, cwCalls, ageTick, showPacket, packet,
         vfoItems, tuning.frequency, showRef, refFreq, showListeners, listeners,
-        dialColor, edgeColor, edgeLowHz, edgeHighHz, tuning.bandwidthLow, tuning.bandwidthHigh]);
+        dialColor, edgeColor, edgeLowHz, edgeHighHz, mainTuning.bandwidthLow, mainTuning.bandwidthHigh]);
 
     const locate = useCallback((e) => {
         const canvas = canvasRef.current;
@@ -999,7 +1030,8 @@ export default function MarkerBar({ width }) {
                 ? refMarkerTip(serverInfo)
                 : hit.kind === 'vfo'
                 ? `VFO ${hit.vfo.id} · ${formatFreqShort(hit.vfo.frequency)}${hit.vfo.mode ? ' · ' + hit.vfo.mode.toUpperCase() : ''}${
-                    hit.vfo.kind === 'listening' ? ' · listening — click to make it the main receiver'
+                    hit.vfo.kind === 'listening'
+                        ? (onPick ? ' · listening' : ' · listening — click to make it the main receiver')
                         : hit.vfo.kind === 'main' ? ' · main receiver' : ''}`
                 : hit.kind === 'bookmark'
                 ? `${hit.item.name} · ${formatFreqShort(hit.item.frequency)}${hit.item.mode ? ' · ' + hit.item.mode.toUpperCase() : ''}${hit.item.comment ? ' — ' + hit.item.comment : ''}`
@@ -1013,9 +1045,12 @@ export default function MarkerBar({ width }) {
                             ? packetTip(hit.marker)
                             : bandTip(hit.band),
         });
-    }, [locate, serverInfo]);
+    }, [locate, serverInfo, onPick]);
 
     const onClick = useCallback((e) => {
+        // A tile that is not the main spectrum: the bar is part of the tile,
+        // and a click on it selects the tile like a click anywhere else does.
+        if (onPick) { onPick(); return; }
         const hit = locate(e);
         // Deliberately silent on a miss. The pills are a few millimetres of a
         // canvas, so hitting one is not a certainty — the pulse is what says
@@ -1120,13 +1155,13 @@ export default function MarkerBar({ width }) {
             actions.setFrequency(centre);
             actions.setSpectrumCenter(centre);
         }
-    }, [locate, actions, lookups, radio, refFreq]);
+    }, [locate, actions, lookups, radio, refFreq, onPick]);
 
     // Packet was missing from this list, which hid the whole bar for anyone who
     // had turned everything else off and kept the packet channels.
     if (!showBands && !showServer && !showLocal && !showVoice && !showConfirmed
         && !showDx && !showCw && !showVfos && !showPacket && !showRef && !showListeners
-        && !vfoItems.length) {
+        && !allVfoItems.length) {
         return null;
     }
 

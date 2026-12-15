@@ -2111,12 +2111,9 @@ button.lsn-dot::after {
     white-space: nowrap;
     overflow: hidden;
 }
-/* Under the header, the room the main tile's marker bar takes, measured by the
-   grid, so every picture in the grid is the same height. */
-.spectrum__tilegap {
-    flex: none;
-    height: var(--sgrid-gap, 0px);
-}
+/* The marker bar's wrapper takes no room of its own: the bar stays a flex item
+   of the spectrum, exactly where it always sat. */
+.spectrum__marks { display: contents; }
 .spectrum__tilemode,
 .spectrum__tilewidth { color: var(--text-dim); }
 /* Last, and the first thing to go when the tile is narrow. */

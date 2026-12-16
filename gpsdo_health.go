@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -59,10 +61,109 @@ type GPSDOHealthStatus struct {
 	DeviceStatus *GPSDODeviceStatus `json:"device_status,omitempty"`
 	GPS          *GPSDOGPSStatus    `json:"gps,omitempty"`
 	LastChecked  string             `json:"last_checked"`
+	// Receiver is this instance's front end and the frequency it takes, from
+	// radiod's config; Presets every receiver the setup pages offer to configure
+	// the GPSDO for, the detected one among them.
+	Receiver GPSDOPreset   `json:"receiver"`
+	Presets  []GPSDOPreset `json:"presets"`
 }
 
-const gpsdoExpectedFrequencyHz = 27_000_000
 const gpsdoExpectedMode = "PLL"
+
+// GPSDOPreset is a receiver the Leo Bodnar can discipline, and the reference
+// frequency it takes on its clock input.
+type GPSDOPreset struct {
+	ID          string `json:"id"`
+	Label       string `json:"label"`
+	FrequencyHz int64  `json:"frequency_hz"`
+}
+
+// gpsdoPresets are the receivers UberSDR runs on, the RX888 first because it is
+// the default. The RX888 Mk II takes 27 MHz on REF IN; a Hermes-Lite 2 locks its
+// 76.8 MHz clock to a 10 MHz reference.
+var gpsdoPresets = []GPSDOPreset{
+	{ID: "rx888", Label: "RX888 Mk II", FrequencyHz: 27_000_000},
+	{ID: "hl2", Label: "Hermes-Lite 2", FrequencyHz: 10_000_000},
+}
+
+// gpsdoPresetForDevice is the preset for a radiod front end driver: "hl2" is a
+// Hermes-Lite 2, and anything else (an RX888, or a config naming nothing) the RX888.
+func gpsdoPresetForDevice(device string) GPSDOPreset {
+	for _, p := range gpsdoPresets {
+		if p.ID == device {
+			return p
+		}
+	}
+	return gpsdoPresets[0]
+}
+
+// gpsdoRadiodConfPath is the radiod config the receiver is read from. A variable
+// for the tests; RadiodConfPath everywhere else.
+var gpsdoRadiodConfPath = RadiodConfPath
+
+// The receiver is read from radiod's config on demand, and kept until the file
+// changes: the health checks run every second, and the hardware is whatever the
+// file says now — switching front ends is a config edit and a radiod restart,
+// not an UberSDR one.
+var gpsdoReceiverCache struct {
+	sync.Mutex
+	path    string
+	modTime time.Time
+	size    int64
+	preset  GPSDOPreset
+	valid   bool
+}
+
+// gpsdoReceiverPreset is the receiver this instance runs, from radiod's config,
+// and so the frequency the GPSDO should be set to. An unreadable config is an
+// RX888, which is what radiodFrontend makes of a config naming no hardware.
+func gpsdoReceiverPreset() GPSDOPreset {
+	path := gpsdoRadiodConfPath
+	c := &gpsdoReceiverCache
+	c.Lock()
+	defer c.Unlock()
+
+	info, err := os.Stat(path)
+	if err != nil {
+		c.valid = false
+		return gpsdoPresets[0]
+	}
+	if c.valid && c.path == path && c.modTime.Equal(info.ModTime()) && c.size == info.Size() {
+		return c.preset
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		c.valid = false
+		return gpsdoPresets[0]
+	}
+	c.path, c.modTime, c.size = path, info.ModTime(), info.Size()
+	c.preset = gpsdoPresetForDevice(radiodDeviceFromConfBytes(data))
+	c.valid = true
+	return c.preset
+}
+
+// gpsdoExpectedFrequencyHz is the reference this receiver takes: 27 MHz for an
+// RX888, 10 MHz for a Hermes-Lite 2.
+func gpsdoExpectedFrequencyHz() int64 {
+	return gpsdoReceiverPreset().FrequencyHz
+}
+
+// gpsdoMHz is a frequency in MHz without trailing zeros: 27, 10, 10.5.
+func gpsdoMHz(hz int64) string {
+	return strconv.FormatFloat(float64(hz)/1e6, 'f', -1, 64)
+}
+
+// gpsdoFrequencyIssue is the health issue for a GPSDO set to the wrong frequency
+// for this receiver, or "" when it is right. One sentence, shared by the admin
+// monitor, the health endpoint and Telegram, so they agree.
+func gpsdoFrequencyIssue(ds *GPSDODeviceStatus) string {
+	p := gpsdoReceiverPreset()
+	if ds == nil || ds.FrequencyHz == p.FrequencyHz {
+		return ""
+	}
+	return fmt.Sprintf("Frequency is %s MHz (the %s needs %s MHz)",
+		gpsdoMHz(ds.FrequencyHz), p.Label, gpsdoMHz(p.FrequencyHz))
+}
 
 // fetchGPSDOSnapshot performs a single HTTP GET to the leobodnar container's
 // /json endpoint and returns the decoded snapshot.  A 5-second timeout is used.
@@ -89,7 +190,7 @@ func fetchGPSDOSnapshot(config *Config) (*GPSDOSnapshot, error) {
 //   - GPS lock, PLL lock, antenna OK
 //   - mode == "PLL"
 //   - output 1 enabled
-//   - frequency == 27 MHz
+//   - frequency is the one this receiver takes (gpsdoExpectedFrequencyHz)
 func gpsdoFullyOperational(snapshot *GPSDOSnapshot) bool {
 	if snapshot == nil || snapshot.Device == "" || snapshot.DeviceStatus == nil {
 		return false
@@ -97,7 +198,7 @@ func gpsdoFullyOperational(snapshot *GPSDOSnapshot) bool {
 	ds := snapshot.DeviceStatus
 	return ds.GPSLock && ds.PLLLock && ds.AntennaOK &&
 		ds.Mode == gpsdoExpectedMode && ds.Output1Enabled &&
-		ds.FrequencyHz == gpsdoExpectedFrequencyHz
+		ds.FrequencyHz == gpsdoExpectedFrequencyHz()
 }
 
 // ---------------------------------------------------------------------------
@@ -246,7 +347,8 @@ func (m *GPSDOMonitor) DescriptionInfo() map[string]interface{} {
 // a health payload for the admin monitor tab.
 // Enabled is set to true when the leobodnar container reports a non-empty device path
 // (e.g. "/dev/hidraw0"), meaning the Leo Bodnar USB HID device is physically present.
-// Health criteria: GPS lock, PLL lock, output 1 enabled, frequency == 27 MHz.
+// Health criteria: GPS lock, PLL lock, output 1 enabled, and the frequency this
+// receiver takes (27 MHz for an RX888, 10 MHz for a Hermes-Lite 2).
 func handleGPSDOHealth(w http.ResponseWriter, r *http.Request, config *Config) {
 	w.Header().Set("Content-Type", "application/json")
 
@@ -258,6 +360,8 @@ func handleGPSDOHealth(w http.ResponseWriter, r *http.Request, config *Config) {
 			Healthy:     false,
 			Issues:      []string{err.Error()},
 			LastChecked: time.Now().UTC().Format(time.RFC3339),
+			Receiver:    gpsdoReceiverPreset(),
+			Presets:     gpsdoPresets,
 		})
 		return
 	}
@@ -280,9 +384,8 @@ func handleGPSDOHealth(w http.ResponseWriter, r *http.Request, config *Config) {
 		if !ds.Output1Enabled {
 			issues = append(issues, "Output 1 is disabled")
 		}
-		if ds.FrequencyHz != gpsdoExpectedFrequencyHz {
-			issues = append(issues, fmt.Sprintf("Frequency is %d Hz (expected %d Hz / 27.000000 MHz)",
-				ds.FrequencyHz, gpsdoExpectedFrequencyHz))
+		if issue := gpsdoFrequencyIssue(ds); issue != "" {
+			issues = append(issues, issue)
 		}
 	}
 
@@ -305,6 +408,8 @@ func handleGPSDOHealth(w http.ResponseWriter, r *http.Request, config *Config) {
 		DeviceStatus: snapshot.DeviceStatus,
 		GPS:          snapshot.GPS,
 		LastChecked:  time.Now().UTC().Format(time.RFC3339),
+		Receiver:     gpsdoReceiverPreset(),
+		Presets:      gpsdoPresets,
 	}
 
 	if !healthy {

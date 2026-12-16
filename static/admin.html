@@ -716,6 +716,7 @@
     <script src="radiod_config_analyzer.js"></script>
     <script src="admin-logs.js"></script>
     <script src="admin-chat.js"></script>
+    <script src="gpsdo-receiver.js"></script>
     <script src="d3.v7.min.js"></script>
     <script src="d3-geo.v3.min.js"></script>
     <script src="topojson.v3.min.js"></script>
@@ -1546,6 +1547,22 @@
                 <div id="gpsdoTabContent" class="tab-content">
                     <div class="alert alert-info" style="margin-bottom: 20px;">
                         ℹ️ <strong>GPSDO Dashboard:</strong> Leo Bodnar LBE-1420 GPS-disciplined oscillator status and configuration.
+                    </div>
+                    <!-- Receiver preset: the reference the receiver takes (gpsdo-receiver.js) -->
+                    <div class="config-section" style="margin-bottom: 20px;">
+                        <h3 style="margin-top: 0;">📡 Receiver reference</h3>
+                        <p style="margin: 0 0 12px; color: #555; font-size: 14px;">
+                            Sets the GPSDO's output to the reference your receiver takes and enables the clock output:
+                            27 MHz for the RX888 Mk II, 10 MHz for the Hermes-Lite 2. The receiver this instance runs,
+                            from the radiod config, is preselected, and the health checks expect its frequency.
+                        </p>
+                        <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center;">
+                            <label for="gpsdoReceiverSelect" style="font-weight: 600;">Receiver</label>
+                            <select id="gpsdoReceiverSelect" style="min-width: 260px; padding: 6px 10px;"></select>
+                            <button type="button" class="btn" id="gpsdoConfigureBtn">⚙️ Configure</button>
+                            <span id="gpsdoReceiverStatus" style="font-size: 13px;"></span>
+                        </div>
+                        <div id="gpsdoReceiverMsg" style="font-size: 13px; margin-top: 8px; min-height: 1em;"></div>
                     </div>
                     <iframe id="gpsdoIframe" src="" style="width: 100%; height: 600px; border: none; background: #fff;" title="GPSDO Dashboard"></iframe>
                 </div>
@@ -5184,6 +5201,7 @@ frame.contentWindow.postMessage({ command: 'getState', params: {} }, SDR_ORIGIN)
             document.getElementById('radiodButtons').style.display = 'none';
             document.getElementById('radiodChannelsButtons').style.display = 'none';
             document.getElementById('gpsdoButtons').style.display = 'none';
+            closeGPSDOReceiver();
             document.getElementById('bookmarkButtons').style.display = 'none';
             document.getElementById('bandButtons').style.display = 'none';
             document.getElementById('extensionButtons').style.display = 'none';
@@ -5289,6 +5307,7 @@ frame.contentWindow.postMessage({ command: 'getState', params: {} }, SDR_ORIGIN)
                 activateTabBtn('gpsdo');
                 document.getElementById('gpsdoTabContent').classList.add('active');
                 document.getElementById('gpsdoButtons').style.display = 'flex';
+                openGPSDOReceiver();
                 // Load the iframe src on first activation; subsequent activations keep it loaded
                 const iframe = document.getElementById('gpsdoIframe');
                 // Auto-size the iframe to its full content height so no inner scrollbar appears.
@@ -5499,6 +5518,33 @@ frame.contentWindow.postMessage({ command: 'getState', params: {} }, SDR_ORIGIN)
 
         function openGPSDONewTab() {
             window.open('/gpsdo/', '_blank');
+        }
+
+        // The GPSDO tab's receiver dropdown (gpsdo-receiver.js), live while the tab is
+        // showing: its status stream opens with the tab and closes when it is left.
+        let gpsdoReceiverHandle = null;
+        async function openGPSDOReceiver() {
+            closeGPSDOReceiver();
+            if (!window.GPSDOReceiver) return;
+            let health = null;
+            try {
+                const r = await authenticatedFetch('/admin/gpsdo-health');
+                if (r && (r.ok || r.status === 503)) health = await r.json();
+            } catch (e) { /* the defaults, and the RX888 preselected */ }
+            if (currentTab !== 'gpsdo') return; // left while the health was loading
+            gpsdoReceiverHandle = window.GPSDOReceiver.mount({
+                select: document.getElementById('gpsdoReceiverSelect'),
+                button: document.getElementById('gpsdoConfigureBtn'),
+                status: document.getElementById('gpsdoReceiverStatus'),
+                message: document.getElementById('gpsdoReceiverMsg'),
+                health,
+            });
+        }
+        function closeGPSDOReceiver() {
+            if (gpsdoReceiverHandle) {
+                gpsdoReceiverHandle.close();
+                gpsdoReceiverHandle = null;
+            }
         }
 
         // Update antenna switch tab visibility based on ant_switch enabled status
@@ -25326,6 +25372,12 @@ const tooltipLine2 = timeStr;
 
             const ds = data.device_status;
             const gps = data.gps;
+            // The reference this receiver takes, from the server (gpsdo_health.go):
+            // 27 MHz for an RX888, 10 MHz for a Hermes-Lite 2.
+            const receiver = data.receiver && data.receiver.frequency_hz
+                ? data.receiver
+                : { label: 'RX888 Mk II', frequency_hz: 27000000 };
+            const receiverMHz = (receiver.frequency_hz / 1e6).toFixed(6).replace(/\.?0+$/, '') + ' MHz';
 
             // Format frequency
             function fmtFreq(hz) {
@@ -25348,7 +25400,7 @@ const tooltipLine2 = timeStr;
                 const pllLockColor = ds.pll_lock ? '#28a745' : '#dc3545';
                 const antennaColor = ds.antenna_ok ? '#28a745' : '#dc3545';
                 const out1Color = ds.output1_enabled ? '#28a745' : '#dc3545';
-                const freqOK = ds.frequency_hz === 27000000;
+                const freqOK = ds.frequency_hz === receiver.frequency_hz;
                 const freqColor = freqOK ? '#28a745' : '#dc3545';
                 deviceRows = `
                     <tr><td style="color:#666;padding:3px 8px 3px 0">GPS Lock</td><td style="color:${gpsLockColor};font-weight:600">${ds.gps_lock ? 'LOCKED' : 'NO LOCK'}</td></tr>
@@ -25381,7 +25433,7 @@ const tooltipLine2 = timeStr;
             displayDiv.innerHTML = `
                 <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">
                     <span style="font-size:24px">${statusIcon}</span>
-                    <span style="font-size:16px;font-weight:600;color:${statusColor}">${healthy ? 'Healthy — GPS locked, PLL locked, 27 MHz output active' : 'Unhealthy'}</span>
+                    <span style="font-size:16px;font-weight:600;color:${statusColor}">${healthy ? `Healthy — GPS locked, PLL locked, ${receiverMHz} output active for the ${receiver.label}` : 'Unhealthy'}</span>
                 </div>
                 ${issuesHTML}
                 <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:12px">

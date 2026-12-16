@@ -10,7 +10,7 @@
     let marker = null;
     let lookupTestPassed = false; // tracks whether the lookup test has passed this session
     let wisdomLaunched = false;   // tracks whether Generate Wisdom has been clicked on step 5
-    let gpsdoSSE = null;          // SSE connection to /gpsdo/events — open while on step 1
+    let gpsdoSSE = null;          // GPSDO status stream (GPSDOReceiver.mount) — open while on step 1
     let wizardEnabledWidgetIDs = new Set(); // widget_ids the user has toggled on in step 6
 
     // DOM elements
@@ -1158,7 +1158,7 @@
                 // Show GPSDO config section whenever the device is detected (enabled == true),
                 // regardless of GPS fix.  Open an SSE stream for live status updates.
                 if (health && health.enabled) {
-                    initGPSDOConfigSection();
+                    initGPSDOConfigSection(health);
                 }
             })
             .catch(function() {
@@ -1177,108 +1177,27 @@
             });
     }
 
-    // Initialise the GPSDO configuration section.
-    // Opens an SSE stream to /gpsdo/events for live status, wires up the two action buttons.
-    function initGPSDOConfigSection() {
-        const section    = document.getElementById('gpsdo-config-section');
-        const statusEl   = document.getElementById('gpsdo-config-status');
-        const actionMsg  = document.getElementById('gpsdo-action-msg');
-        const configBtn  = document.getElementById('gpsdo-configure-btn');
-        const blinkBtn   = document.getElementById('gpsdo-blink-btn');
-        if (!section || !configBtn || !blinkBtn) return;
+    // Initialise the GPSDO configuration section: a receiver dropdown (the one
+    // radiod's config names comes preselected), live status, and the Configure
+    // and Blink buttons — all in gpsdo-receiver.js, shared with admin's GPSDO tab.
+    // gpsdoSSE holds its handle, closed on leaving step 1.
+    function initGPSDOConfigSection(health) {
+        const section = document.getElementById('gpsdo-config-section');
+        const select  = document.getElementById('gpsdo-receiver-select');
+        const button  = document.getElementById('gpsdo-configure-btn');
+        const blink   = document.getElementById('gpsdo-blink-btn');
+        if (!section || !select || !button || !blink || !window.GPSDOReceiver) return;
 
         section.style.display = 'block';
-
-        // Helper: update the status line from a device_status object
-        function updateStatus(ds) {
-            if (!ds) {
-                statusEl.textContent = '(device not available)';
-                return;
-            }
-            const freqMHz = (ds.frequency_hz / 1e6).toFixed(6).replace(/\.?0+$/, '') + ' MHz';
-            const out = ds.output1_enabled ? '✅ output enabled' : '⚠️ output disabled';
-            const ok  = ds.frequency_hz === 27000000 && ds.output1_enabled;
-            statusEl.textContent = `${freqMHz} · ${out}`;
-            statusEl.style.color = ok ? '#2e7d32' : '#b71c1c';
-            // Dim the configure button if already correctly set
-            configBtn.style.opacity = ok ? '0.5' : '1';
-            configBtn.title = ok ? 'Already configured correctly' : '';
-        }
-
-        // Open SSE stream for live updates
         if (gpsdoSSE) { gpsdoSSE.close(); }
-        gpsdoSSE = new EventSource('/gpsdo/events');
-        gpsdoSSE.onmessage = function(e) {
-            try {
-                const data = JSON.parse(e.data);
-                updateStatus(data.device_status);
-            } catch (_) {}
-        };
-        gpsdoSSE.onerror = function() {
-            statusEl.textContent = '(connection lost)';
-            statusEl.style.color = '#b71c1c';
-        };
-
-        // Helper: POST to a GPSDO config endpoint
-        function gpsdoPost(path, body, cb) {
-            fetch(path, {
-                method: 'POST',
-                credentials: 'include',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(body)
-            })
-            .then(function(r) { return r.json(); })
-            .then(function(j) { cb(j.ok ? null : (j.error || 'unknown error')); })
-            .catch(function(err) { cb(err.message || String(err)); });
-        }
-
-        // "Configure for RX888 Mk II" — set 27 MHz then enable output
-        configBtn.onclick = function() {
-            configBtn.disabled = true;
-            blinkBtn.disabled  = true;
-            actionMsg.textContent = 'Setting frequency…';
-            actionMsg.style.color = '#1565c0';
-            gpsdoPost('/gpsdo/config/frequency', { frequency_hz: 27000000, save: true }, function(err) {
-                if (err) {
-                    actionMsg.textContent = 'Frequency error: ' + err;
-                    actionMsg.style.color = '#b71c1c';
-                    configBtn.disabled = false;
-                    blinkBtn.disabled  = false;
-                    return;
-                }
-                actionMsg.textContent = 'Enabling output…';
-                gpsdoPost('/gpsdo/config/output1', { enabled: true }, function(err2) {
-                    configBtn.disabled = false;
-                    blinkBtn.disabled  = false;
-                    if (err2) {
-                        actionMsg.textContent = 'Output error: ' + err2;
-                        actionMsg.style.color = '#b71c1c';
-                    } else {
-                        actionMsg.textContent = '✅ Configured — 27 MHz, output enabled';
-                        actionMsg.style.color = '#2e7d32';
-                        setTimeout(function() { actionMsg.textContent = ''; }, 4000);
-                    }
-                });
-            });
-        };
-
-        // "Blink LED"
-        blinkBtn.onclick = function() {
-            blinkBtn.disabled = true;
-            actionMsg.textContent = 'Blinking…';
-            actionMsg.style.color = '#1565c0';
-            gpsdoPost('/gpsdo/config/blink', {}, function(err) {
-                blinkBtn.disabled = false;
-                if (err) {
-                    actionMsg.textContent = 'Blink error: ' + err;
-                    actionMsg.style.color = '#b71c1c';
-                } else {
-                    actionMsg.textContent = '💡 LED blinking for ~3 seconds';
-                    actionMsg.style.color = '#1565c0';
-                    setTimeout(function() { actionMsg.textContent = ''; }, 4000);
-                }
-            });
-        };
+        gpsdoSSE = window.GPSDOReceiver.mount({
+            select,
+            button,
+            blink,
+            status: document.getElementById('gpsdo-config-status'),
+            message: document.getElementById('gpsdo-action-msg'),
+            health,
+        });
     }
 
     function updateMarkerFromInputs() {

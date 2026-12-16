@@ -306,8 +306,8 @@ func (ah *AdminHandler) buildMonitorHealthItems() []MonitorHealthItem {
 				if !ds.Output1Enabled {
 					issues = append(issues, "Output 1 disabled")
 				}
-				if ds.FrequencyHz != gpsdoExpectedFrequencyHz {
-					issues = append(issues, fmt.Sprintf("Frequency %d Hz (expected %d Hz)", ds.FrequencyHz, gpsdoExpectedFrequencyHz))
+				if issue := gpsdoFrequencyIssue(ds); issue != "" {
+					issues = append(issues, issue)
 				}
 			}
 			add("GPSDO", healthy, false, issues)

@@ -529,12 +529,16 @@
                         <span id="gpsdo-config-status" style="font-size: 12px; color: #555; margin-left: 4px;"></span>
                     </div>
                     <div style="font-size: 13px; color: #1565c0; margin-bottom: 12px;">
-                        Configure the GPSDO for use with the RX888 Mk II — sets the output to 27 MHz and enables the clock output.
+                        Configure the GPSDO for your receiver — sets the output to the reference it takes (27 MHz for the RX888 Mk II, 10 MHz for the Hermes-Lite 2) and enables the clock output.
+                    </div>
+                    <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 10px;">
+                        <label for="gpsdo-receiver-select" style="font-size: 13px; color: #0d47a1; font-weight: 600;">Receiver</label>
+                        <select id="gpsdo-receiver-select" style="width: auto; min-width: 260px; padding: 6px 10px; font-size: 13px;"></select>
                     </div>
                     <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center;">
                         <button type="button" id="gpsdo-configure-btn"
                             style="padding: 8px 16px; background: #1976d2; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 13px; font-weight: 600;">
-                            ⚙️ Configure for RX888 Mk II
+                            ⚙️ Configure
                         </button>
                         <button type="button" id="gpsdo-blink-btn"
                             style="padding: 8px 16px; background: #455a64; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 13px;">
@@ -929,6 +933,7 @@
     </div>
 
     <script src="maidenhead.js"></script>
+    <script src="gpsdo-receiver.js"></script>
     <script src="setup-wizard.js"></script>
 </body>
 </html>

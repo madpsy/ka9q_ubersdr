@@ -317,8 +317,8 @@ func (l *TelegramBotListener) handleMonitor(chatID int64, args string) (string, 
 				if !ds.Output1Enabled {
 					issues = append(issues, "Output 1 disabled")
 				}
-				if ds.FrequencyHz != gpsdoExpectedFrequencyHz {
-					issues = append(issues, fmt.Sprintf("Frequency %d Hz (expected %d Hz)", ds.FrequencyHz, gpsdoExpectedFrequencyHz))
+				if issue := gpsdoFrequencyIssue(ds); issue != "" {
+					issues = append(issues, issue)
 				}
 			}
 			items = append(items, item{

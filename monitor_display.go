@@ -751,7 +751,8 @@ func buildWeatherSlide(ws *WeatherService, sessions *SessionManager, maxSessions
 //	"  Out:"    white
 //	"OK"/"FAIL" lime/red — Output1Enabled
 //	"  "        white
-//	"27MHz"     lime if FrequencyHz == 27 000 000, red otherwise
+//	"27MHz"     the output frequency: lime when it is the one this receiver
+//	            takes (27 MHz RX888, 10 MHz Hermes-Lite 2), red otherwise
 //	"  Sats:"   white  — only when GPS telemetry available
 //	"N"         white  — SatsUsed
 func buildGPSDOSlide(gpsdoMonitor *GPSDOMonitor, sessions *SessionManager, maxSessions int, loc *time.Location, showTime bool) *monitorSlide {
@@ -779,7 +780,7 @@ func buildGPSDOSlide(gpsdoMonitor *GPSDOMonitor, sessions *SessionManager, maxSe
 	freqMHz := int((ds.FrequencyHz + 500_000) / 1_000_000)
 	freqText := fmt.Sprintf("%dMHz", freqMHz)
 	freqColor := "red"
-	if ds.FrequencyHz == gpsdoExpectedFrequencyHz {
+	if ds.FrequencyHz == gpsdoExpectedFrequencyHz() {
 		freqColor = "lime"
 	}
 

@@ -43,6 +43,11 @@ t('the ELAD TM-2 is allowed, by the IDs Tmate2_C opens it with', () => {
     assert.strictEqual(isAllowedHidDevice({ vendorId: 0x1721, productId: 0x0615 }), false, 'same vendor, other product');
 });
 
+t('the E-Coder is allowed, by the IDs the HL2 transceiver opens it with', () => {
+    assert.ok(isAllowedHidDevice({ vendorId: 0x1FC9, productId: 0x0003 }));
+    assert.strictEqual(isAllowedHidDevice({ vendorId: 0x1FC9, productId: 0x0004 }), false, 'same vendor, other product');
+});
+
 t('nothing else on the bus is', () => {
     assert.strictEqual(isAllowedHidDevice(KEYBOARD), false);
     assert.strictEqual(isAllowedHidDevice(YUBIKEY), false);
@@ -63,6 +68,11 @@ t('the IDs the page asks for and the IDs allowed here agree', () => {
         vendorId: Number(/TM2_VENDOR_ID = (0x[0-9A-Fa-f]+)/.exec(tm2)[1]),
         productId: Number(/TM2_PRODUCT_ID = (0x[0-9A-Fa-f]+)/.exec(tm2)[1]),
     }), 'the TM-2 the page asks for');
+    const ecoder = fs.readFileSync(path.join(ROOT, '..', '..', 'static', 'v2', 'src', 'controls', 'ecoder.js'), 'utf8');
+    assert.ok(isAllowedHidDevice({
+        vendorId: Number(/ECODER_VENDOR_ID = (0x[0-9A-Fa-f]+)/.exec(ecoder)[1]),
+        productId: Number(/ECODER_PRODUCT_ID = (0x[0-9A-Fa-f]+)/.exec(ecoder)[1]),
+    }), 'the E-Coder the page asks for');
 });
 
 // --- the device permission handler ------------------------------------------

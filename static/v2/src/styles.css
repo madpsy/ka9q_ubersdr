@@ -8950,6 +8950,46 @@ a.btn { text-decoration: none; }
 .pad-steps { margin: 0; padding-left: 18px; }
 .pad-steps li + li { margin-top: 2px; }
 
+/* The E-Coder drawn front on (panels/EcoderSetup.jsx), and the settings of the
+   part picked on it. Side by side where the panel is wide, the editor under the
+   drawing where it is docked narrow. The panel's own colours are fixed — it is
+   a black box with cream keys whatever the theme — and the app's accent marks
+   what is picked and what is pressed. */
+.ecs { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; }
+.ecs-edit { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+svg.ecoder { flex: 0 1 400px; width: 400px; max-width: 100%; height: auto; user-select: none; }
+.ec-body { fill: #15181b; stroke: var(--border-strong); stroke-width: 1.5; cursor: pointer; }
+.ec-body.is-sel { stroke: var(--accent); stroke-dasharray: 4 3; }
+.ec-part { cursor: pointer; outline: none; }
+.ec-part:focus-visible .ec-key, .ec-part:focus-visible .ec-knob, .ec-part:focus-visible .ec-dial,
+.ec-part:focus-visible .ec-jack, .ec-part:focus-visible .ec-hit { stroke: var(--accent); stroke-width: 2; }
+.ec-part.is-sel .ec-key, .ec-part.is-sel .ec-knob, .ec-part.is-sel .ec-dial,
+.ec-part.is-sel .ec-jack, .ec-part.is-sel .ec-hit { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 4 3; }
+.ec-hit { fill: transparent; stroke: transparent; }
+.ec-led { fill: #2a2f33; stroke: #0b0d0f; }
+.ec-knob { fill: #4a5056; stroke: #2a2f33; stroke-width: 1.5; }
+.ec-part.is-down .ec-knob { fill: #3a4046; stroke: var(--accent); }
+.ec-cap { fill: #3b86c9; }
+.ec-pointer { stroke: #e6e9ec; stroke-width: 2.5; stroke-linecap: round; }
+.ec-key { fill: #9a978f; stroke: #2a2f33; stroke-width: 1.5; }
+.ecoder.is-backlit .ec-key { fill: #ece7d8; filter: drop-shadow(0 0 3px rgba(255, 244, 214, 0.45)); }
+.ec-part.is-down .ec-key { fill: var(--accent); }
+.ec-keytext { font: 700 8.5px/1 var(--font); fill: #14110a; text-anchor: middle; pointer-events: none; }
+.ec-keytext.is-two { font-weight: 500; font-size: 7px; fill: #4a4436; }
+.ec-small { font: 500 9px/1 var(--font); fill: #8a9198; text-anchor: middle; pointer-events: none; }
+.ec-small.is-two { fill: var(--accent); }
+.ec-delta { font: 600 11px/1 var(--mono); fill: var(--accent); text-anchor: start; pointer-events: none; }
+.ec-delta.is-mid { text-anchor: middle; }
+.ec-ring { fill: none; stroke: #1f3a2b; stroke-width: 6; }
+.ec-dial { fill: #1c1f22; stroke: #2e3338; stroke-width: 3; stroke-dasharray: 2 2; }
+.ec-dimple { fill: #3a4046; }
+.ec-hub { fill: #9aa2aa; stroke: #c9cfd4; }
+.ec-jack { fill: var(--surface-2); stroke: var(--border-strong); }
+.ec-ind { fill: #2a2f33; stroke: var(--border-strong); }
+.ec-ind.is-on { fill: var(--accent); }
+.ec-rot { transition: transform 60ms linear; }
+@media (prefers-reduced-motion: reduce) { .ec-rot { transition: none; } }
+
 /* One card per mapping, two lines: the function it runs, then the control that
    runs it and the chips describing that control.
 

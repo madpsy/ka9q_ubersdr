@@ -99,11 +99,33 @@ export function watchSurface(id) {
     const surface = getSurface(id);
     if (!surface) return () => {};
 
-    return surface.on('input', (e) => {
+    const offInput = surface.on('input', (e) => {
         if (learn && learn(e)) return;
         if (!context) return;
         dispatcherFor(id).handle(e.key, e.event, context);
     });
+    // A dial that always tunes and is not in the mapping table — the E-Coder's
+    // (controls/ecoder.js), whose rate and acceleration are its own settings.
+    // Never offered to learn: it is not something to map.
+    const offTune = surface.on('tune', (t) => {
+        if (context) applyTune(t, context);
+    });
+    return () => { offInput(); offTune(); };
+}
+
+/**
+ * A `tune` event applied: `{ hz }` moves the receiver that far, `{ steps }` by
+ * the Receiver panel's step, snapped to its grid as its buttons are. Through
+ * `actions`, so the tuning lock holds it as it holds every other way of tuning.
+ */
+export function applyTune(t, ctx) {
+    if (!t || !ctx || !ctx.actions) return;
+    if (t.steps) {
+        const step = ctx.state().tuneStep || 500;
+        ctx.actions.stepBy(step, t.steps > 0 ? 1 : -1, Math.abs(t.steps));
+    } else if (t.hz) {
+        ctx.actions.nudge(t.hz);
+    }
 }
 
 // --- connecting unattended --------------------------------------------------

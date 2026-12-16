@@ -18,6 +18,7 @@ import { RC28_DEFAULT_MAPPINGS, RC28_DIAL_MAPPING, RC28_OLD_DIAL_MAPPING } from 
 import { DEFAULT_LEDS, ledSettings } from './rc28leds.js';
 import { TM2_DEFAULT_MAPPINGS } from './tm2.js';
 import { DEFAULT_TM2_DISPLAY, E1_PAGES, E2_PAGES, tm2Settings } from './tm2display.js';
+import { ECODER_DEFAULT_MAPPINGS, defaultEcoderSettings, ecoderSettings } from './ecoder.js';
 import { DIAL_DEFAULT_MAPPINGS, upgradeDialTune } from './dial.js';
 import { GAMEPAD_DEFAULT_MAPPINGS, rumbleSettings } from './gamepad.js';
 import { saveFile } from '../lib/saveFile.js';
@@ -37,7 +38,7 @@ const V1_KEYS = {
 // Not the whole list any more. A surface may also be registered from outside
 // (controls/surfaces.js), and its id goes in the same setting, so anything
 // validating this must ask the registry rather than only this array.
-export const SURFACES = ['off', 'flexcontrol', 'rc28', 'tm2', 'midi', 'gamepad', 'dial'];
+export const SURFACES = ['off', 'flexcontrol', 'rc28', 'tm2', 'ecoder', 'midi', 'gamepad', 'dial'];
 
 /**
  * Whether a chosen surface is one this page opens itself, and so has mappings,
@@ -51,7 +52,8 @@ export const SURFACES = ['off', 'flexcontrol', 'rc28', 'tm2', 'midi', 'gamepad',
  * should ask this first.
  */
 export function isMappedSurface(id) {
-    return id === 'flexcontrol' || id === 'rc28' || id === 'tm2' || id === 'midi' || id === 'gamepad' || id === 'dial';
+    return id === 'flexcontrol' || id === 'rc28' || id === 'tm2' || id === 'ecoder' || id === 'midi'
+        || id === 'gamepad' || id === 'dial';
 }
 
 export const DEFAULT_STATE = {
@@ -72,6 +74,10 @@ export const DEFAULT_STATE = {
     // and `display` is what its LCD and backlight do — see controls/tm2.js
     // and controls/tm2display.js.
     tm2: { mappings: TM2_DEFAULT_MAPPINGS, autoConnect: false, display: DEFAULT_TM2_DISPLAY },
+    // The Expert Electronics E-Coder. Arrives mapped by its own key inserts;
+    // `settings` is its dial, knobs, Shift, key labels, LEDs and backlight —
+    // see controls/ecoder.js.
+    ecoder: { mappings: ECODER_DEFAULT_MAPPINGS, autoConnect: false, settings: defaultEcoderSettings() },
     midi: { mappings: {}, device: '', autoConnect: false },
     // The UberSDR Dial (Bluetooth). Arrives mapped: each knob page does what
     // the dial's chip says it does. See controls/dial.js.
@@ -234,6 +240,7 @@ export function loadState() {
         flexcontrol: { ...DEFAULT_STATE.flexcontrol, ...((saved && saved.flexcontrol) || {}) },
         rc28: { ...DEFAULT_STATE.rc28, ...((saved && saved.rc28) || {}) },
         tm2: { ...DEFAULT_STATE.tm2, ...((saved && saved.tm2) || {}) },
+        ecoder: { ...DEFAULT_STATE.ecoder, ...((saved && saved.ecoder) || {}) },
         midi: { ...DEFAULT_STATE.midi, ...((saved && saved.midi) || {}) },
         gamepad: { ...DEFAULT_STATE.gamepad, ...((saved && saved.gamepad) || {}) },
         dial: { ...DEFAULT_STATE.dial, ...((saved && saved.dial) || {}) },
@@ -260,6 +267,7 @@ export function loadState() {
     // a `leds` without it, and the spread above would take that whole.
     state.rc28.leds = ledSettings(state.rc28.leds);
     state.tm2.display = tm2Settings(state.tm2.display);
+    state.ecoder.settings = ecoderSettings(state.ecoder.settings);
     state.rc28.mappings = upgradeRc28Dial(state.rc28.mappings);
     state.tm2.mappings = upgradeTm2Mappings(state.tm2.mappings);
     state.gamepad.rumble = rumbleSettings(state.gamepad.rumble);

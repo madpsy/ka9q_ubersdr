@@ -24,6 +24,7 @@ import { isCCKey } from '../controls/webmidi.js';
 import { flexAvailable } from '../controls/flexcontrol.js';
 import { rc28Available } from '../controls/rc28.js';
 import { tm2Available } from '../controls/tm2.js';
+import { ecoderAvailable, setEcoderKeyNames } from '../controls/ecoder.js';
 import { getVfos } from '../lib/vfos.js';
 import { indicatorLeds, ledSettings } from '../controls/rc28leds.js';
 import { MAX_FREQ, MIN_FREQ, isIQ, squelchEnabled, squelchThreshold } from '../radio/constants.js';
@@ -33,7 +34,7 @@ import { serialAvailable } from '../controls/radiosync.js';
 import { onProviders, providerStatus } from '../controls/radioProviders.js';
 import { dialLinkFor } from '../lib/hostPanels.js';
 import {
-    getDial, getGamepad, getRc28, getSurface, getSync, getTm2, releaseSurfaceExcept, surfaceKeyLabel,
+    getDial, getEcoder, getGamepad, getRc28, getSurface, getSync, getTm2, releaseSurfaceExcept, surfaceKeyLabel,
 } from '../controls/sources.js';
 
 // How often the RC-28's lamps are brought up to date. Polled rather than
@@ -186,8 +187,9 @@ export default function ControlWatch() {
             return () => timers.forEach(clearTimeout);
         }
         // WebHID's own hotplug event, for the same reason as Web Serial's below.
-        if (surface === 'rc28' || surface === 'tm2') {
-            if (surface === 'rc28' ? !rc28Available() : !tm2Available()) return undefined;
+        if (surface === 'rc28' || surface === 'tm2' || surface === 'ecoder') {
+            const hid = surface === 'rc28' ? rc28Available() : surface === 'tm2' ? tm2Available() : ecoderAvailable();
+            if (!hid) return undefined;
             navigator.hid.addEventListener('connect', attempt);
             return () => navigator.hid.removeEventListener('connect', attempt);
         }
@@ -230,6 +232,56 @@ export default function ControlWatch() {
         update();
         const t = setInterval(update, LED_POLL_MS);
         return () => clearInterval(t);
+    }, [surface, ctx]);
+
+    // The E-Coder: its settings, which of its controls have a hold or a Shift
+    // mapping (a press with no hold fires as it goes down, so the driver has
+    // to know), and the names its keys go by in the mapping table.
+    const ecoderConf = cfg.ecoder;
+    useEffect(() => {
+        if (surface !== 'ecoder' || !ecoderConf) return;
+        const ecoder = getEcoder();
+        ecoder.setSettings(ecoderConf.settings);
+        ecoder.setMapped(Object.keys(ecoderConf.mappings || {}));
+        setEcoderKeyNames(ecoderConf.settings && ecoderConf.settings.labels);
+    }, [surface, ecoderConf]);
+
+    // Its LEDs and backlight, polled as the RC-28's lamps are and for the same
+    // reasons; the driver writes only a byte that changed. The mode goes too,
+    // for the dial's rate by the mode.
+    const ecoderRef = useRef(null);
+    ecoderRef.current = {
+        mode: radio.tuning.mode,
+        receiving: radio.audioState === 'open',
+        squelchOn: squelchEnabled(radio.squelch.value),
+        meters: radio.meters,
+        player: radio.player,
+    };
+    useEffect(() => {
+        if (surface !== 'ecoder') return undefined;
+        const ecoder = getEcoder();
+        const lit = (id) => functionLit(id, ctx) === true;
+        const update = () => {
+            const e = ecoderRef.current;
+            ecoder.setMode(e.mode);
+            if (!ecoder.connected) return;
+            ecoder.setLit({
+                receiving: e.receiving,
+                // Open with no threshold means nothing is gating, not a signal.
+                signal: e.squelchOn && !!(e.meters.current && e.meters.current.squelchOpen),
+                squelch: e.squelchOn,
+                mute: lit('mute_toggle'),
+                lock: lit('tune_lock_toggle'),
+                recording: getRecorder(e.player).state === 'recording',
+                nr: lit('nr_toggle_any'),
+                nb: lit('nb_toggle'),
+                visible: typeof document === 'undefined' || document.visibilityState !== 'hidden',
+            });
+        };
+        update();
+        const t = setInterval(update, LED_POLL_MS);
+        const off = ecoder.on('state', update);
+        return () => { clearInterval(t); off(); };
     }, [surface, ctx]);
 
     // The Dial is the one two-way surface: its screen shows this receiver.

@@ -66,7 +66,7 @@ import {
 } from '../lib/spectrumPeaks.js';
 import { PEAK_EMPTY, alignPeakHold, resamplePeak } from '../lib/peakHold.js';
 import { HOVER_QUERY, LANDSCAPE_QUERY, MOBILE_QUERY, TOUCH_QUERY, useMediaQuery } from '../lib/useMediaQuery.js';
-import { getFlex, getMidi, getRc28, getSync, getTm2 } from '../controls/sources.js';
+import { getFlex, getMidi, getRc28, getSync, getTm2, getEcoder } from '../controls/sources.js';
 import { listSurfaces, onSurfaces } from '../controls/surfaces.js';
 import { providerStatus, onProviders } from '../controls/radioProviders.js';
 import { controlState, onControlState } from '../controls/mappings.js';
@@ -730,6 +730,7 @@ function ControlTags() {
     const flex = useSurface(getFlex, readConnected);
     const rc28 = useSurface(getRc28, readConnected);
     const tm2 = useSurface(getTm2, readConnected);
+    const ecoder = useSurface(getEcoder, readConnected);
     const midi = useSurface(getMidi, readMidi);
     const provided = useProvidedSurfaces();
     const rig = useRadioTag();
@@ -755,6 +756,11 @@ function ControlTags() {
             {tm2 && (
                 <span className="tag tag--accent" title="TM-2 connected — its knobs are driving this receiver and its display is showing it">
                     TM-2
+                </span>
+            )}
+            {ecoder && (
+                <span className="tag tag--accent" title="E-Coder connected — its dial, knobs and keys are driving this receiver">
+                    E-CODER
                 </span>
             )}
             {midi && (

@@ -42,6 +42,8 @@ import {
 import { flexAvailable } from '../controls/flexcontrol.js';
 import { rc28Available } from '../controls/rc28.js';
 import { tm2Available } from '../controls/tm2.js';
+import { ECODER_DEFAULT_MAPPINGS, ecoderAvailable, ecoderKeyRank } from '../controls/ecoder.js';
+import EcoderSetup from './EcoderSetup.jsx';
 import {
     ACCEL_OPTIONS, DEFAULT_TM2_DISPLAY, E1_PAGES, E2_PAGES, PAGE_LABEL, READOUTS, tm2Settings,
 } from '../controls/tm2display.js';
@@ -67,6 +69,7 @@ const SURFACE_OPTIONS = [
     { value: 'flexcontrol', label: 'FlexControl' },
     { value: 'rc28', label: 'RC-28' },
     { value: 'tm2', label: 'TM-2', title: 'The ELAD TM-2 (TMate 2) — shows this receiver’s frequency, mode and S-meter on its own display' },
+    { value: 'ecoder', label: 'E-Coder', title: 'The Expert Electronics E-Coder panel — a VFO dial, three knobs and fourteen keys, its LEDs showing this receiver' },
     { value: 'midi', label: 'MIDI' },
     { value: 'gamepad', label: 'Gamepad', title: 'A game controller — Xbox, PlayStation, Switch Pro, 8BitDo — over USB or Bluetooth' },
     { value: 'dial', label: 'Dial', title: 'The UberSDR Dial, over Bluetooth or USB — shows this receiver’s frequency, mode, SNR and squelch on its own screen' },
@@ -326,6 +329,7 @@ function SurfaceControl({ id, cfg, update, dspSchemas, hw, onMessage, minimal })
     const isMidi = id === 'midi';
     const isRc28 = id === 'rc28';
     const isTm2 = id === 'tm2';
+    const isEcoder = id === 'ecoder';
     const isPad = id === 'gamepad';
     const isDial = id === 'dial';
     // The two that list their devices and remember one by name.
@@ -403,8 +407,9 @@ function SurfaceControl({ id, cfg, update, dspSchemas, hw, onMessage, minimal })
         // only drop the counts it gathered.
         // A pad paces itself as well: its sticks send at a rate, and a limit
         // would drop detents rather than slow them.
-        // The TM-2 paces its knobs the same way.
-        const record = { function: fn, ...(isRc28 || isTm2 || isPad ? { throttleMs: 0, mode: 'none' } : defaultThrottle(fn)) };
+        // The TM-2 paces its knobs the same way, and the E-Coder's knobs send a
+        // detent at a time.
+        const record = { function: fn, ...(isRc28 || isTm2 || isEcoder || isPad ? { throttleMs: 0, mode: 'none' } : defaultThrottle(fn)) };
         // Learn cannot tell an encoder from a fader by watching one message, but
         // the function can: the frequency encoders and the zoom dial take
         // nothing else, so a CC landing on one is an encoder and is recorded as
@@ -557,7 +562,7 @@ function SurfaceControl({ id, cfg, update, dspSchemas, hw, onMessage, minimal })
     }, [isPad, connected, devices, deviceId, conf.device]);
 
     const available = isMidi ? midiAvailable()
-        : (isRc28 ? rc28Available() : isTm2 ? tm2Available() : (isPad ? gamepadAvailable() : (isDial ? dialAvailable(dialLink) : flexAvailable())));
+        : (isRc28 ? rc28Available() : isTm2 ? tm2Available() : isEcoder ? ecoderAvailable() : (isPad ? gamepadAvailable() : (isDial ? dialAvailable(dialLink) : flexAvailable())));
 
     // Bluetooth or a USB cable. Ahead of the availability check, so a browser
     // with only one of the two can still be switched to the other.
@@ -587,7 +592,7 @@ function SurfaceControl({ id, cfg, update, dspSchemas, hw, onMessage, minimal })
                 <>
                 {linkPicker}
                 <div className="note note--warn">
-                    {isMidi ? 'MIDI devices' : (isRc28 ? 'The RC-28' : isTm2 ? 'The TM-2' : (isPad ? 'Game controllers' : (isDial && dialLink === 'bluetooth' ? 'Bluetooth devices' : 'Serial ports')))} need this receiver to be opened over https — browsers only offer them to secure pages.
+                    {isMidi ? 'MIDI devices' : (isRc28 ? 'The RC-28' : isTm2 ? 'The TM-2' : isEcoder ? 'The E-Coder' : (isPad ? 'Game controllers' : (isDial && dialLink === 'bluetooth' ? 'Bluetooth devices' : 'Serial ports')))} need this receiver to be opened over https — browsers only offer them to secure pages.
                 </div>
                 </>
             );
@@ -597,11 +602,11 @@ function SurfaceControl({ id, cfg, update, dspSchemas, hw, onMessage, minimal })
             {linkPicker}
             <div className="note note--warn">
                 {isMidi && 'This browser has no Web MIDI API. Chrome or Edge is needed — Firefox has never shipped it.'}
-                {(isRc28 || isTm2) && 'This browser has no WebHID API. Chrome or Edge is needed — Firefox and Safari have not shipped it.'}
+                {(isRc28 || isTm2 || isEcoder) && 'This browser has no WebHID API. Chrome or Edge is needed — Firefox and Safari have not shipped it.'}
                 {isPad && 'This browser has no Gamepad API.'}
                 {isDial && dialLink === 'usb' && 'This browser has no Web Serial API. Chrome or Edge is needed, or the UberSDR desktop app.'}
                 {isDial && dialLink === 'bluetooth' && 'This browser has no Web Bluetooth. Chrome or Edge on Windows, macOS, ChromeOS or Android is needed — not Firefox, Safari or any iOS browser. On Linux, Chrome keeps it behind a flag: enable chrome://flags/#enable-experimental-web-platform-features and restart Chrome.'}
-                {!isMidi && !isRc28 && !isTm2 && !isPad && !isDial && 'This browser has no Web Serial API. Chrome or Edge is needed.'}
+                {!isMidi && !isRc28 && !isTm2 && !isEcoder && !isPad && !isDial && 'This browser has no Web Serial API. Chrome or Edge is needed.'}
             </div>
             </>
         );
@@ -614,7 +619,7 @@ function SurfaceControl({ id, cfg, update, dspSchemas, hw, onMessage, minimal })
                 {connected
                     ? (isMidi ? surface.deviceName
                         : (isPad ? padName(surface.deviceName)
-                            : (isDial ? `${surface.deviceName} connected${dialLink === 'usb' ? ' over USB' : ''}` : `${isRc28 ? 'RC-28' : isTm2 ? 'TM-2' : 'FlexControl'} connected`)))
+                            : (isDial ? `${surface.deviceName} connected${dialLink === 'usb' ? ' over USB' : ''}` : `${isRc28 ? 'RC-28' : isTm2 ? 'TM-2' : isEcoder ? 'E-Coder' : 'FlexControl'} connected`)))
                     : (waiting ? 'Port open — on the dial, choose Controller · USB' : 'Not connected')}
             </span>
         </div>
@@ -654,8 +659,8 @@ function SurfaceControl({ id, cfg, update, dspSchemas, hw, onMessage, minimal })
     // none the switch is honest about having nothing to do yet.
     const autoHint = listed
         ? (conf.device ? `Reconnects to ${isPad ? padName(conf.device) : conf.device}` : 'Connect once first, so there is a device to remember')
-        : (isRc28 || isTm2
-            ? `Reopens the ${isTm2 ? 'TM-2' : 'dial'} once you have picked it here`
+        : (isRc28 || isTm2 || isEcoder
+            ? `Reopens the ${isTm2 ? 'TM-2' : isEcoder ? 'E-Coder' : 'dial'} once you have picked it here`
             : (isDial && dialLink === 'bluetooth'
                 ? 'Reopens the dial once you have picked it here, where the browser supports remembering Bluetooth devices'
                 : 'Reopens the dial once you have picked its port here'));
@@ -771,6 +776,17 @@ function SurfaceControl({ id, cfg, update, dspSchemas, hw, onMessage, minimal })
                 />
             )}
 
+            {isEcoder && (
+                <EcoderSetup
+                    conf={conf}
+                    update={update}
+                    connected={connected}
+                    groups={groupCatalogue(dspSchemas, hw)}
+                    dspSchemas={dspSchemas}
+                    hw={hw}
+                />
+            )}
+
             {isRc28 && (
                 <RC28Leds
                     leds={ledSettings(conf.leds)}
@@ -811,6 +827,10 @@ function SurfaceControl({ id, cfg, update, dspSchemas, hw, onMessage, minimal })
                     </select>
                 </Field>
 
+                {/* The E-Coder is set up on its drawing above, a part at a
+                    time, so it has no learn of its own. */}
+                {!isEcoder && (
+                <>
                 <div className="divider" />
 
                 <span className="section-label">
@@ -886,6 +906,8 @@ function SurfaceControl({ id, cfg, update, dspSchemas, hw, onMessage, minimal })
                             </Button>
                         )}
                     </div>
+                )}
+                </>
                 )}
 
                 <div className="divider" />
@@ -978,6 +1000,20 @@ function SurfaceControl({ id, cfg, update, dspSchemas, hw, onMessage, minimal })
                     >
                         Import
                     </Button>
+                    {isEcoder && (
+                        <Button
+                            size="sm"
+                            variant="ghost"
+                            title="Put back the mapping the E-Coder arrives with"
+                            onClick={() => {
+                                update((prev) => ({ ...prev, ecoder: { ...prev.ecoder, mappings: ECODER_DEFAULT_MAPPINGS } }));
+                                setLimit(PAGE);
+                                onMessage('Restored the default E-Coder mapping', 'info');
+                            }}
+                        >
+                            Defaults
+                        </Button>
+                    )}
                     {isPad && (
                         <Button
                             size="sm"
@@ -1311,6 +1347,7 @@ function MappingRow({ mapKey, mapping, isMidi, isPad, keyLabel, dspSchemas, hw, 
 // rather than throwing the order out.
 function sortRows(entries, id, keyLabel) {
     if (id === 'gamepad') return sortByRank(entries, gamepadKeyRank);
+    if (id === 'ecoder') return sortByRank(entries, ecoderKeyRank);
     if (id !== 'midi') {
         return entries.slice().sort((a, b) => keyLabel(a[0]).localeCompare(keyLabel(b[0])));
     }

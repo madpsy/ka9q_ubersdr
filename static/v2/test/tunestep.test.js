@@ -151,7 +151,7 @@ t('a mode nobody has chosen a step for gets its own default', () => {
     // The bug this replaced: an unrecorded mode kept whatever step was in force,
     // so one choice made anywhere followed the operator into every mode they had
     // not visited yet and the only cure was to set all of them by hand.
-    assert.deepStrictEqual(watch('cwu', { usb: 100 }), [{ tuneStep: 100 }]);
+    assert.deepStrictEqual(watch('cwu', { usb: 100 }), [{ tuneStep: 10 }]);
     assert.deepStrictEqual(watch('am', { usb: 100 }), [{ tuneStep: 5000 }]);
     assert.deepStrictEqual(watch('usb', {}), [{ tuneStep: 500 }]);
     assert.deepStrictEqual(watch('nfm', undefined), [{ tuneStep: 5000 }]);
@@ -244,7 +244,7 @@ t('USB at 100 Hz and AM at 9 kHz survive switching between them', () => {
     choose(9000, 'am');
     assert.strictEqual(enter('usb'), 100, 'back to USB and its 100 Hz');
     assert.strictEqual(enter('am'), 9000, 'and to AM and its 9 kHz');
-    assert.strictEqual(enter('cwu'), 100, 'CW never chose one, so its own default');
+    assert.strictEqual(enter('cwu'), 10, 'CW never chose one, so its own default');
     assert.strictEqual(enter('am'), 9000, 'and AM’s choice is still AM’s');
 });
 

@@ -408,10 +408,10 @@ export const DEFAULT_STEP_BY_MODE = {
     // was the single default this whole interface used.
     lsb: 500,
     usb: 500,
-    // CW is netted onto a signal within the width of the filter itself (±200 Hz),
-    // so anything coarser than this overshoots the station you are aiming at.
-    cwl: 100,
-    cwu: 100,
+    // CW is netted onto a signal by ear, inside a filter only a few hundred
+    // hertz wide, so the step is fine enough to zero-beat with: 10 Hz.
+    cwl: 10,
+    cwu: 10,
     // HF broadcast is on 5 kHz channels. Medium wave is 9 or 10, both of which
     // are in the list a press away for anyone who works it.
     am: 5000,

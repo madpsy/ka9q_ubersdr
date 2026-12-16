@@ -18,9 +18,9 @@
 // picked for should not be snapped to a guess. In use that read as the feature
 // being broken: pick 9 kHz once and every mode not yet visited was on 9 kHz too,
 // so the only way to get per-mode steps was to visit all of them and set each
-// one by hand. The defaults are not a guess — 100 Hz in CW and 5 kHz on
-// broadcast AM are what those bands are channelled at — and a chosen step still
-// beats one, because the record is consulted first.
+// one by hand. The defaults are not a guess — 10 Hz in CW is fine enough to
+// zero-beat with, and 5 kHz is broadcast AM's channel spacing — and a chosen
+// step still beats one, because the record is consulted first.
 //
 // Here rather than in the panels for the usual reason — the mode can be changed
 // from the Multipad, the Receiver panel, a bookmark, the keyboard, a control

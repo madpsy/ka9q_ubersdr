@@ -5,7 +5,7 @@ import { Button, Field, Icon, Readout, Segmented, Slider } from '../components/u
 import LosslessWarning from '../components/LosslessWarning.jsx';
 import {
     isIQ, marginFromSlider, MARGIN_DEFAULT_DB, MARGIN_LOSSLESS, MARGIN_MIN_DB, MARGIN_STEP_DB,
-    sliderFromMargin,
+    PACKET_MS_EFFICIENCY, PACKET_MS_LATENCY, serverOffersPacketMs, sliderFromMargin,
 } from '../radio/constants.js';
 import { sinkLabel, sinkSupport } from '../lib/audioSinks.js';
 import useOutputDevices from '../lib/useOutputDevices.js';
@@ -217,6 +217,40 @@ export function FormatPicker() {
                     onAccept={accept}
                 />
             )}
+        </>
+    );
+}
+
+const PACKETS = [
+    { value: PACKET_MS_EFFICIENCY, label: 'Efficiency', title: '60 ms packets — a third as many for the receiver to send, for up to 40 ms more delay' },
+    { value: PACKET_MS_LATENCY, label: 'Latency', title: '20 ms packets — the lowest delay, at three times as many packets' },
+];
+
+// How much audio each packet from the receiver carries. Efficiency is the
+// default: sending packets is most of what each listener costs the receiver,
+// and a third as many of them is worth the extra few tens of milliseconds to
+// almost everyone. Latency is for whoever needs the shortest path from antenna
+// to ear. Changing it does not interrupt the audio.
+//
+// Shown only when the server says it can do both; see serverOffersPacketMs.
+
+function PacketPicker() {
+    const { audio, actions, serverInfo } = useRadio();
+    if (!serverOffersPacketMs(serverInfo)) return null;
+    return (
+        <>
+            <Field label="Priority" inline>
+                <Segmented
+                    options={PACKETS}
+                    value={audio.packetMs === PACKET_MS_LATENCY ? PACKET_MS_LATENCY : PACKET_MS_EFFICIENCY}
+                    onChange={(v) => actions.setPacketMs(v)}
+                    size="sm"
+                />
+            </Field>
+            <div className="note note--tight">
+                Efficiency sends audio in 60 ms packets, which is far lighter on
+                the receiver; latency sends 20 ms packets, for up to 40 ms less delay.
+            </div>
         </>
     );
 }
@@ -473,6 +507,8 @@ export default function AudioPanel({ minimal }) {
                         The most delay allowed before audio is dropped to catch up.
                         A larger buffer rides out network jitter at the cost of latency.
                     </div>
+
+                    <PacketPicker />
 
                     <FormatPicker />
                 </>

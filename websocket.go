@@ -335,6 +335,9 @@ type ClientMessage struct {
 	// MinMargin retargets the reduced-depth IQ mode while connected, in dB.
 	// 0 returns the stream to lossless. See pcm_lossy.go.
 	MinMargin *float64 `json:"min_margin,omitempty"`
+	// PacketMs changes how much audio each binary message carries while
+	// connected (type: "set_packet_ms"), in milliseconds. See audio_packet_ms.go.
+	PacketMs *int `json:"packet_ms,omitempty"`
 	// Mute field (type: "set_mute") — true = mute audio, false = unmute.
 	Muted *bool `json:"muted,omitempty"`
 }
@@ -478,6 +481,14 @@ func (wsh *WebSocketHandler) HandleWebSocket(w http.ResponseWriter, r *http.Requ
 	}
 	// Held in a cell so `set_min_margin` can move it without a reconnect.
 	lossyMarginCell := NewLossyMarginCell(lossyMargin)
+
+	// How much audio each binary message carries: 20 ms unless the client asks
+	// for longer, in a cell so `set_packet_ms` can change it without a
+	// reconnect. Only protocol version 4 acts on it. See audio_packet_ms.go.
+	packetMsCell := NewPacketMsCell(parsePacketMs(query.Get("packet_ms")))
+	if pm := packetMsCell.Get(); pm != minPacketMs && version >= 4 {
+		log.Printf("Session requested %d ms audio packets (client IP: %s)", pm, clientIP)
+	}
 	if lossyMargin > 0 {
 		log.Printf("Session requested reduced-depth IQ at %.0f dB margin (client IP: %s)", lossyMargin, clientIP)
 	}
@@ -835,10 +846,10 @@ func (wsh *WebSocketHandler) HandleWebSocket(w http.ResponseWriter, r *http.Requ
 
 	// Start audio streaming goroutine
 	done := make(chan struct{})
-	go wsh.streamAudio(conn, sessionHolder, done, format, version, lossyMarginCell)
+	go wsh.streamAudio(conn, sessionHolder, done, format, version, lossyMarginCell, packetMsCell)
 
 	// Handle incoming messages (this will manage session lifecycle)
-	wsh.handleMessages(conn, sessionHolder, done, version, lossyMarginCell)
+	wsh.handleMessages(conn, sessionHolder, done, version, lossyMarginCell, packetMsCell)
 
 	// Cleanup
 	currentSession := sessionHolder.getSession()
@@ -921,7 +932,7 @@ func (wsh *WebSocketHandler) ssbAGCFor(session *Session, mode string) *AGCParams
 }
 
 // handleMessages processes incoming WebSocket messages
-func (wsh *WebSocketHandler) handleMessages(conn *wsConn, sessionHolder *sessionHolder, done chan struct{}, version int, lossyMargin *LossyMarginCell) {
+func (wsh *WebSocketHandler) handleMessages(conn *wsConn, sessionHolder *sessionHolder, done chan struct{}, version int, lossyMargin *LossyMarginCell, packetMs *PacketMsCell) {
 	defer close(done)
 
 	for {
@@ -1635,6 +1646,19 @@ func (wsh *WebSocketHandler) handleMessages(conn *wsConn, sessionHolder *session
 			lossyMargin.Set(applied)
 			log.Printf("Reduced-depth margin set to %.0f dB", applied)
 
+		case "set_packet_ms":
+			// Change how much audio each binary message carries, without
+			// reconnecting: 20, 40 or 60 ms, anything else rounded to one of
+			// them as on the connect URL. The streaming goroutine reads it per
+			// block, so it applies from the next packet; a batch already longer
+			// than a shortened length is sent at once. See audio_packet_ms.go.
+			if msg.PacketMs == nil {
+				wsh.sendError(conn, "set_packet_ms requires packet_ms")
+				continue
+			}
+			applied := packetMs.Set(*msg.PacketMs)
+			log.Printf("Audio packet length set to %d ms", applied)
+
 		case "set_audio_gate":
 			// Gate audio delivery based on SNR and/or baseband power.
 			// Packets below the threshold are dropped before encoding/sending to the client.
@@ -1957,7 +1981,7 @@ func audioGateAllows(session *Session, basebandPower, noise float32) bool {
 //
 // lossyMargin is the reduced-depth IQ request in dB, already clamped, or zero
 // for the lossless path that every unmodified client gets.
-func (wsh *WebSocketHandler) streamAudio(conn *wsConn, sessionHolder *sessionHolder, done <-chan struct{}, format string, version int, lossyMargin *LossyMarginCell) {
+func (wsh *WebSocketHandler) streamAudio(conn *wsConn, sessionHolder *sessionHolder, done <-chan struct{}, format string, version int, lossyMargin *LossyMarginCell, packetMs *PacketMsCell) {
 	session := sessionHolder.getSession()
 
 	// Track original format requested (for re-enabling after IQ mode)
@@ -2111,6 +2135,205 @@ func (wsh *WebSocketHandler) streamAudio(conn *wsConn, sessionHolder *sessionHol
 	defer signalUpdateTicker.Stop()
 	lastAudioTime := time.Now()
 
+	// emitOpus encodes one packet's worth of audio -- a single 20 ms block, or
+	// a batch of them when the client asked for longer packets -- and sends it.
+	// An encoding error skips the packet, as it always has; only a failed write
+	// is returned, and the caller ends the stream on it.
+	//
+	// rate is the rate the audio was captured at (stamped when it arrived from
+	// radiod) rather than sess.SampleRate, which may already reflect a new mode
+	// by the time a buffered packet is sent; the caller has matched the encoder
+	// to it.
+	emitOpus := func(sess *Session, pcm []byte, ts int64, rate, channels int, basebandPower, noiseFigure float32) error {
+		opusData, err := opusEncoder.EncodeBinary(pcm)
+		if err != nil {
+			return nil
+		}
+
+		// Binary Opus format: send raw Opus frames as binary WebSocket messages
+		// Version 1: [timestamp:8][sampleRate:4][channels:1][opusData...]
+		// Version 2: [timestamp:8][sampleRate:4][channels:1][basebandPower:4][noiseDensity:4][opusData...]
+		// Version 3: same layout, the noise field being the passband noise power
+		var packet []byte
+		if version >= 4 {
+			// Version 4: the same header the lossless path uses, minus
+			// the fields only a predictor needs. Timestamp, metadata and
+			// signal quality are tracked and encoded identically, so a
+			// client has one parser for both formats rather than two.
+			packet = ensureOpusV4Header().AppendOpusHeader(opusPacketBuf[:0], PCMv4Header{
+				TimestampNanos: uint64(ts),
+				SampleRate:     rate,
+				Channels:       channels,
+				BasebandPower:  basebandPower,
+				Noise:          noiseFigure,
+			})
+			packet = append(packet, opusData...)
+			opusPacketBuf = packet
+		} else if version >= 2 {
+			// Version 2: include signal quality metrics
+			packet = make([]byte, 21+len(opusData))
+			// GPS timestamp in nanoseconds (8 bytes, little-endian uint64)
+			binary.LittleEndian.PutUint64(packet[0:8], uint64(ts))
+			// Sample rate (4 bytes, little-endian uint32)
+			binary.LittleEndian.PutUint32(packet[8:12], uint32(rate))
+			// Channels (1 byte)
+			packet[12] = byte(channels)
+			// Baseband power (4 bytes, float32)
+			binary.LittleEndian.PutUint32(packet[13:17], math.Float32bits(basebandPower))
+			// Noise (4 bytes, float32): density N0 on version 2, passband
+			// noise power on version 3
+			binary.LittleEndian.PutUint32(packet[17:21], math.Float32bits(noiseFigure))
+			// Opus data
+			copy(packet[21:], opusData)
+		} else {
+			// Version 1: original format
+			packet = make([]byte, 13+len(opusData))
+			// GPS timestamp in nanoseconds (8 bytes, little-endian uint64)
+			binary.LittleEndian.PutUint64(packet[0:8], uint64(ts))
+			// Sample rate (4 bytes, little-endian uint32)
+			binary.LittleEndian.PutUint32(packet[8:12], uint32(rate))
+			// Channels (1 byte)
+			packet[12] = byte(channels)
+			// Opus data
+			copy(packet[13:], opusData)
+		}
+
+		// Update lastAudioTime on every sent frame — including silence frames injected
+		// when the gate is closed or the session is muted.  This suppresses the 10 Hz
+		// signal-quality ticker, which would otherwise fire (timeSinceAudio > 200ms)
+		// and send an extra silence frame every 100ms on top of the 50 Hz main-path
+		// silence, overflowing the client's audio buffer and triggering false
+		// "dropping frames" warnings.  Signal-quality data is already carried in the
+		// header of every silence frame, so the ticker is redundant when silence flows
+		// at full rate.
+		lastAudioTime = time.Now()
+
+		// Capture-to-send latency, taken before the write so a slow
+		// client's backpressure is not counted as server time. For a batch
+		// ts is its first block's, so the wait for the packet to fill counts.
+		globalAudioLatency.Record(audioLatencyOpus, ts, lastAudioTime)
+
+		// Send as binary WebSocket message
+		conn.writeMu.Lock()
+		conn.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+		err = conn.conn.WriteMessage(websocket.BinaryMessage, packet)
+		conn.writeMu.Unlock()
+
+		if err != nil {
+			log.Printf("Failed to send binary Opus: %v", err)
+			return err
+		}
+
+		// Track audio bytes sent in session
+		sess.AddAudioBytes(uint64(len(packet)))
+
+		// Track bytes for statistics
+		if conn.aggregator != nil {
+			conn.aggregator.addBytes(int64(len(packet)))
+			conn.aggregator.addMessage()
+		}
+
+		// Record audio bytes sent in Prometheus
+		if wsh.prometheusMetrics != nil {
+			wsh.prometheusMetrics.RecordAudioBytes(len(packet))
+			wsh.prometheusMetrics.RecordWSMessageSent("audio")
+		}
+		return nil
+	}
+
+	// emitPCM is emitOpus for the lossless formats: zstd up to version 3, the
+	// predictive codec from version 4. An encoding error skips the packet; only
+	// a failed write is returned.
+	emitPCM := func(sess *Session, pcm []byte, ts int64, rate, channels int, basebandPower, noiseFigure float32, isIQMode bool) error {
+		// Encode PCM packet with hybrid header strategy.  Every packet gets a
+		// full header so signal quality (basebandPower / noiseFigure) is
+		// delivered continuously, matching the Opus v2 format; the minimal
+		// header survives only for version 1, which has no room for those
+		// fields — see fullPCMHeaderAlways.
+		var packet []byte
+		var err error
+		if version >= 4 {
+			// Version 4 needs no full/minimal header decision: the
+			// header carries only what changed, and signal quality
+			// rides every packet whose reading has moved.
+			ensurePCMv4Encoder()
+			packet, err = pcmV4Encoder.EncodePacket(pcm, ts, rate, channels, basebandPower, noiseFigure)
+		} else {
+			packet, err = pcmBinaryEncoder.EncodePCMPacketWithSignalQuality(
+				pcm,
+				ts,
+				rate,
+				channels,
+				basebandPower,
+				noiseFigure,
+				fullPCMHeaderAlways(isIQMode, version),
+			)
+		}
+		if err != nil {
+			log.Printf("PCM binary encoding error: %v", err)
+			return nil
+		}
+
+		// Update lastAudioTime on every sent frame; see emitOpus.
+		lastAudioTime = time.Now()
+
+		// Capture-to-send latency; only PCM v4 is tracked.
+		if version >= 4 {
+			globalAudioLatency.Record(audioLatencyPCMv4, ts, lastAudioTime)
+		}
+
+		// Send as binary WebSocket message
+		conn.writeMu.Lock()
+		conn.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+		err = conn.conn.WriteMessage(websocket.BinaryMessage, packet)
+		conn.writeMu.Unlock()
+
+		if err != nil {
+			log.Printf("Failed to send binary PCM: %v", err)
+			return err
+		}
+
+		// Track audio bytes sent in session
+		sess.AddAudioBytes(uint64(len(packet)))
+
+		// Track bytes for statistics
+		if conn.aggregator != nil {
+			conn.aggregator.addBytes(int64(len(packet)))
+			conn.aggregator.addMessage()
+		}
+
+		// Record audio bytes sent in Prometheus
+		if wsh.prometheusMetrics != nil {
+			wsh.prometheusMetrics.RecordAudioBytes(len(packet))
+			wsh.prometheusMetrics.RecordWSMessageSent("audio")
+		}
+		return nil
+	}
+
+	// Blocks waiting to be sent as one longer packet, when the client asked
+	// for packet_ms above 20 on protocol version 4. See audio_packet_ms.go.
+	var batch audioBatch
+
+	// flushBatch sends whatever the batch holds as one packet, short or not,
+	// and empties it. Only a failed write is returned.
+	flushBatch := func() error {
+		if batch.empty() {
+			return nil
+		}
+		var err error
+		switch batch.format {
+		case "opus":
+			// The encoder is at this rate already unless something rebuilt it
+			// since the batch began; making sure costs a comparison.
+			ensureOpusEncoder(batch.rate)
+			err = emitOpus(batch.owner, batch.pcm, batch.ts, batch.rate, batch.channels, batch.power, batch.noise)
+		case "pcm":
+			err = emitPCM(batch.owner, batch.pcm, batch.ts, batch.rate, batch.channels, batch.power, batch.noise, false)
+		}
+		batch.reset()
+		return err
+	}
+
 	for {
 		session := sessionHolder.getSession()
 
@@ -2124,6 +2347,15 @@ func (wsh *WebSocketHandler) streamAudio(conn *wsConn, sessionHolder *sessionHol
 			continue
 
 		case <-signalUpdateTicker.C:
+			// A batch that has stopped growing -- no block for 100 ms, as when
+			// the channel goes away or audio moves to the HTTP stream -- is sent
+			// rather than held until more audio comes.
+			if !batch.empty() && time.Since(batch.last) > 100*time.Millisecond {
+				if err := flushBatch(); err != nil {
+					return
+				}
+			}
+
 			// If no audio received recently (squelch closed), send silence with signal quality
 			// Only do this for version 2 clients who expect signal quality data
 			timeSinceAudio := time.Since(lastAudioTime)
@@ -2463,103 +2695,44 @@ func (wsh *WebSocketHandler) streamAudio(conn *wsConn, sessionHolder *sessionHol
 					continue
 				}
 
+				// Longer packets: collect consecutive blocks and send them as one
+				// Opus packet of two or three 20 ms frames. A block that is not
+				// the same stream -- another rate, above all, which needs another
+				// encoder -- sends the batch first, before the encoder changes.
+				if pm := packetMs.Get(); version >= 4 && pm > minPacketMs {
+					if !batch.empty() && !batch.sameStream("opus", session, audioPacket.SampleRate, session.Channels) {
+						if err := flushBatch(); err != nil {
+							return
+						}
+					}
+					ensureOpusEncoder(audioPacket.SampleRate)
+					now := time.Now()
+					batch.add("opus", session, audioPacket.PCMData, audioPacket.GPSTimeNs, audioPacket.SampleRate, session.Channels, basebandPower, noiseFigure, now)
+					// Audio is flowing, so the signal-quality ticker must not
+					// fill in silence while the packet fills; see emitOpus.
+					lastAudioTime = now
+					if batch.full(pm) {
+						if err := flushBatch(); err != nil {
+							return
+						}
+					}
+					continue
+				}
+
+				// 20 ms: each block is its own message, as it always has been.
+				// A batch left over from a longer packet length goes first.
+				if err := flushBatch(); err != nil {
+					return
+				}
+
 				// Match the encoder to the rate this packet was captured at.
 				// audioPacket.SampleRate is stamped on receipt from radiod, so it
 				// stays correct even when session.SampleRate has already moved on
 				// to a new mode while this packet was queued.
 				ensureOpusEncoder(audioPacket.SampleRate)
 
-				opusData, err := opusEncoder.EncodeBinary(audioPacket.PCMData)
-				if err != nil {
-					continue
-				}
-
-				// Build binary packet with version-specific header.
-				// Use audioPacket.SampleRate (stamped when the packet was received from
-				// radiod) rather than session.SampleRate (which may already reflect a
-				// new mode by the time we dequeue this buffered packet).
-				var packet []byte
-				if version >= 4 {
-					// Version 4: the same header the lossless path uses, minus
-					// the fields only a predictor needs. Timestamp, metadata and
-					// signal quality are tracked and encoded identically, so a
-					// client has one parser for both formats rather than two.
-					packet = ensureOpusV4Header().AppendOpusHeader(opusPacketBuf[:0], PCMv4Header{
-						TimestampNanos: uint64(audioPacket.GPSTimeNs),
-						SampleRate:     audioPacket.SampleRate,
-						Channels:       session.Channels,
-						BasebandPower:  basebandPower,
-						Noise:          noiseFigure,
-					})
-					packet = append(packet, opusData...)
-					opusPacketBuf = packet
-				} else if version >= 2 {
-					// Version 2: include signal quality metrics
-					packet = make([]byte, 21+len(opusData))
-					// GPS timestamp in nanoseconds (8 bytes, little-endian uint64)
-					binary.LittleEndian.PutUint64(packet[0:8], uint64(audioPacket.GPSTimeNs))
-					// Sample rate (4 bytes, little-endian uint32)
-					binary.LittleEndian.PutUint32(packet[8:12], uint32(audioPacket.SampleRate))
-					// Channels (1 byte)
-					packet[12] = byte(session.Channels)
-					// Baseband power (4 bytes, float32)
-					binary.LittleEndian.PutUint32(packet[13:17], math.Float32bits(basebandPower))
-					// Noise (4 bytes, float32): density N0 on version 2, passband
-					// noise power on version 3
-					binary.LittleEndian.PutUint32(packet[17:21], math.Float32bits(noiseFigure))
-					// Opus data
-					copy(packet[21:], opusData)
-				} else {
-					// Version 1: original format
-					packet = make([]byte, 13+len(opusData))
-					// GPS timestamp in nanoseconds (8 bytes, little-endian uint64)
-					binary.LittleEndian.PutUint64(packet[0:8], uint64(audioPacket.GPSTimeNs))
-					// Sample rate (4 bytes, little-endian uint32)
-					binary.LittleEndian.PutUint32(packet[8:12], uint32(audioPacket.SampleRate))
-					// Channels (1 byte)
-					packet[12] = byte(session.Channels)
-					// Opus data
-					copy(packet[13:], opusData)
-				}
-
-				// Update lastAudioTime on every sent frame — including silence frames injected
-				// when the gate is closed or the session is muted.  This suppresses the 10 Hz
-				// signal-quality ticker, which would otherwise fire (timeSinceAudio > 200ms)
-				// and send an extra silence frame every 100ms on top of the 50 Hz main-path
-				// silence, overflowing the client's audio buffer and triggering false
-				// "dropping frames" warnings.  Signal-quality data is already carried in the
-				// header of every silence frame, so the ticker is redundant when silence flows
-				// at full rate.
-				lastAudioTime = time.Now()
-
-				// Capture-to-send latency, taken before the write so a slow
-				// client's backpressure is not counted as server time.
-				globalAudioLatency.Record(audioLatencyOpus, audioPacket.GPSTimeNs, lastAudioTime)
-
-				// Send as binary WebSocket message
-				conn.writeMu.Lock()
-				conn.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-				err = conn.conn.WriteMessage(websocket.BinaryMessage, packet)
-				conn.writeMu.Unlock()
-
-				if err != nil {
-					log.Printf("Failed to send binary Opus: %v", err)
+				if err := emitOpus(session, audioPacket.PCMData, audioPacket.GPSTimeNs, audioPacket.SampleRate, session.Channels, basebandPower, noiseFigure); err != nil {
 					return
-				}
-
-				// Track audio bytes sent in session
-				session.AddAudioBytes(uint64(len(packet)))
-
-				// Track bytes for statistics
-				if conn.aggregator != nil {
-					conn.aggregator.addBytes(int64(len(packet)))
-					conn.aggregator.addMessage()
-				}
-
-				// Record audio bytes sent in Prometheus
-				if wsh.prometheusMetrics != nil {
-					wsh.prometheusMetrics.RecordAudioBytes(len(packet))
-					wsh.prometheusMetrics.RecordWSMessageSent("audio")
 				}
 
 			case "pcm-zstd":
@@ -2591,83 +2764,34 @@ func (wsh *WebSocketHandler) streamAudio(conn *wsConn, sessionHolder *sessionHol
 					audioPacket.PCMData = make([]byte, len(audioPacket.PCMData))
 				}
 
-				// Encode PCM packet with hybrid header strategy.  Every packet gets a
-				// full header so signal quality (basebandPower / noiseFigure) is
-				// delivered continuously, matching the Opus v2 format; the minimal
-				// header survives only for version 1, which has no room for those
-				// fields — see fullPCMHeaderAlways.
-				// Use audioPacket.SampleRate (stamped at receive time) not session.SampleRate
-				// (which may already reflect a new mode for buffered packets).
-				var packet []byte
-				var err error
-				if version >= 4 {
-					// Version 4 needs no full/minimal header decision: the
-					// header carries only what changed, and signal quality
-					// rides every packet whose reading has moved.
-					ensurePCMv4Encoder()
-					packet, err = pcmV4Encoder.EncodePacket(
-						audioPacket.PCMData,
-						audioPacket.GPSTimeNs,
-						audioPacket.SampleRate,
-						session.Channels,
-						basebandPower,
-						noiseFigure,
-					)
-				} else {
-					packet, err = pcmBinaryEncoder.EncodePCMPacketWithSignalQuality(
-						audioPacket.PCMData,
-						audioPacket.GPSTimeNs,
-						audioPacket.SampleRate,
-						session.Channels,
-						basebandPower,
-						noiseFigure,
-						fullPCMHeaderAlways(isIQMode, version),
-					)
-				}
-				if err != nil {
-					log.Printf("PCM binary encoding error: %v", err)
+				// Longer packets (version 4 only): collect consecutive blocks and
+				// send them as one PCM v4 packet, whose header carries the sample
+				// count. Use audioPacket.SampleRate (stamped at receive time), not
+				// session.SampleRate, which may already reflect a new mode.
+				if pm := packetMs.Get(); version >= 4 && pm > minPacketMs {
+					if !batch.empty() && !batch.sameStream("pcm", session, audioPacket.SampleRate, session.Channels) {
+						if err := flushBatch(); err != nil {
+							return
+						}
+					}
+					now := time.Now()
+					batch.add("pcm", session, audioPacket.PCMData, audioPacket.GPSTimeNs, audioPacket.SampleRate, session.Channels, basebandPower, noiseFigure, now)
+					lastAudioTime = now
+					if batch.full(pm) {
+						if err := flushBatch(); err != nil {
+							return
+						}
+					}
 					continue
 				}
 
-				// Update lastAudioTime on every sent frame — including silence frames injected
-				// when the gate is closed or the session is muted.  This suppresses the 10 Hz
-				// signal-quality ticker, which would otherwise fire (timeSinceAudio > 200ms)
-				// and send an extra silence frame every 100ms on top of the 50 Hz main-path
-				// silence, overflowing the client's audio buffer and triggering false
-				// "dropping frames" warnings.  Signal-quality data is already carried in the
-				// header of every silence frame, so the ticker is redundant when silence flows
-				// at full rate.
-				lastAudioTime = time.Now()
-
-				// Capture-to-send latency; only PCM v4 is tracked.
-				if version >= 4 {
-					globalAudioLatency.Record(audioLatencyPCMv4, audioPacket.GPSTimeNs, lastAudioTime)
-				}
-
-				// Send as binary WebSocket message
-				conn.writeMu.Lock()
-				conn.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-				err = conn.conn.WriteMessage(websocket.BinaryMessage, packet)
-				conn.writeMu.Unlock()
-
-				if err != nil {
-					log.Printf("Failed to send binary PCM: %v", err)
+				// 20 ms: each block is its own message, as it always has been.
+				// A batch left over from a longer packet length goes first.
+				if err := flushBatch(); err != nil {
 					return
 				}
-
-				// Track audio bytes sent in session
-				session.AddAudioBytes(uint64(len(packet)))
-
-				// Track bytes for statistics
-				if conn.aggregator != nil {
-					conn.aggregator.addBytes(int64(len(packet)))
-					conn.aggregator.addMessage()
-				}
-
-				// Record audio bytes sent in Prometheus
-				if wsh.prometheusMetrics != nil {
-					wsh.prometheusMetrics.RecordAudioBytes(len(packet))
-					wsh.prometheusMetrics.RecordWSMessageSent("audio")
+				if err := emitPCM(session, audioPacket.PCMData, audioPacket.GPSTimeNs, audioPacket.SampleRate, session.Channels, basebandPower, noiseFigure, isIQMode); err != nil {
+					return
 				}
 
 			default:

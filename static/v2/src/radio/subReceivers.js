@@ -153,6 +153,8 @@ export class SubReceivers extends Emitter {
      *   threshold  the squelch's min SNR in dB, or null when it is off.
      *   held       a recording is being played back; secondaries hold their peace.
      *   format     the main socket's audio format, 'opus' | 'pcm-zstd'.
+     *   packetMs   the main socket's packet length in ms, or undefined for
+     *              the connection's own default.
      */
     update(next) {
         const prev = this.main;
@@ -167,6 +169,12 @@ export class SubReceivers extends Emitter {
         const formatChanged = main.format !== prev.format;
         if (formatChanged) {
             for (const lane of this.lanes.values()) lane.conn.setFormat(main.format);
+        }
+        // Moved on a live socket, so no reconnect, unlike the format.
+        if (main.packetMs != null && main.packetMs !== prev.packetMs) {
+            for (const lane of this.lanes.values()) {
+                if (lane.conn.setPacketMs) lane.conn.setPacketMs(main.packetMs);
+            }
         }
 
         if (!main.running) {
@@ -473,6 +481,7 @@ export class SubReceivers extends Emitter {
     _makeLane(index) {
         const conn = this.makeConnection(index);
         conn.setFormat(this.main.format);
+        if (this.main.packetMs != null && conn.setPacketMs) conn.setPacketMs(this.main.packetMs);
         const lane = {
             index,
             conn,

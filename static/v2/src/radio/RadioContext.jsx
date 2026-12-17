@@ -42,7 +42,7 @@ import {
     hasAGCSettings,
     isIQ, isWideIQ, SQUELCH_AUTO_SAMPLES, SQUELCH_MIN, SQUELCH_SENTINEL, snapStep,
     autoSquelchValue, squelchEnabled, squelchThreshold, clampMargin,
-    marginForMode, MARGIN_IQ_START_DB } from './constants.js';
+    marginForMode, MARGIN_IQ_START_DB, PACKET_MS_EFFICIENCY, PACKET_MS_LATENCY } from './constants.js';
 import { clamp } from '../lib/format.js';
 import { applyDspParam, defaultParams } from '../lib/dsp.js';
 import { throttle } from '../lib/throttle.js';
@@ -268,6 +268,9 @@ export function RadioProvider({ children }) {
         // Whether that came from this browser. Same rule as bufferFromUser:
         // the built-in default only applies to someone who has never chosen.
         marginFromUser,
+        // Audio packet length in ms: 60 for efficiency, the default, or 20 for
+        // latency. See AudioConnection.setPacketMs.
+        packetMs: saved.audioPacketMs === PACKET_MS_LATENCY ? PACKET_MS_LATENCY : PACKET_MS_EFFICIENCY,
         // Output device ID, '' being the system default. Device IDs are
         // per-origin and survive a reload, so this is worth restoring — and if
         // the device has gone since, setAudioSink falls back to the default.
@@ -551,6 +554,8 @@ export function RadioProvider({ children }) {
         // Likewise for the reduced-depth margin: the first connect has to carry
         // the restored setting, not the built-in lossless one.
         audioConn.setMinMargin(audio.minMargin);
+        // And the packet length.
+        audioConn.setPacketMs(audio.packetMs);
         // Only remembered here — there is no context to route until audio
         // starts, and _createContext applies it then.
         player.setSinkId(audio.sinkId).catch(() => { /* reported when it plays */ });
@@ -1074,6 +1079,7 @@ export function RadioProvider({ children }) {
             // erase the choice the moment they left the mode.
             audioMinMargin: audio.marginPref,
             audioMinMarginFromUser: audio.marginFromUser,
+            audioPacketMs: audio.packetMs,
             filters,
             noise,
             squelchValueDb: squelchValue,
@@ -1705,6 +1711,14 @@ export function RadioProvider({ children }) {
                         ? a
                         : { ...a, minMargin: next, marginPref: next, marginFromUser: true }
                 ));
+            },
+
+            // Efficiency (60 ms packets) or latency (20 ms). No reconnect: the
+            // server batches from the next block. The VFO sockets follow it
+            // through SubReceiversWatch.
+            setPacketMs(ms) {
+                const next = audioConn.setPacketMs(ms);
+                setAudio((a) => (a.packetMs === next ? a : { ...a, packetMs: next }));
             },
 
             // Which device the audio comes out of; '' is the system default.

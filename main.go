@@ -5285,6 +5285,9 @@ func buildDescription(config *Config, cwskimmerConfig *CWSkimmerConfig, sessions
 		"server_time":          time.Now().UTC().Format(time.RFC3339Nano),
 		"server_time_sync":     GetNTPSynced(),
 		"frontend":             buildStartupFrontendInfo(frontendHistory),
+		// Audio packet lengths the audio socket accepts as packet_ms, in ms.
+		// Absent on a server that predates it, which sends 20 ms always.
+		"packet_ms": supportedPacketMs,
 	}
 
 	// Include antenna switch info only when enabled — key is omitted entirely when disabled.

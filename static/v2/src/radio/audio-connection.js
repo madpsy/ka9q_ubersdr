@@ -17,7 +17,7 @@
 // The server falls back to JSON `audio` messages (base64 PCM) when Opus is
 // unavailable; that path is handled too so the UI still works on such a server.
 
-import { SQUELCH_SENTINEL, isWideIQ, marginFromSlider } from './constants.js';
+import { PACKET_MS_EFFICIENCY, PACKET_MS_LATENCY, SQUELCH_SENTINEL, isWideIQ, marginFromSlider } from './constants.js';
 import { Emitter } from './emitter.js';
 import { failureKind } from '../lib/connectFailure.js';
 import { PCMStreamDecoder, isZstdFrame } from './pcm-stream.js';
@@ -99,6 +99,10 @@ export class AudioConnection extends Emitter {
         // rides on the instance so a reconnect keeps it, but unlike `format` it
         // can also be moved on a live socket -- see setMinMargin.
         this.minMargin = 0;
+        // How much audio each binary message carries, in ms: 60 (efficiency,
+        // the default) or 20 (latency). Rides on the instance like minMargin,
+        // and can be moved on a live socket the same way -- see setPacketMs.
+        this.packetMs = PACKET_MS_EFFICIENCY;
         this.pcm = new PCMStreamDecoder();
         // Version 4's decoder is stateful in a way version 3's is not: its
         // predictor carries the adaptation of every sample decoded so far. It
@@ -213,6 +217,20 @@ export class AudioConnection extends Emitter {
         return this.minMargin;
     }
 
+    // Packet length: 60 ms sends a third as many messages as 20, which is
+    // most of what a listener costs the server to send, for up to 40 ms more
+    // delay. Anything but 20 is taken as 60.
+    //
+    // No reconnect: the server batches from the next block. A server that
+    // predates packet_ms ignores it and goes on sending 20 ms, which plays
+    // exactly as before, since every packet's length is read from the packet
+    // (the Opus TOC, or the PCM v4 sample count) and never assumed.
+    setPacketMs(ms) {
+        this.packetMs = ms === PACKET_MS_LATENCY ? PACKET_MS_LATENCY : PACKET_MS_EFFICIENCY;
+        this.send({ type: 'set_packet_ms', packet_ms: this.packetMs });
+        return this.packetMs;
+    }
+
     async connect(params) {
         this.closedByUser = false;
         clearTimeout(this.reconnectTimer);
@@ -287,6 +305,8 @@ export class AudioConnection extends Emitter {
         // Omitted entirely when lossless, so the request looks exactly as it did
         // before the mode existed.
         if (this.minMargin > 0) q.set('min_margin', String(this.minMargin));
+        // Omitted at 20 ms, which is what the server sends unasked.
+        if (this.packetMs !== PACKET_MS_LATENCY) q.set('packet_ms', String(this.packetMs));
         // Only when it is not the main stream, so the main stream's URL is
         // exactly what it always was.
         if (this.vfo > 0) q.set('vfo', String(this.vfo));

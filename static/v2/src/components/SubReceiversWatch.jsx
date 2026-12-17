@@ -45,9 +45,11 @@ export default function SubReceiversWatch() {
     // RadioContext writes audio.format from the connection in the same step
     // that reopens it, so this re-renders with the new one.
     const format = (audioConn && audioConn.format) || (audio && audio.format) || 'opus';
+    // The main stream's packet length, which every VFO socket follows.
+    const packetMs = audio && audio.packetMs;
     useEffect(() => {
-        subs.update({ running, open: audioState === 'open', tuning, threshold, held, format });
-    }, [subs, running, audioState, tuning, threshold, held, format]);
+        subs.update({ running, open: audioState === 'open', tuning, threshold, held, format, packetMs });
+    }, [subs, running, audioState, tuning, threshold, held, format, packetMs]);
 
     useEffect(() => subs.on('refused', ({ id, message }) => {
         pushNotification({

@@ -42,6 +42,8 @@ esbuild pcmv4wasmwire.entry.js --bundle --format=cjs --platform=node \
     --outfile=.build/pcmv4wasmwire.cjs --log-level=warning
 esbuild marginwire.entry.js --bundle --format=cjs --platform=node \
     --outfile=.build/marginwire.cjs --log-level=warning
+esbuild packetwire.entry.js --bundle --format=cjs --platform=node \
+    --outfile=.build/packetwire.cjs --log-level=warning
 esbuild marginclamp.entry.js --bundle --format=cjs --platform=node \
     --outfile=.build/marginclamp.cjs --log-level=warning
 esbuild pcmv4scaled.entry.js --bundle --format=cjs --platform=node \
@@ -611,6 +613,7 @@ node pcmv4scaled.test.js
 node pcmv4wasmwire.test.js
 node marginclamp.test.js
 node marginwire.test.js
+node packetwire.test.js
 node opusv4.test.js
 node spectrumv2.test.js
 node bandspectrumv2.test.js

@@ -110,6 +110,23 @@ export const MODES = [
 // up to this length first.
 export const MIN_BLOCK_SEC = 0.02;
 
+// Audio packet lengths the page asks the server for (packet_ms on the audio
+// socket), in ms. Efficiency, the default, sends a third as many messages,
+// which is most of what each listener costs the server; latency is the 20 ms
+// the server has always sent, for up to 40 ms less delay.
+export const PACKET_MS_EFFICIENCY = 60;
+export const PACKET_MS_LATENCY = 20;
+
+// Whether /api/description lists both lengths under packet_ms, which is when
+// the Audio panel offers the choice. A server from before packet_ms ignores
+// the request and sends 20 ms whatever is chosen, so offering the choice there
+// would be a control that does nothing.
+export function serverOffersPacketMs(serverInfo) {
+    const offered = serverInfo && serverInfo.packet_ms;
+    return Array.isArray(offered)
+        && offered.includes(PACKET_MS_EFFICIENCY) && offered.includes(PACKET_MS_LATENCY);
+}
+
 // The wide IQ presets. Not in MODES, which is what every mode picker, cycle
 // and menu walks: they need the server's say-so (allowed_iq_modes on the
 // /connection reply, kept as `allowedIQModes` on the radio context) and are

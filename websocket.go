@@ -2145,6 +2145,8 @@ func (wsh *WebSocketHandler) streamAudio(conn *wsConn, sessionHolder *sessionHol
 	// by the time a buffered packet is sent; the caller has matched the encoder
 	// to it.
 	emitOpus := func(sess *Session, pcm []byte, ts int64, rate, channels int, basebandPower, noiseFigure float32) error {
+		// Code no wider than the filter passes: see opus_bandwidth.go.
+		opusEncoder.SetMaxBandwidth(sessionOpusMaxBandwidth(sess))
 		opusData, err := opusEncoder.EncodeBinary(pcm)
 		if err != nil {
 			return nil

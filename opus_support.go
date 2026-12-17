@@ -21,10 +21,29 @@ type OpusEncoderWrapper struct {
 	// second. The returned frame aliases buf.
 	pcm []int16
 	buf []byte
+
+	// maxBW is the coded-bandwidth cap last given to the encoder, or 0 for
+	// none yet (libopus's own default, fullband). See opus_bandwidth.go.
+	maxBW opus.Bandwidth
 }
 
 // opusVersion is the linked libopus's version string, e.g. "libopus 1.5.2-ubersdr".
 func opusVersion() string { return opus.Version() }
+
+// SetMaxBandwidth caps the bandwidth the encoder codes, on the live encoder.
+// It calls into libopus only when the cap changes, so it is cheap enough to
+// call for every frame; a failure leaves the cap as it was, to be retried on
+// the next frame.
+func (w *OpusEncoderWrapper) SetMaxBandwidth(bw opus.Bandwidth) {
+	if w == nil || !w.enabled || w.encoder == nil || bw == w.maxBW {
+		return
+	}
+	if err := w.encoder.SetMaxBandwidth(bw); err != nil {
+		log.Printf("Warning: Failed to set Opus max bandwidth: %v", err)
+		return
+	}
+	w.maxBW = bw
+}
 
 // NewOpusEncoder creates a new Opus encoder (always disabled - only used when client requests it)
 func NewOpusEncoder(config *Config, sampleRate int) *OpusEncoderWrapper {

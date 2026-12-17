@@ -18,6 +18,13 @@ WORKDIR /build
 COPY go.mod go.sum ./
 RUN go mod download
 
+# The vendored libopus, built static for this architecture -- see
+# tools/build-opus.sh, and third_party/opus/UBERSDR.md for why. Before the rest
+# of the source so that it is rebuilt only when the library itself changes.
+COPY third_party/opus ./third_party/opus
+COPY tools/build-opus.sh ./tools/build-opus.sh
+RUN tools/build-opus.sh /opt/opus
+
 # Copy the entire project
 COPY . .
 
@@ -28,7 +35,11 @@ RUN go mod tidy
 # has long required and the ka9q-radio image now needs too; a CPU without it gets
 # Go's own clear refusal at start. Go ignores GOAMD64 when building for arm64.
 ENV GOAMD64=v3
-RUN make
+# Link the vendored libopus above rather than the system one. nolibopusfile
+# drops the binding's opusfile half, which nothing here uses and which would
+# otherwise link the system libopus in as well.
+ENV PKG_CONFIG_PATH=/opt/opus/lib/pkgconfig
+RUN make GO_TAGS="opus nolibopusfile"
 
 # Runtime stage
 FROM ubuntu:24.04

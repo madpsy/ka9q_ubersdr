@@ -5,13 +5,17 @@
 # Binary name
 BINARY=ka9q_ubersdr
 
+# Go build tags. The Docker image adds nolibopusfile, and links the vendored
+# libopus by pointing PKG_CONFIG_PATH at it: see tools/build-opus.sh.
+GO_TAGS ?= opus
+
 # Build the application
 all: build
 
 # Build the binary (JS bundles are built first)
 build: js-bundle
 	@echo "Building $(BINARY) with Opus support..."
-	go build -tags opus -o $(BINARY) .
+	go build -tags "$(GO_TAGS)" -o $(BINARY) .
 	@echo "Build complete: ./$(BINARY)"
 
 # Bundle and minify static JS files (requires esbuild)

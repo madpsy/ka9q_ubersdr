@@ -23,6 +23,9 @@ type OpusEncoderWrapper struct {
 	buf []byte
 }
 
+// opusVersion is the linked libopus's version string, e.g. "libopus 1.5.2-ubersdr".
+func opusVersion() string { return opus.Version() }
+
 // NewOpusEncoder creates a new Opus encoder (always disabled - only used when client requests it)
 func NewOpusEncoder(config *Config, sampleRate int) *OpusEncoderWrapper {
 	// Opus is now client-requested only, not server-configured

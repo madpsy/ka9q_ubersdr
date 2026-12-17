@@ -759,6 +759,9 @@ func main() {
 	InitStationCountry(config.Admin.GPS.Lat, config.Admin.GPS.Lon)
 
 	log.Printf("Starting ka9q_ubersdr server...")
+	// Which libopus encodes listener audio: "1.5.2-ubersdr" is the vendored
+	// build (tools/build-opus.sh), anything else the system library.
+	log.Printf("Opus: %s", opusVersion())
 	log.Printf("Radiod status: %s", config.Radiod.StatusGroup)
 	log.Printf("Radiod data: %s", config.Radiod.DataGroup)
 	log.Printf("Server listen: %s", config.Server.Listen)

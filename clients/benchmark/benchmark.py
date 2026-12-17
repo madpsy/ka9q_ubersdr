@@ -337,6 +337,16 @@ def build_parser() -> argparse.ArgumentParser:
             'an older instance.'
         ),
     )
+    audio.add_argument(
+        '--packet-ms', type=int, default=60, choices=[20, 40, 60],
+        metavar='MS',
+        help=(
+            'Audio packet length asked for, in ms: 20, 40 or 60 '
+            '(default 60, the v2 page\'s Efficiency setting; 20 is its Latency '
+            'setting and what older clients get). Protocol version 4 only. '
+            'A server without packet_ms ignores it and sends 20 ms packets.'
+        ),
+    )
 
     # --- Feature flags ---
     feat = parser.add_argument_group('Feature flags')
@@ -636,7 +646,8 @@ def run_interactive(base_config: BenchmarkConfig, admin_password: Optional[str])
     print("║  Press Enter to accept defaults.  Type 'q' or Ctrl-C to exit.║")
     print("╚══════════════════════════════════════════════════════════════╝")
     print(f"  Server:       {base_config.url}")
-    print(f"  Audio format: {base_config.audio_format} (protocol v{base_config.protocol_version})")
+    print(f"  Audio format: {base_config.audio_format} (protocol v{base_config.protocol_version}, "
+          f"{base_config.packet_ms} ms packets)")
     print(f"  Threads:      up to {base_config.threads} (capped at user count)")
     print()
 
@@ -813,6 +824,7 @@ def main() -> None:
             spectrum_default=args.spectrum_default,
             audio_format=args.audio_format,
             protocol_version=args.protocol_version,
+            packet_ms=args.packet_ms,
             enable_audio=not args.no_audio,
             enable_spectrum=not args.no_spectrum,
             enable_dxcluster=not args.no_dxcluster,
@@ -840,6 +852,7 @@ def main() -> None:
             spectrum_default=args.spectrum_default,
             audio_format=args.audio_format,
             protocol_version=args.protocol_version,
+            packet_ms=args.packet_ms,
             enable_audio=not args.no_audio,
             enable_spectrum=not args.no_spectrum,
             enable_dxcluster=not args.no_dxcluster,

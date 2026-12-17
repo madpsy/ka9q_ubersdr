@@ -132,6 +132,14 @@ python benchmark.py --url <URL> [options]
 | `nfm` | -5000:5000 | Narrow FM |
 | `iq` / `iq48` / `iq96` / `iq192` / `iq384` | *(none)* | IQ capture — bandwidth params not sent |
 
+### Audio
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--audio-format FMT` | `opus` | `opus` or `pcm-zstd`. IQ modes always get pcm-zstd. |
+| `--protocol-version N` | 4 | Audio protocol version, 1-4. A server without the version asked for refuses the connection, so lower it for an older instance. |
+| `--packet-ms MS` | 60 | Audio packet length, 20, 40 or 60 ms. 60 is the v2 page's default (Efficiency), 20 its Latency setting and what older clients get. Version 4 only; a server without it sends 20 ms packets. Audio Msgs/s is about 16.7 a user at 60 ms, 50 at 20. |
+
 ### Spectrum
 
 | Flag | Default | Description |

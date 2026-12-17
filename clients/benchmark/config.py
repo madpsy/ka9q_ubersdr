@@ -256,6 +256,17 @@ class BenchmarkConfig:
     lower this when pointing the benchmark at an older instance.
     """
 
+    packet_ms: int = 60
+    """Audio packet length asked for, ms, sent as ``?packet_ms=`` (20, 40 or 60).
+
+    The server sends radiod's 20 ms blocks as they come unless asked to put
+    this many ms of them together; the v2 page asks for 60 by default (its
+    Efficiency setting) and 20 for Latency, so 60 measures what most listeners
+    cost.  Sent only with protocol version 4, the only one the server batches
+    for, and left out at 20 as the v2 page leaves it out.  A server without it
+    ignores the parameter and sends 20 ms packets.
+    """
+
     # --- Feature flags ---
     enable_audio: bool = True
     """Connect the audio WebSocket (``/ws``)."""

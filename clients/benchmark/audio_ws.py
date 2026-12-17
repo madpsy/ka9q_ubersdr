@@ -8,13 +8,17 @@ data.  No decoding or audio output is performed.
 WebSocket URL format (mirrors radio_client.py build_websocket_url()):
     /ws?frequency=<hz>&mode=<mode>&format=<opus|pcm-zstd>&version=<1-4>
         &user_session_id=<uuid>[&bandwidthLow=<n>&bandwidthHigh=<n>]
-        [&password=<pw>]
+        [&packet_ms=<40|60>][&password=<pw>]
 
 The protocol version comes from BenchmarkConfig.protocol_version and defaults
 to 4, so the server runs the same predictive-codec encode path real clients
 hit.  Nothing here decodes the result -- frames are counted and discarded --
 so the version only changes what the server spends CPU and bandwidth on,
 which is the point of measuring it.
+
+packet_ms (BenchmarkConfig.packet_ms, default 60 as the v2 page asks) has the
+server put that many ms of audio in each message: about 16.7 messages a second
+at 60 ms against 50 at 20, and for IQ far fewer than radiod's short blocks.
 
 Keepalive: {"type": "ping"} every 30 seconds (matches real client).
 
@@ -177,6 +181,11 @@ class AudioWebSocket:
                 params['bandwidthLow'] = str(state.bandwidth_low)
             if state.bandwidth_high is not None:
                 params['bandwidthHigh'] = str(state.bandwidth_high)
+
+        # Longer packets: version 4 only, and absent at 20 as the v2 page
+        # leaves it out.
+        if cfg.protocol_version >= 4 and cfg.packet_ms != 20:
+            params['packet_ms'] = str(cfg.packet_ms)
 
         if cfg.password:
             params['password'] = cfg.password

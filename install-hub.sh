@@ -1130,6 +1130,106 @@ if [ -n "$HL2_IF" ]; then
     setup_hl2
 fi
 
+# radiod sends every channel's audio and status as multicast on the bridge of the
+# Compose network sdr-network. A Linux bridge forwards multicast only to the ports
+# that joined a group, but it learns that from their IGMP reports, and those stop
+# once nothing on the bridge sends IGMP queries: Docker's bridges have no querier.
+# The memberships age out after a few minutes and from then on every packet is
+# flooded to every container on the network. With a dozen add-ons that is a dozen
+# copies of each of radiod's packets, made inside radiod's sendto(); measured on an
+# HL2 receiver with 100 listeners, about a fifth of a core. With the querier on,
+# only UberSDR and radiod receive radiod's traffic.
+#
+# The setting belongs to the bridge, and the bridge is replaced every time the
+# network is recreated, as "docker compose down" followed by "up" does on every
+# update. So it is not set once: a udev rule starts ubersdr-mcast-querier for each
+# Docker bridge as it appears, at boot as well, and that turns the querier on if
+# the bridge is sdr-network's. Bridges of other Docker networks are left alone.
+setup_mcast_querier() {
+    echo "Setting up the IGMP querier for UberSDR's Docker network..."
+    sudo tee /usr/local/sbin/ubersdr-mcast-querier >/dev/null <<'EOF'
+#!/bin/sh
+# Installed by install-hub.sh: turns on the IGMP querier of UberSDR's Docker bridge,
+# so that radiod's multicast reaches only the containers that joined its groups
+# instead of being flooded to every container on the network.
+#
+# Usage: ubersdr-mcast-querier [BRIDGE]
+#   BRIDGE  a bridge that has just appeared, as the udev rule passes it: waits up to
+#           a minute for Docker to finish setting up its network. Without it, every
+#           Docker bridge is checked once, without waiting.
+NETWORK_LABEL=sdr-network
+
+# querier_on BRIDGE TRIES
+querier_on() {
+    br=$1
+    tries=$2
+    id=${br#br-}
+    # A Docker bridge is named br- and the first 12 characters of its network's id.
+    [ "$id" != "$br" ] && [ -n "$id" ] || return 0
+    net=""
+    i=0
+    while :; do
+        # Docker creates the bridge before the network is fully set up: wait for the
+        # network to be known and the bridge to have its address, which the querier
+        # sends its queries from.
+        if net=$(docker network inspect -f '{{index .Labels "com.docker.compose.network"}}' "$id" 2>/dev/null) &&
+           ip -4 -o addr show dev "$br" 2>/dev/null | grep -q inet; then
+            break
+        fi
+        i=$((i + 1))
+        [ $i -lt "$tries" ] && [ -e "/sys/class/net/$br" ] || return 0
+        sleep 1
+    done
+    [ "$net" = "$NETWORK_LABEL" ] || return 0
+    if ip link set dev "$br" type bridge mcast_snooping 1 mcast_querier 1; then
+        echo "$br: IGMP querier on (Docker network $NETWORK_LABEL)"
+    else
+        echo "$br: could not turn on the IGMP querier" >&2
+        return 1
+    fi
+}
+
+if [ -n "$1" ]; then
+    querier_on "$1" 60
+    exit
+fi
+rc=0
+for path in /sys/class/net/br-*; do
+    [ -e "$path" ] || continue
+    querier_on "${path##*/}" 1 || rc=1
+done
+exit $rc
+EOF
+    sudo chmod 755 /usr/local/sbin/ubersdr-mcast-querier
+
+    if [ -d /run/systemd/system ] && command -v udevadm >/dev/null 2>&1; then
+        # No RemainAfterExit: a bridge that disappears and comes back under the same
+        # name (the Docker daemon restarting) must start the service again.
+        sudo tee /etc/systemd/system/ubersdr-mcast-querier@.service >/dev/null <<'EOF'
+[Unit]
+Description=IGMP querier on Docker bridge %i, if it is UberSDR's sdr-network
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ubersdr-mcast-querier %i
+EOF
+        sudo tee /etc/udev/rules.d/90-ubersdr-mcast-querier.rules >/dev/null <<'EOF'
+# Installed by install-hub.sh: when a Docker bridge appears, turn on its IGMP querier
+# if it belongs to UberSDR's network (see /usr/local/sbin/ubersdr-mcast-querier).
+ACTION=="add", SUBSYSTEM=="net", KERNEL=="br-*", TAG+="systemd", ENV{SYSTEMD_WANTS}+="ubersdr-mcast-querier@%k.service"
+EOF
+        sudo systemctl daemon-reload
+        sudo udevadm control --reload
+    else
+        echo "Warning: this host does not run systemd and udev, so the IGMP querier is set"
+        echo "only when this script runs, and is lost when the Docker network is recreated."
+    fi
+}
+# Never fatal: "set -e" does not apply inside a function called before "||", so a
+# failure anywhere in it ends in this warning and the update carries on.
+setup_mcast_querier || echo "Warning: could not set up the IGMP querier for UberSDR's Docker network."
+
 # The compose files every command below uses: docker-compose.yml, plus a local
 # docker-compose.override.yml when there is one. That is what a plain "docker compose"
 # loads, and what start-ubersdr.sh and restart-ubersdr.sh use; naming only the first
@@ -1270,6 +1370,12 @@ else
         exit 1
     fi
 fi
+
+# The udev rule normally catches the bridge "docker compose up" has just created.
+# This covers the first run, when the rule did not exist yet, and hosts without udev.
+# Never fatal, and bounded in time: the update carries on whatever happens here.
+sudo timeout 60 /usr/local/sbin/ubersdr-mcast-querier || \
+    echo "Warning: could not turn on the IGMP querier for UberSDR's Docker network."
 
 # Create FFTW Wisdom only when --generate-wisdom is specified
 if [ $GENERATE_WISDOM -eq 1 ]; then

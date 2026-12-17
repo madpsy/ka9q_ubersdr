@@ -2698,18 +2698,19 @@ func (wsh *WebSocketHandler) streamAudio(conn *wsConn, sessionHolder *sessionHol
 				}
 
 				// Longer packets: collect consecutive blocks and send them as one
-				// Opus packet of two or three 20 ms frames. A block that is not
-				// the same stream -- another rate, above all, which needs another
-				// encoder -- sends the batch first, before the encoder changes.
+				// Opus packet of two or three 20 ms frames. A block that does not
+				// join the batch -- another rate, above all, which needs another
+				// encoder, or one after a gap -- sends it first, before the
+				// encoder changes.
 				if pm := packetMs.Get(); version >= 4 && pm > minPacketMs {
-					if !batch.empty() && !batch.sameStream("opus", session, audioPacket.SampleRate, session.Channels) {
+					if !batch.empty() && !batch.joins("opus", session, audioPacket.SampleRate, session.Channels, audioPacket.RTPTimestamp) {
 						if err := flushBatch(); err != nil {
 							return
 						}
 					}
 					ensureOpusEncoder(audioPacket.SampleRate)
 					now := time.Now()
-					batch.add("opus", session, audioPacket.PCMData, audioPacket.GPSTimeNs, audioPacket.SampleRate, session.Channels, basebandPower, noiseFigure, now)
+					batch.add("opus", session, audioPacket.PCMData, audioPacket.GPSTimeNs, audioPacket.RTPTimestamp, audioPacket.SampleRate, session.Channels, basebandPower, noiseFigure, now)
 					// Audio is flowing, so the signal-quality ticker must not
 					// fill in silence while the packet fills; see emitOpus.
 					lastAudioTime = now
@@ -2768,16 +2769,17 @@ func (wsh *WebSocketHandler) streamAudio(conn *wsConn, sessionHolder *sessionHol
 
 				// Longer packets (version 4 only): collect consecutive blocks and
 				// send them as one PCM v4 packet, whose header carries the sample
-				// count. Use audioPacket.SampleRate (stamped at receive time), not
+				// count; a gap sends the batch first, as for Opus. Use
+				// audioPacket.SampleRate (stamped at receive time), not
 				// session.SampleRate, which may already reflect a new mode.
 				if pm := packetMs.Get(); version >= 4 && pm > minPacketMs {
-					if !batch.empty() && !batch.sameStream("pcm", session, audioPacket.SampleRate, session.Channels) {
+					if !batch.empty() && !batch.joins("pcm", session, audioPacket.SampleRate, session.Channels, audioPacket.RTPTimestamp) {
 						if err := flushBatch(); err != nil {
 							return
 						}
 					}
 					now := time.Now()
-					batch.add("pcm", session, audioPacket.PCMData, audioPacket.GPSTimeNs, audioPacket.SampleRate, session.Channels, basebandPower, noiseFigure, now)
+					batch.add("pcm", session, audioPacket.PCMData, audioPacket.GPSTimeNs, audioPacket.RTPTimestamp, audioPacket.SampleRate, session.Channels, basebandPower, noiseFigure, now)
 					lastAudioTime = now
 					if batch.full(pm) {
 						if err := flushBatch(); err != nil {

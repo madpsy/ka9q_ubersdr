@@ -45,8 +45,8 @@ func TestAudioBatch(t *testing.T) {
 	}
 	block := make([]byte, 12000/50*2)
 	now := time.Now()
-	b.add("opus", s, block, 1000, 12000, 1, -50, -90, now)
-	b.add("opus", s, block, 2000, 12000, 1, -40, -80, now)
+	b.add("opus", s, block, 1000, 5000, 12000, 1, -50, -90, now)
+	b.add("opus", s, block, 2000, 5240, 12000, 1, -40, -80, now)
 	if b.ts != 1000 {
 		t.Errorf("ts = %d, want the first block's", b.ts)
 	}
@@ -59,23 +59,34 @@ func TestAudioBatch(t *testing.T) {
 	if !b.full(40) {
 		t.Error("40 ms not full at 40")
 	}
-	if !b.sameStream("opus", s, 12000, 1) {
-		t.Error("same stream refused")
+	// Two 240-frame blocks from 5000: the next is 5480.
+	if !b.joins("opus", s, 12000, 1, 5480) {
+		t.Error("the next block refused")
 	}
 	for _, c := range []struct {
 		name     string
 		format   string
 		owner    *Session
 		rate, ch int
+		rtp      uint32
 	}{
-		{"format", "pcm", s, 12000, 1},
-		{"session", "opus", &Session{}, 12000, 1},
-		{"rate", "opus", s, 24000, 1},
-		{"channels", "opus", s, 12000, 2},
+		{"format", "pcm", s, 12000, 1, 5480},
+		{"session", "opus", &Session{}, 12000, 1, 5480},
+		{"rate", "opus", s, 24000, 1, 5480},
+		{"channels", "opus", s, 12000, 2, 5480},
+		{"block after a gap", "opus", s, 12000, 1, 5720},
+		{"repeated block", "opus", s, 12000, 1, 5240},
 	} {
-		if b.sameStream(c.format, c.owner, c.rate, c.ch) {
-			t.Errorf("another %s accepted as the same stream", c.name)
+		if b.joins(c.format, c.owner, c.rate, c.ch, c.rtp) {
+			t.Errorf("%s accepted into the batch", c.name)
 		}
+	}
+	// Stereo counts frames, not samples, as radiod's timestamps do; and the
+	// count wraps with them.
+	var st audioBatch
+	st.add("pcm", s, make([]byte, 100*2*2), 0, 0xffffffc0, 12000, 2, 0, 0, now)
+	if !st.joins("pcm", s, 12000, 2, 0x24) {
+		t.Errorf("stereo: next = %#x, want 0x24", st.nextRTP)
 	}
 	b.reset()
 	if !b.empty() || b.owner != nil {
@@ -104,6 +115,7 @@ type audioStreamTest struct {
 	client  *websocket.Conn
 	done    chan struct{}
 	ts      int64
+	rtp     uint32
 }
 
 func newAudioStreamTest(t *testing.T, format, mode string, rate, channels, packetMs int) *audioStreamTest {
@@ -165,13 +177,21 @@ func (at *audioStreamTest) feed(n, rate, channels int) []int16 {
 			sent = append(sent, v)
 		}
 		select {
-		case at.session.AudioChan <- AudioPacket{PCMData: pcm, SampleRate: rate, GPSTimeNs: at.ts}:
+		case at.session.AudioChan <- AudioPacket{PCMData: pcm, SampleRate: rate, GPSTimeNs: at.ts, RTPTimestamp: at.rtp}:
 		case <-time.After(time.Second):
 			at.t.Fatal("timed out feeding audio")
 		}
 		at.ts += 20_000_000
+		at.rtp += uint32(rate / 50)
 	}
 	return sent
+}
+
+// lose skips n 20 ms blocks at rate, as a dropped run does: the timestamps
+// move on, nothing is sent.
+func (at *audioStreamTest) lose(n, rate int) {
+	at.ts += int64(n) * 20_000_000
+	at.rtp += uint32(n * rate / 50)
 }
 
 // read returns the next binary message, failing after wait.
@@ -339,4 +359,52 @@ func TestStreamAudioPCMv4Batches(t *testing.T) {
 		}
 	}
 	at.expectNone(50 * time.Millisecond)
+}
+
+// Blocks lost between two others send what came before them at once, so that
+// every packet's timestamp is its first sample's and the gap falls between
+// packets, where a client can see it and fill it.
+func TestStreamAudioGapFlushes(t *testing.T) {
+	for _, c := range []struct {
+		format string
+		mode   string
+		ch     int
+	}{
+		{"opus", "usb", 1},
+		{"pcm-zstd", "iq", 2},
+	} {
+		t.Run(c.format, func(t *testing.T) {
+			at := newAudioStreamTest(t, c.format, c.mode, 12000, c.ch, 60)
+			first := at.ts
+			at.feed(2, 12000, c.ch)
+			at.lose(2, 12000)
+			afterGap := at.ts
+			at.feed(3, 12000, c.ch)
+			want := []struct {
+				ts      int64
+				samples int // per channel
+			}{{first, 480}, {afterGap, 720}}
+			hd := NewPCMv4HeaderDecoder()
+			dec := NewPCMv4StreamDecoder()
+			for i, w := range want {
+				msg := at.read(2 * time.Second)
+				var ts uint64
+				var n int
+				if c.format == "opus" {
+					m := decodeOpusMessage(t, hd, msg)
+					ts, n = m.h.TimestampNanos, m.samples
+				} else {
+					h, _, err := dec.DecodePacket(msg)
+					if err != nil {
+						t.Fatalf("packet %d: %v", i, err)
+					}
+					ts, n = h.TimestampNanos, int(h.SampleCount)/c.ch
+				}
+				if ts != uint64(w.ts) || n != w.samples {
+					t.Errorf("packet %d: %d samples at %d, want %d at %d", i, n, ts, w.samples, w.ts)
+				}
+			}
+			at.expectNone(50 * time.Millisecond)
+		})
+	}
 }

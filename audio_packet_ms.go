@@ -116,6 +116,14 @@ func (c *PacketMsCell) Get() int {
 // can hold any number of samples. Encoding it any other way would be wrong --
 // Opus audio at two rates fed to one encoder is mis-framed, which plays at the
 // wrong speed.
+//
+// It is also one run of consecutive samples. A block whose RTP timestamp is
+// not the one the batch expects next -- blocks between were lost, most often
+// dropped because the session's channel was full -- sends the batch first too.
+// Each packet's timestamp is its first sample's, so a gap inside a packet
+// would put the samples after it too early, and a client that fills gaps with
+// silence (as the skimmer does, to keep FT8's and WSPR's time) could no longer
+// see where it was. Between packets it can.
 type audioBatch struct {
 	format   string   // "opus" or "pcm"
 	owner    *Session // the session the blocks came from
@@ -126,24 +134,33 @@ type audioBatch struct {
 	power    float32   // signal quality of the latest block: the header
 	noise    float32   // carries the newest reading, not the oldest
 	last     time.Time // when the latest block was added
+	nextRTP  uint32    // RTP timestamp the next consecutive block will carry
 }
 
 // empty reports whether the batch holds nothing.
 func (b *audioBatch) empty() bool { return len(b.pcm) == 0 }
 
-// sameStream reports whether a block with these properties may join the batch.
-func (b *audioBatch) sameStream(format string, owner *Session, rate, channels int) bool {
-	return b.format == format && b.owner == owner && b.rate == rate && b.channels == channels
+// joins reports whether a block with these properties may join the batch: the
+// same stream, and the block right after the batch's last.
+func (b *audioBatch) joins(format string, owner *Session, rate, channels int, rtp uint32) bool {
+	return b.format == format && b.owner == owner && b.rate == rate && b.channels == channels &&
+		rtp == b.nextRTP
 }
 
-// add appends a block. The caller has already sent the batch if the block is
-// not the same stream.
-func (b *audioBatch) add(format string, owner *Session, pcm []byte, ts int64, rate, channels int, power, noise float32, now time.Time) {
+// add appends a block. The caller has already sent the batch if the block
+// does not join it. rtp is the block's RTP timestamp, which counts frames
+// (samples per channel) at the sample rate.
+func (b *audioBatch) add(format string, owner *Session, pcm []byte, ts int64, rtp uint32, rate, channels int, power, noise float32, now time.Time) {
 	if b.empty() {
 		b.format, b.owner, b.ts, b.rate, b.channels = format, owner, ts, rate, channels
 	}
 	b.pcm = append(b.pcm, pcm...)
 	b.power, b.noise, b.last = power, noise, now
+	ch := channels
+	if ch <= 0 {
+		ch = 1
+	}
+	b.nextRTP = rtp + uint32(len(pcm)/(2*ch))
 }
 
 // full reports whether the batch holds at least ms milliseconds of samples.

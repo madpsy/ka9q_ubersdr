@@ -65,7 +65,7 @@ type GlobalConfigProvider struct {
 // unset.
 const (
 	defaultOpusBitrate    = 48000
-	defaultOpusComplexity = 5
+	defaultOpusComplexity = 3 // must match defaultOpusComplexity in the main package's config.go
 )
 
 // GlobalConfig is set by main package before the extension is registered

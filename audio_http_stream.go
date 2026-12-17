@@ -285,7 +285,7 @@ func HandleAudioStream(sessions *SessionManager, config *Config) http.HandlerFun
 		}
 		complexity := config.Audio.Opus.Complexity
 		if complexity == 0 {
-			complexity = 5
+			complexity = defaultOpusComplexity
 		}
 
 		if sampleRate == 0 {

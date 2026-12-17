@@ -498,6 +498,15 @@ type OpusConfig struct {
 	Complexity int  `yaml:"complexity"`
 }
 
+// defaultOpusComplexity is audio.opus.complexity when the config leaves it unset
+// (0 counts as unset). 3 rather than libopus's medium 5: with 25-100 Opus
+// listeners on a live HL2 receiver it took 0.21% of a core less per listener, 29%
+// of the server's per-listener CPU, and the encoder about 50 us a 20 ms frame
+// against 80-110. Decoded SNR on the 12 kHz test captures, 5 -> 3, at 48 kbps:
+// FT8 20.8 -> 20.1 dB, SSB voice 18.6 -> 18.6, CW 29.8 -> 29.4; at 24 kbps
+// within 0.6 dB likewise.
+const defaultOpusComplexity = 3
+
 // FrequencyGainRange defines a frequency-dependent gain adjustment
 type FrequencyGainRange struct {
 	StartFreq    uint64  `yaml:"start_freq"`    // Start frequency in Hz
@@ -1594,7 +1603,7 @@ func LoadConfig(filename string) (*Config, error) {
 		config.Audio.Opus.Bitrate = 48000 // 48 kbps default
 	}
 	if config.Audio.Opus.Complexity == 0 {
-		config.Audio.Opus.Complexity = 5 // Medium complexity default
+		config.Audio.Opus.Complexity = defaultOpusComplexity
 	}
 	if config.Logging.Level == "" {
 		config.Logging.Level = "info"

@@ -829,9 +829,10 @@ audio:
     # Lower = more compression but lower quality, Higher = better quality but more bandwidth
     # 24000 = good for voice, 48000 = excellent for voice, 64000 = near-transparent
     bitrate: 48000
-    # Opus complexity (0-10, higher = better quality but more CPU)
-    # 0 = fastest/lowest quality, 10 = slowest/highest quality
-    complexity: 5
+    # Opus complexity (1-10, higher = better quality but more CPU; 0 means the default, 3)
+    # Every Opus listener has its own encoder, so this is paid once per listener.
+    # 3 costs about half the CPU of 5, with decoded audio within 0.7 dB of it.
+    complexity: 3
 
 # Spectrum analyzer settings - per-user dynamic channels
 spectrum:

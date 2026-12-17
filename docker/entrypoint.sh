@@ -364,6 +364,30 @@ migrate_noisefloor_bands() {
     fi
 }
 
+# audio.opus.complexity's default moved from 5 to 3, which costs about half the
+# CPU per Opus listener. An existing config.yaml has the old default written out,
+# and merge_config_keys never overrides a value that is there, so it would stay at
+# 5. Move a 5 to 3 once: the marker keeps this from running again, so an operator
+# who chooses 5 afterwards keeps it. Never fatal: the server starts either way.
+migrate_opus_complexity() {
+    local user_config="/app/config/config.yaml"
+    local marker="/app/config/.opus-complexity-default-3"
+
+    [ -f "$marker" ] && return 0
+    command -v yq > /dev/null 2>&1 || return 0
+
+    if [ "$(yq eval '.audio.opus.complexity' "$user_config" 2>/dev/null)" = "5" ]; then
+        cp "$user_config" "${user_config}.backup.opus-complexity.$(date +%Y%m%d_%H%M%S)" || return 0
+        if yq eval -i '.audio.opus.complexity = 3' "$user_config" 2>/dev/null; then
+            echo "✓ audio.opus.complexity 5 -> 3, the new default (about half the CPU per Opus listener)"
+        else
+            echo "⚠ Warning: could not move audio.opus.complexity from 5 to 3; leaving it at 5"
+            return 0
+        fi
+    fi
+    touch "$marker" 2> /dev/null || true
+}
+
 # Initialize configuration files
 initialize_configs
 
@@ -372,6 +396,7 @@ if [ -f "/app/config/config.yaml" ]; then
     fix_docker_networking
     update_admin_password
     migrate_noisefloor_bands
+    migrate_opus_complexity || true
 else
     echo "Warning: Config file not found at /app/config/config.yaml"
 fi

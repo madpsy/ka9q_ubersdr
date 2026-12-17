@@ -2002,7 +2002,7 @@ func (wsh *WebSocketHandler) streamAudio(conn *wsConn, sessionHolder *sessionHol
 		}
 		opusComplexity = wsh.config.Audio.Opus.Complexity
 		if opusComplexity == 0 {
-			opusComplexity = 5 // Default medium complexity
+			opusComplexity = defaultOpusComplexity
 		}
 
 		var err error

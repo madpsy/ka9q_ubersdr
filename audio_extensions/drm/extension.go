@@ -120,7 +120,7 @@ type DRMConfig struct {
 // unset.
 const (
 	defaultOpusBitrate    = 48000
-	defaultOpusComplexity = 5
+	defaultOpusComplexity = 3 // must match defaultOpusComplexity in the main package's config.go
 )
 
 // NewDRMExtension creates a new DRM audio extension.

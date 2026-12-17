@@ -570,7 +570,7 @@ func (h *WebSDRHandler) handleAudioStream(w http.ResponseWriter, r *http.Request
 	}
 	complexity := h.config.Audio.Opus.Complexity
 	if complexity == 0 {
-		complexity = 5
+		complexity = defaultOpusComplexity
 	}
 	opusEnc, encErr := NewOpusEncoderForClient(session.SampleRate, bitrate, complexity)
 	if encErr != nil {
@@ -1057,7 +1057,7 @@ func (c *websdrConn) streamOpusAudio(done <-chan struct{}) {
 	}
 	complexity := c.handler.config.Audio.Opus.Complexity
 	if complexity == 0 {
-		complexity = 5
+		complexity = defaultOpusComplexity
 	}
 	encoderSampleRate := c.session.SampleRate
 

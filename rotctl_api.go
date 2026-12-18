@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"math/rand/v2"
 	"net/http"
 	"sort"
 	"strings"
@@ -110,13 +111,26 @@ func NewRotctlAPIHandler(config *RotctlConfig) (*RotctlAPIHandler, error) {
 	return handler, nil
 }
 
+// pollJitter is how far each wait between position polls strays from the update interval, either way, as a
+// fraction of it. Another program polling the same rotctld on its own timer would otherwise drift into step with
+// ours and collide with it on every poll for a minute or more (see collided); with the wait drawn afresh each time
+// the two can't stay in step, so a collision is a single one that the retry absorbs.
+const pollJitter = 0.15
+
 // backgroundUpdater periodically updates the rotator state
 func (h *RotctlAPIHandler) backgroundUpdater() {
 	updateInterval := time.Duration(h.config.UpdateInterval) * time.Millisecond
-	ticker := time.NewTicker(updateInterval)
-	defer ticker.Stop()
+	jitter := time.Duration(float64(updateInterval) * pollJitter)
 
-	for range ticker.C {
+	// While polls keep failing: the error, since when and how many. Logged as it starts and as it ends, not every
+	// poll; the error itself is in the state for the API and the health monitor.
+	var failing string
+	var failingSince time.Time
+	var failures int
+
+	for {
+		time.Sleep(updateInterval - jitter + rand.N(2*jitter+1))
+
 		isConnected := h.controller.client.IsConnected()
 
 		h.mu.Lock()
@@ -132,9 +146,19 @@ func (h *RotctlAPIHandler) backgroundUpdater() {
 		h.mu.Unlock()
 
 		if err := h.controller.UpdateState(); err != nil {
-			// Error is stored in state and available via API - don't spam logs
 			// Reconnection will be attempted automatically
+			failures++
+			if failing == "" {
+				failingSince = time.Now()
+				log.Printf("Rotator: position poll failing: %v", err)
+			}
+			failing = err.Error()
 		} else {
+			if failing != "" {
+				log.Printf("Rotator: position poll answering again after %s (%d failed polls, last error: %s)",
+					formatDuration(time.Since(failingSince)), failures, failing)
+				failing, failures = "", 0
+			}
 			h.mu.Lock()
 			h.lastUpdate = time.Now()
 			h.mu.Unlock()

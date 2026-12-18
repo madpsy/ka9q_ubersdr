@@ -2,8 +2,10 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"log"
+	"math/rand/v2"
 	"net"
 	"strconv"
 	"strings"
@@ -310,6 +312,59 @@ func (r *RotctlClient) sendCommandWithRetry(cmd string, allowRetry bool) (string
 	return response.String(), nil
 }
 
+// rotctldError is rotctld refusing a command: the code of its "RPRT n" answer.
+type rotctldError struct{ code int }
+
+func (e *rotctldError) Error() string {
+	return fmt.Sprintf("rotctld error: RPRT %d (%s)", e.code, getErrorMessage(e.code))
+}
+
+// errGarbledReply: an answer to "p" that isn't a position.
+var errGarbledReply = errors.New("invalid position response")
+
+// rotctld has no lock between its clients (Hamlib's tests/rotctld.c starts a thread per connection and lets each
+// talk to the rotator when it likes; rigctld has one, rotctld never did). So while another program uses the same
+// rotctld, two exchanges with the rotator can overlap on its serial line: rotctld then answers RPRT -8 (protocol
+// error), or -5 (timed out) or -6 (IO error), or a reply that doesn't parse. Asked again a moment later, the rotator
+// answers properly. The wait is random so that the retry misses the other client's next poll as well: two clients
+// polling once a second on their own timers drift into step and would otherwise collide on every poll for a minute
+// or more.
+const (
+	collisionRetryMin = 100 * time.Millisecond
+	collisionRetryMax = 400 * time.Millisecond
+)
+
+// collided reports whether err is what a collision with another rotctld client looks like.
+func collided(err error) bool {
+	var re *rotctldError
+	if errors.As(err, &re) {
+		return re.code == -5 || re.code == -6 || re.code == -8
+	}
+	return errors.Is(err, errGarbledReply)
+}
+
+// retryCollision runs f, and once more after a random wait if it failed as a collision does.
+func retryCollision[T any](f func() (T, error)) (T, error) {
+	v, err := f()
+	if collided(err) {
+		time.Sleep(collisionRetryMin + rand.N(collisionRetryMax-collisionRetryMin))
+		v, err = f()
+	}
+	return v, err
+}
+
+// command sends a command whose answer is only "RPRT n", retried after a collision.
+func (r *RotctlClient) command(cmd string) error {
+	_, err := retryCollision(func() (struct{}, error) {
+		response, err := r.sendCommand(cmd)
+		if err != nil {
+			return struct{}{}, err
+		}
+		return struct{}{}, checkResponse(response)
+	})
+	return err
+}
+
 // checkResponse checks if the response indicates success
 func checkResponse(response string) error {
 	lines := strings.Split(strings.TrimSpace(response), "\n")
@@ -322,7 +377,7 @@ func checkResponse(response string) error {
 					return fmt.Errorf("invalid RPRT response: %s", line)
 				}
 				if code != 0 {
-					return fmt.Errorf("rotctld error: RPRT %d (%s)", code, getErrorMessage(code))
+					return &rotctldError{code}
 				}
 			}
 		}
@@ -352,10 +407,20 @@ func getErrorMessage(code int) string {
 	return "unknown error"
 }
 
-// GetPosition retrieves the current position of the rotator
+// GetPosition retrieves the current position of the rotator, asking again after a collision with another client
+// of the same rotctld.
 func (r *RotctlClient) GetPosition() (*Position, error) {
+	return retryCollision(r.getPositionOnce)
+}
+
+func (r *RotctlClient) getPositionOnce() (*Position, error) {
 	response, err := r.sendCommand("p")
 	if err != nil {
+		return nil, err
+	}
+
+	// rotctld refused (e.g. "RPRT -8" when the rotator's answer was garbled): its own error, not a parse failure.
+	if err := checkResponse(response); err != nil {
 		return nil, err
 	}
 
@@ -377,7 +442,7 @@ func (r *RotctlClient) GetPosition() (*Position, error) {
 			}
 			azimuth, err = strconv.ParseFloat(strings.TrimSpace(azStr), 64)
 			if err != nil {
-				return nil, fmt.Errorf("failed to parse azimuth from '%s': %w", azStr, err)
+				return nil, fmt.Errorf("%w: failed to parse azimuth from '%s': %v", errGarbledReply, azStr, err)
 			}
 		}
 
@@ -392,7 +457,7 @@ func (r *RotctlClient) GetPosition() (*Position, error) {
 			}
 			elevation, err = strconv.ParseFloat(strings.TrimSpace(elStr), 64)
 			if err != nil {
-				return nil, fmt.Errorf("failed to parse elevation from '%s': %w", elStr, err)
+				return nil, fmt.Errorf("%w: failed to parse elevation from '%s': %v", errGarbledReply, elStr, err)
 			}
 		}
 
@@ -405,17 +470,17 @@ func (r *RotctlClient) GetPosition() (*Position, error) {
 	// Fallback: try parsing as two lines with numbers (standard rotctld format)
 	lines := strings.Split(responseStr, "\n")
 	if len(lines) < 2 {
-		return nil, fmt.Errorf("invalid position response: expected 'AZ=xxx EL=yyy' or 2 lines, got: %s", responseStr)
+		return nil, fmt.Errorf("%w: expected 'AZ=xxx EL=yyy' or 2 lines, got: %s", errGarbledReply, responseStr)
 	}
 
 	azimuth, err := strconv.ParseFloat(strings.TrimSpace(lines[0]), 64)
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse azimuth: %w", err)
+		return nil, fmt.Errorf("%w: failed to parse azimuth: %v", errGarbledReply, err)
 	}
 
 	elevation, err := strconv.ParseFloat(strings.TrimSpace(lines[1]), 64)
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse elevation: %w", err)
+		return nil, fmt.Errorf("%w: failed to parse elevation: %v", errGarbledReply, err)
 	}
 
 	return &Position{
@@ -432,15 +497,8 @@ func (r *RotctlClient) SetPosition(azimuth, elevation float64) error {
 
 	log.Printf("Rotator: Setting position to azimuth=%.0f°, elevation=%.0f°", azimuthRounded, elevationRounded)
 
-	cmd := fmt.Sprintf("P %.0f %.0f", azimuthRounded, elevationRounded)
-	response, err := r.sendCommand(cmd)
-	if err != nil {
+	if err := r.command(fmt.Sprintf("P %.0f %.0f", azimuthRounded, elevationRounded)); err != nil {
 		log.Printf("Rotator: Failed to set position: %v", err)
-		return err
-	}
-
-	if err := checkResponse(response); err != nil {
-		log.Printf("Rotator: Error response when setting position: %v", err)
 		return err
 	}
 
@@ -472,22 +530,12 @@ func (r *RotctlClient) SetElevation(elevation float64) error {
 
 // Stop stops any ongoing rotator movement
 func (r *RotctlClient) Stop() error {
-	response, err := r.sendCommand("S")
-	if err != nil {
-		return err
-	}
-
-	return checkResponse(response)
+	return r.command("S")
 }
 
 // Park moves the rotator to its park position
 func (r *RotctlClient) Park() error {
-	response, err := r.sendCommand("K")
-	if err != nil {
-		return err
-	}
-
-	return checkResponse(response)
+	return r.command("K")
 }
 
 // Reset resets the rotator
@@ -502,13 +550,7 @@ func (r *RotctlClient) Reset() error {
 
 // Move initiates movement to the specified position (non-blocking)
 func (r *RotctlClient) Move(azimuth, elevation float64) error {
-	cmd := fmt.Sprintf("M %.6f %.6f", azimuth, elevation)
-	response, err := r.sendCommand(cmd)
-	if err != nil {
-		return err
-	}
-
-	return checkResponse(response)
+	return r.command(fmt.Sprintf("M %.6f %.6f", azimuth, elevation))
 }
 
 // GetInfo retrieves information about the rotator

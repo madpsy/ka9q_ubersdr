@@ -355,6 +355,41 @@ type FrontendStatusTracker struct {
 	// suppressed reports whether an SSRC has just been torn down, so its dying
 	// status packet must not be filed. Set by NewRadiodController; nil in tests.
 	suppressed func(uint32) bool
+
+	// statusHook, when set, is handed every STATUS packet's payload after this
+	// tracker has parsed it, so another consumer can share this socket rather
+	// than open a second one on the same port (see SetStatusHook).  hookMu is
+	// held for reading across each call, so clearing the hook waits out a call
+	// already in progress.
+	hookMu     sync.RWMutex
+	statusHook func(payload []byte)
+}
+
+// statusReadBufferSize is the socket receive buffer asked for on the STATUS
+// listener.  Spectrum replies for every user arrive here, and with many users
+// radiod sends them in a tight burst; the default (about 208 KB) overflows.
+const statusReadBufferSize = 16 * 1024 * 1024
+
+// statusPacketMax is the largest STATUS datagram read in one go.  A spectrum
+// reply of maxSpectrumBins float bins is about 16 KB; 64 KB is UDP's own limit.
+const statusPacketMax = 65536
+
+// SetStatusHook makes hook receive the payload (the bytes after the packet type)
+// of every STATUS packet this tracker's listener reads, after the tracker has
+// parsed it, on the listener's goroutine.  The payload is only valid for the
+// duration of the call: hook must copy anything it keeps.  hook must not block,
+// since the next packet is not read until it returns.  nil removes the hook;
+// SetStatusHook(nil) returns only once no call to the old hook is running.
+func (fst *FrontendStatusTracker) SetStatusHook(hook func(payload []byte)) {
+	fst.hookMu.Lock()
+	fst.statusHook = hook
+	fst.hookMu.Unlock()
+}
+
+// Listening reports whether the STATUS listener started, so a consumer can
+// share it through SetStatusHook rather than open a socket of its own.
+func (fst *FrontendStatusTracker) Listening() bool {
+	return fst.statusListener != nil
 }
 
 // NewFrontendStatusTracker creates a new frontend status tracker
@@ -413,8 +448,15 @@ func (fst *FrontendStatusTracker) cleanupStaleEntries() {
 	}
 }
 
-// StartStatusListener starts listening for STATUS packets from radiod
-func (fst *FrontendStatusTracker) StartStatusListener(statusAddr *net.UDPAddr, iface *net.Interface) error {
+// StartStatusListener starts listening for STATUS packets from radiod.
+//
+// alsoGroups are further multicast groups to join on the same port.  radiod
+// sends each channel's periodic status (STATUS_INTERVAL) to its data group on
+// the status port, not to the status group, and those packets carry the
+// S-meter and SNR figures.  Joining the data group here makes their delivery
+// independent of another socket having joined it and of the kernel's
+// IP_MULTICAST_ALL default.  A failed join of one of these is only logged.
+func (fst *FrontendStatusTracker) StartStatusListener(statusAddr *net.UDPAddr, iface *net.Interface, alsoGroups ...*net.UDPAddr) error {
 	// Create UDP socket with SO_REUSEADDR and SO_REUSEPORT to allow multiple listeners
 	lc := net.ListenConfig{
 		Control: func(network, address string, c syscall.RawConn) error {
@@ -445,6 +487,10 @@ func (fst *FrontendStatusTracker) StartStatusListener(statusAddr *net.UDPAddr, i
 
 	conn := listenPacket.(*net.UDPConn)
 
+	if err := conn.SetReadBuffer(statusReadBufferSize); err != nil {
+		log.Printf("Warning: failed to set STATUS listener receive buffer to %d bytes: %v", statusReadBufferSize, err)
+	}
+
 	// Join multicast group
 	p := ipv4.NewPacketConn(conn)
 	if iface != nil {
@@ -462,6 +508,23 @@ func (fst *FrontendStatusTracker) StartStatusListener(statusAddr *net.UDPAddr, i
 		}
 	}
 
+	for _, group := range alsoGroups {
+		if group == nil || !group.IP.IsMulticast() || group.IP.Equal(statusAddr.IP) {
+			continue
+		}
+		g := &net.UDPAddr{IP: group.IP}
+		if iface != nil {
+			if err := p.JoinGroup(iface, g); err != nil {
+				log.Printf("Warning: STATUS listener failed to join %s on %s: %v", group.IP, iface.Name, err)
+			}
+		}
+		if loopback != nil {
+			if err := p.JoinGroup(loopback, g); err != nil {
+				log.Printf("Warning: STATUS listener failed to join %s on loopback: %v", group.IP, err)
+			}
+		}
+	}
+
 	fst.statusListener = conn
 	log.Printf("Started frontend STATUS packet listener on %s (with SO_REUSEPORT)", statusAddr)
 
@@ -473,7 +536,7 @@ func (fst *FrontendStatusTracker) StartStatusListener(statusAddr *net.UDPAddr, i
 
 // listenLoop continuously receives and processes STATUS packets
 func (fst *FrontendStatusTracker) listenLoop() {
-	buf := make([]byte, 9000) // Large enough for any STATUS packet
+	buf := make([]byte, statusPacketMax)
 
 	for {
 		select {
@@ -494,18 +557,30 @@ func (fst *FrontendStatusTracker) listenLoop() {
 			continue
 		}
 
-		if n < 2 {
-			continue // Too short
-		}
-
-		// Check packet type (first byte)
-		if buf[0] != pktTypeStatus {
-			continue // Not a STATUS packet
-		}
-
-		// Parse STATUS packet
-		fst.parseStatusPacket(buf[1:n])
+		fst.handlePacket(buf[:n])
 	}
+}
+
+// handlePacket files one received datagram and hands it to the status hook,
+// if one is set.  Anything that is not a STATUS packet is ignored by both.
+func (fst *FrontendStatusTracker) handlePacket(pkt []byte) {
+	if len(pkt) < 2 {
+		return // Too short
+	}
+
+	// Check packet type (first byte)
+	if pkt[0] != pktTypeStatus {
+		return // Not a STATUS packet
+	}
+
+	// Parse STATUS packet
+	fst.parseStatusPacket(pkt[1:])
+
+	fst.hookMu.RLock()
+	if hook := fst.statusHook; hook != nil {
+		hook(pkt[1:])
+	}
+	fst.hookMu.RUnlock()
 }
 
 // parseStatusPacket parses a STATUS packet and extracts frontend and channel parameters

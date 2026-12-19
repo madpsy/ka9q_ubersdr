@@ -28,9 +28,13 @@ type UserSpectrumManager struct {
 	config   *Config
 	sessions *SessionManager
 
-	// Status group listener (shared across all users)
-	statusConn *net.UDPConn
-	statusAddr *net.UDPAddr
+	// Status group listener (shared across all users).  Normally nil: STATUS
+	// packets come from the radiod controller's status tracker, which reads
+	// the same port, through its status hook (sharedTracker).  statusConn is
+	// opened only when that tracker has no listener of its own.
+	statusConn    *net.UDPConn
+	statusAddr    *net.UDPAddr
+	sharedTracker *FrontendStatusTracker
 
 	// Per-packet goroutine dispatch with semaphore to bound concurrency
 	dispatchSem             chan struct{} // semaphore: limits concurrent distributeSpectrum goroutines
@@ -88,8 +92,15 @@ func (usm *UserSpectrumManager) Start() error {
 	usm.running = true
 
 	if usm.config.Spectrum.Enabled {
-		// Set up status group listener
-		if err := usm.setupStatusListener(); err != nil {
+		// Read STATUS packets from the status tracker's socket if it has one.
+		// Two sockets on one port each get a copy of every packet from the
+		// kernel, and each read it: twice the work for every status and
+		// spectrum packet radiod sends, for nothing.
+		if usm.radiod != nil && usm.radiod.frontendTracker != nil && usm.radiod.frontendTracker.Listening() {
+			usm.sharedTracker = usm.radiod.frontendTracker
+			usm.sharedTracker.SetStatusHook(usm.statusFromTracker)
+			log.Printf("User spectrum manager reading STATUS packets from the status tracker's listener")
+		} else if err := usm.setupStatusListener(); err != nil {
 			return fmt.Errorf("failed to setup status listener: %w", err)
 		}
 
@@ -112,6 +123,13 @@ func (usm *UserSpectrumManager) Stop() {
 		return
 	}
 	usm.running = false
+
+	// Detach from the status tracker first.  SetStatusHook(nil) waits for a
+	// call in progress, so no distributeSpectrum goroutine can be added to the
+	// WaitGroup once Wait below has begun.
+	if usm.sharedTracker != nil {
+		usm.sharedTracker.SetStatusHook(nil)
+	}
 
 	// Signal stop
 	close(usm.stopChan)
@@ -192,9 +210,12 @@ func (usm *UserSpectrumManager) pollLoop() {
 	pruneTicker := time.NewTicker(time.Minute)
 	defer pruneTicker.Stop()
 
-	// Start receiver goroutine
-	usm.wg.Add(1)
-	go usm.receiveLoop()
+	// Start receiver goroutine, unless STATUS packets arrive through the
+	// status tracker's hook instead.
+	if usm.statusConn != nil {
+		usm.wg.Add(1)
+		go usm.receiveLoop()
+	}
 
 	for {
 		select {
@@ -415,6 +436,13 @@ func (usm *UserSpectrumManager) receiveLoop() {
 		// dropping packets due to a full queue.
 		usm.parseStatusPacket(buffer[1:n])
 	}
+}
+
+// statusFromTracker is the status tracker's hook: the payload of one STATUS
+// packet the tracker's listener read and has already filed.  parseStatusPacket
+// copies what it keeps, as SetStatusHook requires.
+func (usm *UserSpectrumManager) statusFromTracker(payload []byte) {
+	usm.parseStatusPacket(payload)
 }
 
 // parseStatusPacket extracts spectrum data and channel parameters from a STATUS packet
@@ -879,10 +907,7 @@ func (usm *UserSpectrumManager) checkAudioParameterMismatch(ssrc uint32, radiodF
 	session.mu.RUnlock()
 
 	// Skip parameter checking for wide IQ modes - they use preset bandwidth values
-	wideIQModes := map[string]bool{
-		"iq48": true, "iq96": true, "iq192": true, "iq384": true,
-	}
-	if wideIQModes[sessionMode] {
+	if mismatchSkipModes[sessionMode] {
 		return
 	}
 
@@ -913,16 +938,32 @@ func (usm *UserSpectrumManager) checkAudioParameterMismatch(ssrc uint32, radiodF
 		}
 		mismatchMutex.Unlock()
 
-		// Automatically retry sending the update command
+		// Automatically retry sending the update command.
+		//
+		// Sent from its own goroutine: UpdateChannel paces commands to a
+		// channel and can sleep up to audioCommandMinGap, and this runs on the
+		// STATUS receive path, where a sleep holds up every other channel's
+		// status and spectrum behind it.  retryPeriod keeps it to one at a time
+		// per channel.
 		if shouldRetry {
-
-			// Send update command with all parameters to ensure they're synchronized
-			// Always send bandwidth edges since that's what we're correcting
-			if err := usm.radiod.UpdateChannel(ssrc, sessionFreq, sessionMode, int(sessionLowEdge), int(sessionHighEdge), true); err != nil {
-				log.Printf("ERROR: Failed to retry audio channel update for SSRC 0x%08x: %v", ssrc, err)
-			}
+			usm.wg.Add(1)
+			go func() {
+				defer usm.wg.Done()
+				// Send update command with all parameters to ensure they're synchronized
+				// Always send bandwidth edges since that's what we're correcting
+				if err := usm.radiod.UpdateChannel(ssrc, sessionFreq, sessionMode, int(sessionLowEdge), int(sessionHighEdge), true); err != nil {
+					log.Printf("ERROR: Failed to retry audio channel update for SSRC 0x%08x: %v", ssrc, err)
+				}
+			}()
 		}
 	}
+}
+
+// mismatchSkipModes are the modes checkAudioParameterMismatch leaves alone: the
+// wide IQ modes take their bandwidth from the preset, so radiod's edges never
+// match the session's.
+var mismatchSkipModes = map[string]bool{
+	"iq48": true, "iq96": true, "iq192": true, "iq384": true,
 }
 
 // calculateBinFrequency determines the center frequency of a spectrum bin

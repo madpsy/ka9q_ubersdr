@@ -320,7 +320,7 @@ func NewRadiodController(statusGroup, dataGroup, ifaceName string, useDNS bool) 
 	rc.frontendTracker.suppressed = rc.terminatedRecently
 
 	// Start STATUS packet listener to receive frontend status
-	if err := rc.frontendTracker.StartStatusListener(statusAddr, iface); err != nil {
+	if err := rc.frontendTracker.StartStatusListener(statusAddr, iface, dataAddr); err != nil {
 		log.Printf("Warning: Failed to start STATUS listener: %v", err)
 		log.Printf("Frontend status (gain, overload counts) will not be available")
 	}

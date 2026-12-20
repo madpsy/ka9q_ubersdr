@@ -1000,3 +1000,56 @@ func TestCWSpotClass(t *testing.T) {
 		}
 	}
 }
+
+// The CW Spots graph offers its map (cw_skimmer_callsign_lookup) once the feed
+// has brought a CW spot placed by QRZ: country-placed and locator-placed spots,
+// and digital ones, do not show that the skimmer looks callsigns up.
+func TestSkimmerFeedQRZPositions(t *testing.T) {
+	var nilClient *SkimmerFeedClient
+	if nilClient.HasQRZPositions() {
+		t.Fatal("nil client has QRZ positions")
+	}
+	c := NewSkimmerFeedClient(SkimmerFeedConfig{}, 0)
+	for _, data := range []string{feedCWCty, feedCWAway, feedJTTY, feedFT8Locator} {
+		c.handleSpot(sseEvent{Event: "spot", Data: data})
+	}
+	if c.HasQRZPositions() {
+		t.Fatal("QRZ positions claimed from spots placed by cty or locator")
+	}
+	c.handleSpot(sseEvent{Event: "spot", Data: feedCWQRZ})
+	if !c.HasQRZPositions() {
+		t.Fatal("a CW spot placed by QRZ did not count")
+	}
+}
+
+func TestCWSpotsHaveQRZPositions(t *testing.T) {
+	saved := globalQRZService
+	t.Cleanup(func() { globalQRZService = saved })
+	globalQRZService = nil
+
+	cw := &CWSkimmerConfig{Enabled: true, CallsignLookupEnabled: true}
+	feedOff := &Config{}
+	feedOn := &Config{SkimmerFeed: SkimmerFeedConfig{Enabled: true}}
+
+	if cwSpotsHaveQRZPositions(feedOff, cw, nil) {
+		t.Error("telnet skimmer without a lookup service")
+	}
+	globalQRZService = &QRZService{}
+	if !cwSpotsHaveQRZPositions(feedOff, cw, nil) {
+		t.Error("telnet skimmer with lookups and the service")
+	}
+
+	// With the feed on, only the feed counts, whatever cwskimmer.yaml says.
+	feed := NewSkimmerFeedClient(SkimmerFeedConfig{}, 0)
+	ah := &AdminHandler{skimmerFeed: feed}
+	if cwSpotsHaveQRZPositions(feedOn, cw, ah) {
+		t.Error("feed on, no QRZ-placed spot yet")
+	}
+	if cwSpotsHaveQRZPositions(feedOn, cw, &AdminHandler{}) || cwSpotsHaveQRZPositions(feedOn, cw, nil) {
+		t.Error("feed on but no feed client")
+	}
+	feed.handleSpot(sseEvent{Event: "spot", Data: feedCWQRZ})
+	if !cwSpotsHaveQRZPositions(feedOn, nil, ah) {
+		t.Error("feed brought a QRZ-placed CW spot")
+	}
+}

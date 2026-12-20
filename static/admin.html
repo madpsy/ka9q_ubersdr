@@ -6687,6 +6687,17 @@ frame.contentWindow.postMessage({ command: 'getState', params: {} }, SDR_ORIGIN)
                         field.appendChild(input);
                     }
 
+                    // The skimmer feed is switched by Save alone (the server applies it live).
+                    if (fullPath === 'skimmer_feed.enabled' || fullPath === 'skimmer_feed.url') {
+                        const hint = document.createElement('small');
+                        hint.textContent = 'Click Save at the bottom - no restart required. Installing the skimmer addon with manage_addons.sh turns the feed on, and removing it turns it off.';
+                        hint.style.display = 'block';
+                        hint.style.marginTop = '5px';
+                        hint.style.color = '#666';
+                        hint.style.fontStyle = 'italic';
+                        field.appendChild(hint);
+                    }
+
                     container.appendChild(field);
                 }
             }

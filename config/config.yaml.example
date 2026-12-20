@@ -1198,6 +1198,9 @@ dxcluster:
 # feed's spots: with decoder.yaml and cwskimmer.yaml present (even disabled)
 # their spots_log_* and metrics_log_* settings apply; without them, spots and
 # metrics are logged as those files' examples have it (spots kept 90 days).
+# Changes apply at once, with no restart. Installing the skimmer addon with
+# manage_addons.sh turns the feed on (at the addon's host and port), and
+# removing it turns the feed off.
 skimmer_feed:
   # Consume the skimmer's feed
   # Default: false

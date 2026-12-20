@@ -227,7 +227,9 @@ func (ah *AdminHandler) buildMonitorHealthItems() []MonitorHealthItem {
 	}
 
 	// ── CW Skimmer ────────────────────────────────────────────────────────────
-	if ah.cwSkimmerConfig != nil && ah.cwSkimmerConfig.Enabled {
+	// (Not while the skimmer feed holds its connection off: the feed's item
+	// below is CW's health then.)
+	if ah.cwSkimmerConfig != nil && ah.cwSkimmerConfig.Enabled && !ah.cwSkimmerClient.FeedOnly() {
 		cw := buildCWSkimmerHealthPayload(ah.cwSkimmerConfig, ah.cwSkimmerClient)
 		healthy, _ := cw["healthy"].(bool)
 		var issues []string
@@ -238,7 +240,7 @@ func (ah *AdminHandler) buildMonitorHealthItems() []MonitorHealthItem {
 	}
 
 	// ── Skimmer feed ──────────────────────────────────────────────────────────
-	if it, ok := skimmerFeedMonitorItem(ah.config.SkimmerFeed.Enabled, ah.skimmerFeed); ok {
+	if it, ok := skimmerFeedMonitorItem(ah.config.SkimmerFeedEnabled(), ah.skimmerFeed); ok {
 		items = append(items, it)
 	}
 

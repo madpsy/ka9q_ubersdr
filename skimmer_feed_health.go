@@ -135,7 +135,7 @@ func skimmerFeedMonitorItem(enabled bool, feed *SkimmerFeedClient) (MonitorHealt
 // unhealthy, as the other /admin/*-health endpoints.
 func (ah *AdminHandler) HandleSkimmerFeedHealth(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	p := buildSkimmerFeedHealthPayload(ah.config.SkimmerFeed.Enabled, ah.skimmerFeed)
+	p := buildSkimmerFeedHealthPayload(ah.config.SkimmerFeedEnabled(), ah.skimmerFeed)
 	if healthy, _ := p["healthy"].(bool); !healthy {
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}

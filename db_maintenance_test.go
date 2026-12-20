@@ -179,11 +179,13 @@ func TestDecoderSpotsRetentionDefault(t *testing.T) {
 			t.Errorf("%s: spots retention %d, want %d", c.name, cfg.Decoder.SpotsLogMaxAgeDays, c.want)
 		}
 	}
-	// Without a decoder.yaml at all nothing is read from disk.
+	// Without a decoder.yaml nothing is read from disk: the stores get
+	// decoder.yaml.example's settings, ready for the skimmer feed, and its
+	// retention with them.
 	cfg := &Config{}
 	prepareDecoderStoreConfig(cfg, t.TempDir(), false)
-	if cfg.Decoder.SpotsLogMaxAgeDays != 0 {
-		t.Errorf("no decoder.yaml and no spots: retention set to %d", cfg.Decoder.SpotsLogMaxAgeDays)
+	if cfg.Decoder.SpotsLogMaxAgeDays != defaultSpotsLogMaxAgeDays {
+		t.Errorf("no decoder.yaml: retention %d, want the example's %d", cfg.Decoder.SpotsLogMaxAgeDays, defaultSpotsLogMaxAgeDays)
 	}
 }
 

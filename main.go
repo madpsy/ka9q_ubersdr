@@ -487,6 +487,7 @@ func main() {
 	if err := config.Validate(); err != nil {
 		log.Fatalf("Invalid configuration: %v", err)
 	}
+	config.InitLiveState()
 
 	// MCP token auth defaults: require_auth on and a generated auth_token,
 	// saved back to config.yaml when they were missing.
@@ -1110,13 +1111,14 @@ func main() {
 	// when Prometheus scraping is disabled.
 	var mqttPublisher *MQTTPublisher
 
-	// Initialize multi-decoder: its own decoders, or, with only the skimmer's
-	// feed, ingest-only (stores and delivery, no bands or reporters).  Its
-	// store settings were prepared with decoder.yaml above.
+	// Initialize multi-decoder: its own decoders, or, with those off,
+	// ingest-only (stores and delivery, no bands or reporters) for the
+	// skimmer feed, which can be switched on at any time (spot_delivery.go).
+	// Its store settings were prepared with decoder.yaml above.
 	var multiDecoder *MultiDecoder
 	if config.Decoder.Enabled {
 		multiDecoder, err = NewMultiDecoder(&config.Decoder, radiod, sessions, prometheusMetrics)
-	} else if config.SkimmerFeed.Enabled {
+	} else {
 		multiDecoder, err = NewMultiDecoderIngestOnly(&config.Decoder, prometheusMetrics)
 	}
 	if err != nil {
@@ -1356,24 +1358,26 @@ func main() {
 		log.Printf("Loaded CW Skimmer configuration from cwskimmer.yaml (enabled: %v)", cwskimmerConfig.Enabled)
 	}
 
-	// The CW spot stores run with the telnet client or the skimmer's feed
-	// (spot_delivery.go): their directories, and defaults when only the feed
-	// is on and there is no cwskimmer.yaml.
-	prepareCWSkimmerStoreConfig(cwskimmerConfig, config.SkimmerFeed.Enabled, *configDir, cwskimmerLoaded)
+	// The CW spot stores, for the telnet client or the skimmer's feed
+	// (spot_delivery.go): their directories, and defaults when there is no
+	// cwskimmer.yaml.
+	prepareCWSkimmerStoreConfig(cwskimmerConfig, *configDir, cwskimmerLoaded)
 
-	// Initialize CW Skimmer client: with its telnet connection, or, with only
-	// the skimmer's feed, without one (stores and delivery only; Start does
-	// not connect when cwskimmer.yaml is disabled).
+	// Initialize CW Skimmer client: with its telnet connection, or, with
+	// cwskimmer.yaml off, without one (stores and delivery only, for the
+	// skimmer feed, which can be switched on at any time; Start does not
+	// connect when cwskimmer.yaml is disabled).
 	var cwSkimmer *CWSkimmerClient
-	if config.CWSpotsEnabled(cwskimmerConfig) {
+	{
 		// Get receiver location from admin config
 		receiverLat := config.Admin.GPS.Lat
 		receiverLon := config.Admin.GPS.Lon
 
 		cwSkimmer = NewCWSkimmerClient(cwskimmerConfig, globalCTY, receiverLat, receiverLon, config.Receiver.MaxFreq())
-		// With the skimmer's feed on, CW spots come from it alone: no telnet
-		// connection, even with cwskimmer.yaml enabled (spot_delivery.go).
-		cwSkimmer.SetFeedOnly(config.SkimmerFeed.Enabled)
+		// With the skimmer's feed on, CW spots come from it alone: the telnet
+		// connection is held off, even with cwskimmer.yaml enabled
+		// (spot_delivery.go).
+		cwSkimmer.SetFeedOnly(config.SkimmerFeedEnabled())
 
 		// Initialize metrics tracker if enabled
 		if cwskimmerConfig.MetricsLogEnabled {
@@ -1421,7 +1425,9 @@ func main() {
 
 		// Initialize PSKReporter if enabled: for the telnet connection's spots
 		// only, never for the skimmer feed's (the skimmer reports its own).
-		if cwSkimmer.TelnetEnabled() && cwskimmerConfig.PSKReporterEnabled {
+		// Made even while the feed holds the telnet connection off, so it is
+		// there when the feed is switched off.
+		if cwskimmerConfig.Enabled && cwskimmerConfig.PSKReporterEnabled {
 			programName := fmt.Sprintf("%s %s", "UberSDR", Version)
 			pskReporter, err := NewPSKReporter(
 				cwskimmerConfig.PSKReporterCallsign,
@@ -2176,8 +2182,9 @@ func main() {
 	// Initialize WSJT-X UDP broadcaster if enabled
 	var wsjtxBroadcaster *WSJTXUDPBroadcaster
 	// The local decoders' and the skimmer feed's decodes alike (decoder.yaml's
-	// wsjtx_udp settings, read even with its decoders off).
-	if config.DigitalSpotsEnabled() && config.Decoder.WSJTXUDPEnabled {
+	// wsjtx_udp settings, read even with its decoders off). Started whatever
+	// the feed's state, which can change without a restart.
+	if config.Decoder.WSJTXUDPEnabled {
 		wsjtxBroadcaster = NewWSJTXUDPBroadcaster(
 			config.Decoder.WSJTXUDPHost,
 			config.Decoder.WSJTXUDPPort,
@@ -2236,11 +2243,11 @@ func main() {
 
 	// The skimmer addon's feed (skimmer_feed in config.yaml): its spots into
 	// the decoder and CW deliveries above, after their handlers are
-	// registered.  Never reported on: the skimmer reports its own.
-	skimmerFeed := startSkimmerFeed(config, cwskimmerConfig, multiDecoder, cwSkimmer)
-	if skimmerFeed != nil {
-		defer skimmerFeed.Stop()
-	}
+	// registered.  Never reported on: the skimmer reports its own.  The
+	// client exists with the feed off too, to be switched on without a
+	// restart (applySkimmerFeed).
+	skimmerFeed := newSkimmerFeed(config, cwskimmerConfig, multiDecoder, cwSkimmer)
+	defer skimmerFeed.Stop()
 
 	// Initialize rate limiter manager
 	rateLimiterManager := NewRateLimiterManager(config.Server.CmdRateLimit)
@@ -5268,11 +5275,13 @@ func buildDescription(config *Config, cwskimmerConfig *CWSkimmerConfig, sessions
 		"cw_skimmer_rbn_spots": cwskimmerConfig.Enabled && cwskimmerConfig.RBNSpots,
 		"cw_skimmer_callsign":  cwskimmerConfig.Callsign,
 		// True only when CW spots are actually being enriched with per-operator
-		// QRZ positions: the skimmer must be running with callsign lookup on,
-		// AND the lookup service must have initialised (it is left nil when
-		// lookup_services is disabled or the credentials are missing).
-		"cw_skimmer_callsign_lookup": cwskimmerConfig.Enabled &&
-			cwskimmerConfig.CallsignLookupEnabled && globalQRZService != nil,
+		// QRZ positions. From a CW Skimmer server: callsign lookup on AND the
+		// lookup service initialised (it is left nil when lookup_services is
+		// disabled or the credentials are missing). From the skimmer's feed,
+		// which takes over CW when on: the feed has brought a CW spot placed
+		// by QRZ, so the skimmer does its own lookups.
+		"cw_skimmer_callsign_lookup": cwSpotsHaveQRZPositions(config,
+			cwskimmerConfig, adminHandler),
 		"chat_enabled":         config.Chat.Enabled,
 		"chat_users":           chatUserCount,
 		"public_iq_modes":      publicIQModes,

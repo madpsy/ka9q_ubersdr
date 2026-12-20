@@ -123,8 +123,9 @@ func (ml *MetricsLogger) WriteMetrics(dm *DigitalDecodeMetrics) error {
 	// Get all active mode/band combinations
 	combinations := dm.GetAllModeBandCombinations()
 
+	// Nothing decoded yet: nothing to write, and nothing to say about it
+	// (an idle ingest-only decoder waiting for the skimmer feed is this).
 	if len(combinations) == 0 {
-		log.Printf("No active mode/band combinations to write metrics for (dm=%p, dm.decodesByModeBand has %d modes)", dm, len(dm.decodesByModeBand))
 		return nil
 	}
 

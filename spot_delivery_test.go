@@ -66,11 +66,12 @@ func TestPrepareDecoderStoreConfig(t *testing.T) {
 		t.Errorf("retention %d, want the default %d", d.SpotsLogMaxAgeDays, defaultSpotsLogMaxAgeDays)
 	}
 
-	// Decoders off and no feed: untouched.
+	// Decoders off and no decoder.yaml, feed on or not (it can be switched
+	// on at any time): decoder.yaml.example's store settings, ready for it.
 	cfg = &Config{}
 	prepareDecoderStoreConfig(cfg, "/etc/ubersdr", false)
-	if cfg.Decoder.SpotsLogEnabled || cfg.Decoder.SpotsLogDataDir != "" || cfg.Decoder.SpotsLogLocatorsOnly != nil {
-		t.Errorf("decoder off, no feed, yet changed: %+v", cfg.Decoder)
+	if !cfg.Decoder.SpotsLogEnabled || cfg.Decoder.SpotsLogDataDir != "/etc/ubersdr/decoder_spots" {
+		t.Errorf("decoder off, feed off: stores not readied: %+v", cfg.Decoder)
 	}
 
 	// Only the feed, no decoder.yaml: decoder.yaml.example's store settings.
@@ -107,23 +108,17 @@ func TestPrepareCWSkimmerStoreConfig(t *testing.T) {
 	// Telnet client on, cwskimmer.yaml read: as main.go resolved them before.
 	cw := &CWSkimmerConfig{Enabled: true, SpotsLogEnabled: true, SpotsLogDataDir: "data/spots", MetricsLogEnabled: true,
 		MetricsLogDataDir: "cwskimmer_metrics", MetricsSummaryDataDir: "/abs/summaries"}
-	prepareCWSkimmerStoreConfig(cw, false, "/etc/ubersdr", true)
+	prepareCWSkimmerStoreConfig(cw, "/etc/ubersdr", true)
 	if cw.SpotsLogDataDir != "/etc/ubersdr/data/spots" || cw.MetricsLogDataDir != "/etc/ubersdr/cwskimmer_metrics" ||
 		cw.MetricsSummaryDataDir != "/abs/summaries" {
 		t.Errorf("paths = %q %q %q", cw.SpotsLogDataDir, cw.MetricsLogDataDir, cw.MetricsSummaryDataDir)
 	}
 
-	// No cwskimmer.yaml and no feed: left as main.go always left it.
+	// No cwskimmer.yaml (the feed can be switched on at any time): the
+	// file's defaults and spots and metrics logged; the telnet client and its
+	// PSK Reporter stay off.
 	cw = &CWSkimmerConfig{}
-	prepareCWSkimmerStoreConfig(cw, false, "/etc/ubersdr", false)
-	if *cw != (CWSkimmerConfig{}) {
-		t.Errorf("no file, no feed, yet changed: %+v", *cw)
-	}
-
-	// No cwskimmer.yaml, feed on: the file's defaults and spots and metrics
-	// logged; the telnet client and its PSK Reporter stay off.
-	cw = &CWSkimmerConfig{}
-	prepareCWSkimmerStoreConfig(cw, true, "/etc/ubersdr", false)
+	prepareCWSkimmerStoreConfig(cw, "/etc/ubersdr", false)
 	if cw.Enabled || cw.PSKReporterEnabled {
 		t.Errorf("telnet or PSK Reporter turned on: %+v", *cw)
 	}
@@ -135,9 +130,9 @@ func TestPrepareCWSkimmerStoreConfig(t *testing.T) {
 		t.Errorf("feed-only paths = %q %q %q", cw.SpotsLogDataDir, cw.MetricsLogDataDir, cw.MetricsSummaryDataDir)
 	}
 
-	// cwskimmer.yaml read but disabled, feed on: the file's settings stand.
+	// cwskimmer.yaml read but disabled: the file's settings stand.
 	cw = &CWSkimmerConfig{SpotsLogEnabled: false, MetricsLogEnabled: true, MetricsLogDataDir: "m", MetricsSummaryDataDir: "s"}
-	prepareCWSkimmerStoreConfig(cw, true, "/etc/ubersdr", true)
+	prepareCWSkimmerStoreConfig(cw, "/etc/ubersdr", true)
 	if cw.SpotsLogEnabled || cw.MetricsLogDataDir != "/etc/ubersdr/m" {
 		t.Errorf("cwskimmer.yaml's settings not kept: %+v", *cw)
 	}
@@ -292,7 +287,7 @@ func TestIngestDecodeNilSafe(t *testing.T) {
 func newIngestCWClient(t *testing.T) *CWSkimmerClient {
 	t.Helper()
 	cfg := &CWSkimmerConfig{}
-	prepareCWSkimmerStoreConfig(cfg, true, t.TempDir(), false)
+	prepareCWSkimmerStoreConfig(cfg, t.TempDir(), false)
 	// PSK Reporter asked for in a file: the feed's spots must never reach it.
 	cfg.PSKReporterEnabled = true
 	c := NewCWSkimmerClient(cfg, nil, 0, 0, 30_000_000)
@@ -499,7 +494,7 @@ func TestSkimmerFeedOverlapWarnings(t *testing.T) {
 	}
 	cfg.Decoder.Enabled = true
 	w := skimmerFeedOverlapWarnings(cfg, &CWSkimmerConfig{Enabled: true, Host: "Skimmer"}, md, cwc)
-	if len(w) != 2 || !strings.Contains(w[0], "decoder.enabled: false") || !strings.Contains(w[1], "connection to Skimmer is not made") {
+	if len(w) != 2 || !strings.Contains(w[0], "decoder.enabled: false") || !strings.Contains(w[1], "connection to Skimmer is held off") {
 		t.Errorf("warnings = %q", w)
 	}
 	cfg.Decoder.Enabled = false
@@ -510,14 +505,17 @@ func TestSkimmerFeedOverlapWarnings(t *testing.T) {
 	}
 }
 
-func TestStartSkimmerFeedOffIsNil(t *testing.T) {
-	if f := startSkimmerFeed(&Config{}, &CWSkimmerConfig{}, nil, nil); f != nil {
-		f.Stop()
-		t.Fatal("started with skimmer_feed off")
+// With skimmer_feed off the client still exists, to be switched on later,
+// but is not running.
+func TestNewSkimmerFeedOffIsStopped(t *testing.T) {
+	f := newSkimmerFeed(&Config{}, &CWSkimmerConfig{}, nil, nil)
+	defer f.Stop()
+	if f == nil || f.Running() {
+		t.Fatal("feed off, yet running (or no client)")
 	}
 }
 
-// main.go's wiring: startSkimmerFeed into an ingest-only decoder and a CW
+// main.go's wiring: newSkimmerFeed into an ingest-only decoder and a CW
 // client with no telnet, repeats of a CW call held back, FST4W as WSPR.
 func TestStartSkimmerFeedDelivers(t *testing.T) {
 	md := newIngestDecoder(t, true)
@@ -552,8 +550,8 @@ func TestStartSkimmerFeedDelivers(t *testing.T) {
 
 	cfg := &Config{}
 	cfg.SkimmerFeed = SkimmerFeedConfig{Enabled: true, URL: srv.URL + "/api/feed"}
-	feed := startSkimmerFeed(cfg, &CWSkimmerConfig{}, md, cwc)
-	if feed == nil {
+	feed := newSkimmerFeed(cfg, &CWSkimmerConfig{}, md, cwc)
+	if !feed.Running() {
 		t.Fatal("not started")
 	}
 	defer feed.Stop()

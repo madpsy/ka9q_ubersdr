@@ -102,10 +102,10 @@ type CWSkimmerClient struct {
 	receiverLon       float64
 	prometheusMetrics *PrometheusMetrics
 	metrics           *CWSkimmerMetrics
-	// feedOnly is set when the skimmer's feed is on: CW spots then come from
-	// the feed alone, and the telnet connection is not made even with
-	// cwskimmer.yaml enabled (see SetFeedOnly).
-	feedOnly bool
+	// feedOnly is set while the skimmer's feed is on: CW spots then come from
+	// the feed alone, and the telnet connection is held off even with
+	// cwskimmer.yaml enabled (see SetFeedOnly).  It changes without a restart.
+	feedOnly atomic.Bool
 }
 
 // NewCWSkimmerClient creates a new CW Skimmer client
@@ -123,13 +123,34 @@ func NewCWSkimmerClient(config *CWSkimmerConfig, ctyDatabase *CTYDatabase, recei
 	}
 }
 
-// SetFeedOnly makes the skimmer's feed this client's only source of spots:
-// Start then makes no telnet connection, whatever cwskimmer.yaml says.  Two
-// sources would spot every station twice, with copies that differ in time
-// (the telnet client stamps its own) and frequency (telnet gives 100 Hz), so
-// nothing downstream could tell them apart.  Call before Start.
+// SetFeedOnly makes the skimmer's feed this client's only source of spots, or
+// stops doing so.  While on, no telnet connection is made, whatever
+// cwskimmer.yaml says: two sources would spot every station twice, with
+// copies that differ in time (the telnet client stamps its own) and frequency
+// (telnet gives 100 Hz), so nothing downstream could tell them apart.  It
+// may be changed while running: on closes a telnet connection that is open,
+// off lets it connect again.
 func (c *CWSkimmerClient) SetFeedOnly(on bool) {
-	c.feedOnly = on
+	if c == nil {
+		return
+	}
+	if c.feedOnly.Swap(on) == on {
+		return
+	}
+	if on {
+		if c.config != nil && c.config.Enabled {
+			log.Println("CW Skimmer: telnet connection paused: CW spots come from the skimmer feed alone")
+		}
+		c.disconnect()
+	} else if c.config != nil && c.config.Enabled {
+		log.Println("CW Skimmer: skimmer feed off, telnet connection resuming")
+	}
+}
+
+// FeedOnly reports whether the skimmer's feed is this client's only source
+// (see SetFeedOnly).  Safe on nil.
+func (c *CWSkimmerClient) FeedOnly() bool {
+	return c != nil && c.feedOnly.Load()
 }
 
 // SetSpotsLogger sets the spots logger for CSV logging
@@ -158,10 +179,6 @@ func (c *CWSkimmerClient) Start() error {
 		log.Println("CW Skimmer: telnet client disabled in configuration")
 		return nil
 	}
-	if c.feedOnly {
-		log.Println("CW Skimmer: telnet client not started: CW spots come from the skimmer feed alone")
-		return nil
-	}
 
 	if c.config.Host == "" {
 		return fmt.Errorf("CW Skimmer host not configured")
@@ -172,6 +189,9 @@ func (c *CWSkimmerClient) Start() error {
 	}
 
 	log.Printf("CW Skimmer: Starting client for %s:%d", c.config.Host, c.config.Port)
+	if c.feedOnly.Load() {
+		log.Println("CW Skimmer: telnet connection paused: CW spots come from the skimmer feed alone")
+	}
 
 	// Start supervisor goroutine that manages worker lifecycle
 	go c.supervisorLoop()
@@ -249,11 +269,21 @@ func (c *CWSkimmerClient) connectionWorker() {
 		}
 	}()
 
+	// Held off while the skimmer feed is on (see SetFeedOnly).
+	if !c.waitWhileFeedOnly() {
+		return
+	}
+
 	log.Println("CW Skimmer: Worker attempting connection...")
 	if err := c.connect(); err != nil {
 		log.Printf("CW Skimmer: Connection failed: %v", err)
 		time.Sleep(5 * time.Second) // Back off before restart
 		return                      // Exit worker, supervisor will restart
+	}
+	// The feed came on while connecting: SetFeedOnly found nothing to close.
+	if c.feedOnly.Load() {
+		c.disconnect()
+		return
 	}
 
 	// Connection succeeded, handle it until disconnect
@@ -261,6 +291,22 @@ func (c *CWSkimmerClient) connectionWorker() {
 	c.handleConnection()
 	log.Println("CW Skimmer: Message handler exited")
 	// Worker exits here, supervisor will restart
+}
+
+// feedOnlyPoll is how often a worker held off by the skimmer feed looks again.
+const feedOnlyPoll = time.Second
+
+// waitWhileFeedOnly returns once the skimmer feed is off, true, or once the
+// client is stopped, false.
+func (c *CWSkimmerClient) waitWhileFeedOnly() bool {
+	for c.feedOnly.Load() {
+		select {
+		case <-c.stopChan:
+			return false
+		case <-time.After(feedOnlyPoll):
+		}
+	}
+	return true
 }
 
 // connect establishes a connection to the CW Skimmer server
@@ -623,7 +669,7 @@ func (c *CWSkimmerClient) IngestSpot(spot CWSkimmerSpot) {
 // does not, it only delivers ingested spots, and has no connection to be
 // healthy or not.
 func (c *CWSkimmerClient) TelnetEnabled() bool {
-	return c != nil && c.config != nil && c.config.Enabled && !c.feedOnly
+	return c != nil && c.config != nil && c.config.Enabled && !c.feedOnly.Load()
 }
 
 // parseCWSpot attempts to parse a CW spot from a line

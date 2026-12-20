@@ -253,12 +253,20 @@ func (ah *AdminHandler) handleAddAddonProxy(w http.ResponseWriter, r *http.Reque
 
 	log.Printf("Admin: added addon proxy %q (enabled=%v, require_admin=%v)", newEntry.Name, newEntry.Enabled, newEntry.RequireAdmin)
 
-	w.WriteHeader(http.StatusCreated)
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	resp := map[string]interface{}{
 		"status":  "success",
 		"message": fmt.Sprintf("Addon proxy %q added and applied immediately.", newEntry.Name),
 		"proxy":   entryToJSON(newEntry),
-	})
+	}
+	// Installing the skimmer addon turns its feed on (addon_skimmer_feed.go).
+	if newEntry.Name == skimmerAddonName {
+		note, warnings := ah.skimmerFeedForAddon(true, newEntry.Host, newEntry.Port)
+		resp["message"] = withSkimmerFeedNote(resp["message"].(string), note, warnings)
+		resp["skimmer_feed"] = ah.config.SkimmerFeedEnabled()
+	}
+
+	w.WriteHeader(http.StatusCreated)
+	json.NewEncoder(w).Encode(resp)
 }
 
 // handleUpdateAddonProxy replaces an existing proxy entry by name.
@@ -407,11 +415,19 @@ func (ah *AdminHandler) handleDeleteAddonProxy(w http.ResponseWriter, r *http.Re
 
 	log.Printf("Admin: deleted addon proxy %q", name)
 
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(map[string]string{
+	resp := map[string]interface{}{
 		"status":  "success",
 		"message": fmt.Sprintf("Addon proxy %q deleted and removed immediately.", name),
-	})
+	}
+	// Removing the skimmer addon turns its feed off (addon_skimmer_feed.go).
+	if name == skimmerAddonName {
+		note, _ := ah.skimmerFeedForAddon(false, "", 0)
+		resp["message"] = withSkimmerFeedNote(resp["message"].(string), note, nil)
+		resp["skimmer_feed"] = ah.config.SkimmerFeedEnabled()
+	}
+
+	w.WriteHeader(http.StatusOK)
+	json.NewEncoder(w).Encode(resp)
 }
 
 // EnabledAddonEntries returns a snapshot of the currently-enabled addon proxy

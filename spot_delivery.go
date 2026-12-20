@@ -7,18 +7,23 @@ package main
 // Those used to exist only with their own source enabled: decoder.yaml's
 // decoders, cwskimmer.yaml's telnet connection.  The skimmer's feed
 // (skimmer_feed in config.yaml) is a third source, meant for receivers with
-// both of those off, so delivery runs whenever any source of its kind does:
+// both of those off, so a receiver has spots of a kind whenever any source of
+// that kind is on:
 //
-//	digital: decoder.enabled  or skimmer_feed.enabled
-//	CW:      cwskimmer.enabled or skimmer_feed.enabled
+//	digital: decoder.enabled  or the skimmer feed on
+//	CW:      cwskimmer.enabled or the skimmer feed on
 //
-// The feed takes over CW entirely: with it on, cwskimmer.yaml's telnet
-// connection is not made (CWSkimmerClient.SetFeedOnly), as it would spot
+// The feed is switched on and off without a restart (applySkimmerFeed: the
+// config page, and adding or deleting the skimmer addon), so what it delivers
+// into always exists: with its decoders off the MultiDecoder runs ingest-only
+// (no bands, no reporters), and with cwskimmer.yaml off the CWSkimmerClient
+// has no telnet connection.  Their store settings come from decoder.yaml and
+// cwskimmer.yaml when present (enabled or not), else from the defaults those
+// files ship with.  Idle, they hold no spots and write nothing.
+//
+// The feed takes over CW entirely: while it is on, cwskimmer.yaml's telnet
+// connection is held off (CWSkimmerClient.SetFeedOnly), as it would spot
 // every station a second time.
-// With only the feed, the MultiDecoder runs ingest-only (no bands, no
-// reporters) and the CWSkimmerClient has no telnet connection; their store
-// settings come from decoder.yaml and cwskimmer.yaml when present (enabled
-// or not), else from the defaults those files ship with.
 
 import (
 	"log"
@@ -32,13 +37,25 @@ import (
 // DigitalSpotsEnabled reports whether this receiver has digital spots: from
 // its own decoders, or the skimmer's feed.
 func (c *Config) DigitalSpotsEnabled() bool {
-	return c.Decoder.Enabled || c.SkimmerFeed.Enabled
+	return c.Decoder.Enabled || c.SkimmerFeedEnabled()
 }
 
 // CWSpotsEnabled reports whether this receiver has CW spots: from a CW
 // Skimmer server (cwskimmer.yaml), or the skimmer's feed.
 func (c *Config) CWSpotsEnabled(cw *CWSkimmerConfig) bool {
-	return (cw != nil && cw.Enabled) || c.SkimmerFeed.Enabled
+	return (cw != nil && cw.Enabled) || c.SkimmerFeedEnabled()
+}
+
+// cwSpotsHaveQRZPositions reports whether CW spots carry operators' own QRZ
+// positions (/api/description's cw_skimmer_callsign_lookup). With the feed on,
+// CW comes from it alone, so only the feed counts: it has delivered a CW spot
+// placed by QRZ. Otherwise the CW Skimmer client looks callsigns up when
+// cwskimmer.yaml says so and the lookup service started.
+func cwSpotsHaveQRZPositions(c *Config, cw *CWSkimmerConfig, ah *AdminHandler) bool {
+	if c.SkimmerFeedEnabled() {
+		return ah != nil && ah.skimmerFeed.HasQRZPositions()
+	}
+	return cw != nil && cw.Enabled && cw.CallsignLookupEnabled && globalQRZService != nil
 }
 
 // resolveConfigPath makes a relative path relative to the config directory,
@@ -53,24 +70,21 @@ func resolveConfigPath(configDir, path, def string) string {
 	return path
 }
 
-// prepareDecoderStoreConfig readies the decoder's store settings when digital
-// spots are delivered: its directories made relative to the config directory
-// and spots_log_locators_only defaulted to true.  decoderYAMLLoaded says
-// whether decoder.yaml was read; without one and with only the feed, the
-// stores get decoder.yaml.example's settings (spots and metrics logged,
-// spots kept 90 days), since otherwise the feed's spots would go nowhere.
+// prepareDecoderStoreConfig readies the decoder's store settings: its
+// directories made relative to the config directory and
+// spots_log_locators_only defaulted to true.  decoderYAMLLoaded says whether
+// decoder.yaml was read; without one, the stores get decoder.yaml.example's
+// settings (spots and metrics logged, spots kept 90 days), as the skimmer
+// feed may deliver into them at any time and its spots would otherwise go
+// nowhere.
 func prepareDecoderStoreConfig(cfg *Config, configDir string, decoderYAMLLoaded bool) {
 	// A decoder.yaml without spots_log_max_age_days left it at 0, which the
 	// retention loop reads as "keep forever", so the spots table grew without
 	// bound on any install whose decoder.yaml predates the key. Only a 0 that
-	// is actually written in the file means forever. Before the return below:
-	// spots already stored should still age out with the decoder switched off.
+	// is actually written in the file means forever.
 	if decoderYAMLLoaded && cfg.Decoder.SpotsLogMaxAgeDays == 0 &&
 		!yamlSetsKey(filepath.Join(configDir, "decoder.yaml"), "decoder", "spots_log_max_age_days") {
 		cfg.Decoder.SpotsLogMaxAgeDays = defaultSpotsLogMaxAgeDays
-	}
-	if !cfg.DigitalSpotsEnabled() {
-		return
 	}
 	d := &cfg.Decoder
 	if !d.Enabled && !decoderYAMLLoaded {
@@ -100,19 +114,16 @@ func prepareDecoderStoreConfig(cfg *Config, configDir string, decoderYAMLLoaded 
 	}
 }
 
-// prepareCWSkimmerStoreConfig readies the CW store settings when CW spots are
-// delivered: directories made relative to the config directory.  loaded says
-// whether cwskimmer.yaml was read; without one and with the feed on, the
-// stores get cwskimmer.yaml.example's settings (spots and metrics logged) and
-// the file's defaults.  Without the feed a missing file is left as it was.
-func prepareCWSkimmerStoreConfig(cw *CWSkimmerConfig, feedEnabled bool, configDir string, loaded bool) {
-	if !loaded && feedEnabled {
+// prepareCWSkimmerStoreConfig readies the CW store settings: directories made
+// relative to the config directory.  loaded says whether cwskimmer.yaml was
+// read; without one, the stores get cwskimmer.yaml.example's settings (spots
+// and metrics logged) and the file's defaults, as the skimmer feed may
+// deliver into them at any time.
+func prepareCWSkimmerStoreConfig(cw *CWSkimmerConfig, configDir string, loaded bool) {
+	if !loaded {
 		applyCWSkimmerDefaults(cw)
 		cw.SpotsLogEnabled = true
 		cw.MetricsLogEnabled = true
-	}
-	if !cw.Enabled && !feedEnabled {
-		return
 	}
 	if cw.SpotsLogEnabled {
 		cw.SpotsLogDataDir = resolveConfigPath(configDir, cw.SpotsLogDataDir, "decoder_spots")
@@ -128,7 +139,7 @@ func prepareCWSkimmerStoreConfig(cw *CWSkimmerConfig, feedEnabled bool, configDi
 // spotted twice, and reported as the skimmer reports its own; the CW telnet
 // client is set aside, which its owner should know.
 func skimmerFeedOverlapWarnings(cfg *Config, cw *CWSkimmerConfig, md *MultiDecoder, cwc *CWSkimmerClient) []string {
-	if !cfg.SkimmerFeed.Enabled {
+	if !cfg.SkimmerFeedEnabled() {
 		return nil
 	}
 	var w []string
@@ -139,8 +150,8 @@ func skimmerFeedOverlapWarnings(cfg *Config, cw *CWSkimmerConfig, md *MultiDecod
 	}
 	if cw != nil && cw.Enabled {
 		w = append(w, "cwskimmer.yaml's CW Skimmer client is enabled, but with the skimmer feed on CW spots come "+
-			"from the feed alone: the telnet connection to "+cw.Host+" is not made, and its spots are not "+
-			"reported to PSK Reporter. Set enabled: false in cwskimmer.yaml to silence this.")
+			"from the feed alone: the telnet connection to "+cw.Host+" is held off, and no spots are "+
+			"reported to PSK Reporter from it. Set enabled: false in cwskimmer.yaml to silence this.")
 	}
 	if md == nil {
 		w = append(w, "no decoder spot delivery could be made: the skimmer feed's digital spots will be dropped")
@@ -151,22 +162,103 @@ func skimmerFeedOverlapWarnings(cfg *Config, cw *CWSkimmerConfig, md *MultiDecod
 	return w
 }
 
-// startSkimmerFeed starts reading the skimmer's feed when skimmer_feed is
-// enabled, its digital spots into md and its CW-family spots into cwc (each
-// may be nil: those spots are then dropped), never to a reporter.  It returns
-// nil when the feed is off; the caller stops what it returns.
-func startSkimmerFeed(cfg *Config, cw *CWSkimmerConfig, md *MultiDecoder, cwc *CWSkimmerClient) *SkimmerFeedClient {
-	if !cfg.SkimmerFeed.Enabled {
-		return nil
-	}
-	for _, w := range skimmerFeedOverlapWarnings(cfg, cw, md, cwc) {
-		log.Printf("Warning: Skimmer feed: %s", w)
-	}
+// newSkimmerFeed makes the skimmer feed's client, its digital spots into md
+// and its CW-family spots into cwc (each may be nil: those spots are then
+// dropped), never to a reporter, and starts it when the feed is on.  The
+// client exists either way, so the feed can be switched on later without a
+// restart (applySkimmerFeed); the caller stops it at shutdown.
+func newSkimmerFeed(cfg *Config, cw *CWSkimmerConfig, md *MultiDecoder, cwc *CWSkimmerClient) *SkimmerFeedClient {
 	feed := NewSkimmerFeedClient(cfg.SkimmerFeed, cfg.Receiver.MaxFreq())
 	feed.OnDigitalSpot(md.IngestDecode) // nil-safe
 	feed.OnCWSpot(cwc.IngestSpot)       // nil-safe
-	feed.Start()
+	if cfg.SkimmerFeedEnabled() {
+		for _, w := range skimmerFeedOverlapWarnings(cfg, cw, md, cwc) {
+			log.Printf("Warning: Skimmer feed: %s", w)
+		}
+		feed.Start()
+	}
 	return feed
+}
+
+// skimmerFeedSettings are the skimmer_feed values applySkimmerFeed takes:
+// nil leaves a value as it is.
+type skimmerFeedSettings struct {
+	Enabled *bool
+	URL     *string
+}
+
+// skimmerFeedSettingsFrom reads the skimmer_feed section of a config map (as
+// parsed from config.yaml or a config save).  A section that is missing, or
+// keys that are, leave those values as they are.
+func skimmerFeedSettingsFrom(configMap map[string]interface{}) skimmerFeedSettings {
+	var s skimmerFeedSettings
+	sec, ok := configMap["skimmer_feed"].(map[string]interface{})
+	if !ok {
+		return s
+	}
+	if v, ok := sec["enabled"].(bool); ok {
+		s.Enabled = &v
+	}
+	if v, ok := sec["url"].(string); ok {
+		s.URL = &v
+	}
+	return s
+}
+
+// applySkimmerFeed switches the skimmer feed on or off and points it at a URL,
+// without a restart: the live state everything reads (DigitalSpotsEnabled,
+// CWSpotsEnabled, /api/description, MQTT, the monitors), the CW telnet
+// client held off or let go, and the feed's client started, stopped or
+// reconnected.  config.yaml is the caller's to write.  It reports whether
+// anything changed, and the overlap warnings when the feed is now on.
+func applySkimmerFeed(cfg *Config, cw *CWSkimmerConfig, feed *SkimmerFeedClient, md *MultiDecoder, cwc *CWSkimmerClient, s skimmerFeedSettings) (bool, []string) {
+	enabled := cfg.SkimmerFeedEnabled()
+	if s.Enabled != nil {
+		enabled = *s.Enabled
+	}
+	feedURL := cfg.SkimmerFeed.URL
+	if feed != nil {
+		feedURL = feed.URL()
+	}
+	if s.URL != nil {
+		feedURL = *s.URL
+		if feedURL == "" {
+			feedURL = skimmerFeedDefaultURL
+		}
+	}
+
+	changed := enabled != cfg.SkimmerFeedEnabled()
+	// The live state first, then the CW handover: the telnet client is held
+	// off before the feed's first CW spot can arrive, and let go only once
+	// the feed has stopped.
+	if enabled {
+		cfg.setSkimmerFeedEnabled(true)
+		cwc.SetFeedOnly(true)
+	}
+	if feed != nil && feed.Reconfigure(enabled, feedURL) {
+		changed = true
+	}
+	if !enabled {
+		cfg.setSkimmerFeedEnabled(false)
+		cwc.SetFeedOnly(false)
+	}
+	if !changed {
+		return false, nil
+	}
+
+	state := "off"
+	if enabled {
+		state = "on, consuming " + feedURL
+	}
+	log.Printf("Skimmer feed: switched %s (no restart)", state)
+	var warnings []string
+	if enabled {
+		warnings = skimmerFeedOverlapWarnings(cfg, cw, md, cwc)
+		for _, w := range warnings {
+			log.Printf("Warning: Skimmer feed: %s", w)
+		}
+	}
+	return true, warnings
 }
 
 // defaultSpotsLogMaxAgeDays is decoder.yaml's documented default for

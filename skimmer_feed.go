@@ -196,10 +196,16 @@ type SkimmerFeedClient struct {
 	onDigital func(DecodeInfo)
 	onHealth  func(SkimmerFeedHealth)
 
+	// lifeMu orders Start, Stop and Reconfigure; cancel and done belong to
+	// the running connection loop, nil while stopped.
+	lifeMu sync.Mutex
 	cancel context.CancelFunc
 	done   chan struct{}
 
 	connected atomic.Bool
+	// qrzPositions: a CW spot placed by QRZ has come through, so the skimmer
+	// has callsign lookups and its CW spots carry operators' own positions.
+	qrzPositions atomic.Bool
 
 	mu            sync.Mutex
 	lastID        string
@@ -257,34 +263,119 @@ func (c *SkimmerFeedClient) OnCWSpot(fn func(CWSkimmerSpot)) { c.onCW = fn }
 // OnDigitalSpot registers the handler for FT8/FT4/FT2, WSPR/FST4W and JS8 spots.
 func (c *SkimmerFeedClient) OnDigitalSpot(fn func(DecodeInfo)) { c.onDigital = fn }
 
+// HasQRZPositions reports whether a CW spot placed by QRZ has come through
+// since start-up: the skimmer then looks callsigns up, so its CW spots carry
+// operators' own positions rather than their country's middle.  Safe on nil.
+func (c *SkimmerFeedClient) HasQRZPositions() bool {
+	return c != nil && c.qrzPositions.Load()
+}
+
 // OnHealth registers the handler for the skimmer's health messages.
 func (c *SkimmerFeedClient) OnHealth(fn func(SkimmerFeedHealth)) { c.onHealth = fn }
 
 // Start connects in the background and keeps reconnecting until Stop.
-// Handlers must be registered before Start; they run on the client's
-// goroutine, one message at a time, in the feed's order.
+// Handlers must be registered before the first Start; they run on the
+// client's goroutine, one message at a time, in the feed's order.  Starting a
+// running client does nothing; a stopped one starts again, resuming after the
+// last spot it took.
 func (c *SkimmerFeedClient) Start() {
+	c.lifeMu.Lock()
+	defer c.lifeMu.Unlock()
+	c.startLocked()
+}
+
+func (c *SkimmerFeedClient) startLocked() {
+	if c.cancel != nil {
+		return
+	}
 	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
 	c.cancel = cancel
-	c.done = make(chan struct{})
+	c.done = done
 	c.mu.Lock()
 	c.startedAt = time.Now()
 	c.changedAt = c.startedAt
+	c.lastError = ""
+	c.stalled = false
+	feedURL := c.url
 	c.mu.Unlock()
-	log.Printf("Skimmer feed: consuming %s", c.url)
+	log.Printf("Skimmer feed: consuming %s", feedURL)
 	go func() {
-		defer close(c.done)
+		defer close(done)
 		c.run(ctx)
 	}()
 }
 
-// Stop disconnects and waits for the client's goroutine to finish.
+// Stop disconnects and waits for the client's goroutine to finish.  Stopping
+// a stopped client does nothing.
 func (c *SkimmerFeedClient) Stop() {
+	c.lifeMu.Lock()
+	defer c.lifeMu.Unlock()
+	c.stopLocked()
+}
+
+func (c *SkimmerFeedClient) stopLocked() {
 	if c.cancel == nil {
 		return
 	}
 	c.cancel()
 	<-c.done
+	c.cancel = nil
+	c.done = nil
+	log.Printf("Skimmer feed: stopped")
+}
+
+// Running reports whether the client is consuming the feed (started and not
+// stopped), connected or not.  Safe on nil.
+func (c *SkimmerFeedClient) Running() bool {
+	if c == nil {
+		return false
+	}
+	c.lifeMu.Lock()
+	defer c.lifeMu.Unlock()
+	return c.cancel != nil
+}
+
+// URL is the feed's URL.
+func (c *SkimmerFeedClient) URL() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.url
+}
+
+// Reconfigure starts or stops the client and points it at feedURL (empty for
+// the default), all without a restart.  A new URL is another feed, so the
+// client forgets where it was in the old one, and reconnects if it was
+// running.  Reports whether anything changed.
+func (c *SkimmerFeedClient) Reconfigure(enabled bool, feedURL string) bool {
+	if feedURL == "" {
+		feedURL = skimmerFeedDefaultURL
+	}
+	c.lifeMu.Lock()
+	defer c.lifeMu.Unlock()
+	c.mu.Lock()
+	newURL := feedURL != c.url
+	c.mu.Unlock()
+	running := c.cancel != nil
+	if !newURL && running == enabled {
+		return false
+	}
+	if newURL {
+		c.stopLocked()
+		c.mu.Lock()
+		c.url = feedURL
+		c.lastID = ""
+		c.health = nil
+		c.healthAt = time.Time{}
+		c.mu.Unlock()
+		c.qrzPositions.Store(false)
+	}
+	if enabled {
+		c.startLocked()
+	} else {
+		c.stopLocked()
+	}
+	return true
 }
 
 // Status returns a snapshot of the client's state.
@@ -617,6 +708,9 @@ func (c *SkimmerFeedClient) handleSpot(ev sseEvent) {
 			return
 		}
 		spot := skimmerFeedCWSpot(&s)
+		if s.LocSource == "qrz" {
+			c.qrzPositions.Store(true)
+		}
 		c.count(s.Family)
 		if c.onCW != nil {
 			c.onCW(spot)

@@ -147,9 +147,12 @@ func TestHandleSkimmerFeedHealth(t *testing.T) {
 // warnings come and go too often to notify on), and no decoder probe for a
 // decoder that only delivers the feed's spots.
 func TestSkimmerFeedNotificationProbe(t *testing.T) {
+	feedOn := &Config{}
+	feedOn.SkimmerFeed.Enabled = true
+	feedOn.InitLiveState()
 	probesFor := func(md *MultiDecoder, feed *SkimmerFeedClient) map[string]systemHealthProbe {
 		out := map[string]systemHealthProbe{}
-		for _, p := range BuildSystemHealthProbes(nil, nil, md, nil, feed, nil, nil, nil, nil, nil, nil, &Config{}, nil, nil) {
+		for _, p := range BuildSystemHealthProbes(nil, nil, md, nil, feed, nil, nil, nil, nil, nil, nil, feedOn, nil, nil) {
 			out[p.component] = p
 		}
 		return out
@@ -165,6 +168,12 @@ func TestSkimmerFeedNotificationProbe(t *testing.T) {
 	if ok, issues := down.probe(); ok || len(issues) == 0 {
 		t.Errorf("down probed healthy (%v)", issues)
 	}
+	// Switched off (live, no restart): healthy, so nothing is notified.
+	feedOn.setSkimmerFeedEnabled(false)
+	if ok, issues := down.probe(); !ok {
+		t.Errorf("feed switched off, yet unhealthy (%v)", issues)
+	}
+	feedOn.setSkimmerFeedEnabled(true)
 
 	ingest := &MultiDecoder{ingestOnly: true}
 	if _, ok := probesFor(ingest, nil)["decoder"]; ok {

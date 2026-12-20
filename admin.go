@@ -380,7 +380,9 @@ type AdminHandler struct {
 	notifManager        *NotificationManager       // for shutdown notifications
 	gpsdoMonitor        *GPSDOMonitor              // nil if GPSDO not enabled; used by /admin/monitor-health
 	dbManager           *DBManager                 // SQLite database (closed before os.Exit in restartServer)
-	skimmerFeed         *SkimmerFeedClient         // nil unless skimmer_feed is enabled; its health for the Monitor tab
+	skimmerFeed         *SkimmerFeedClient         // the skimmer feed's client, on or off; switched live by applySkimmerFeedLive
+	skimmerFeedMu       sync.Mutex                 // one skimmer feed switch (config save, addon add/delete) at a time
+	configWriteMu       sync.Mutex                 // one read-modify-write of config.yaml (patchConfigFile) at a time
 }
 
 // SetNotifManager wires the notification manager so restartServer() can publish
@@ -1238,6 +1240,9 @@ func (ah *AdminHandler) handlePutConfig(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	applyMCPAuthFromYAML(yamlData)
+	if !restart {
+		ah.applyLiveFromYAML(yamlData)
+	}
 
 	// Trigger multicast-relay restart by creating restart trigger file
 	// This ensures the multicast-relay picks up any changes to radiod multicast groups
@@ -1375,62 +1380,11 @@ func (ah *AdminHandler) handlePatchConfig(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// Read current config
-	data, err := os.ReadFile(ah.configFile)
+	yamlData, code, err := ah.patchConfigFile(updates)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("Failed to read config file: %v", err), http.StatusInternalServerError)
+		http.Error(w, err.Error(), code)
 		return
 	}
-
-	var configMap map[string]interface{}
-	if err := yaml.Unmarshal(data, &configMap); err != nil {
-		http.Error(w, fmt.Sprintf("Failed to parse config: %v", err), http.StatusInternalServerError)
-		return
-	}
-
-	// Apply updates using dot notation (e.g., "server.listen" -> configMap["server"]["listen"])
-	for key, value := range updates {
-		if err := ah.setNestedValue(configMap, key, value); err != nil {
-			http.Error(w, fmt.Sprintf("Failed to update %s: %v", key, err), http.StatusBadRequest)
-			return
-		}
-	}
-
-	// Check only the callsigns this patch touches, so an unrelated patch is
-	// not refused because of a value already on disk.
-	if v, ok := updates["admin.callsign"].(string); ok {
-		if err := validateConfigCallsign("Callsign", v, false); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-	}
-	if v, ok := updates["dxcluster.callsign"].(string); ok && strings.TrimSpace(v) != "" {
-		if err := validateConfigCallsign("DX cluster callsign", v, true); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-	}
-
-	if err := prepareMCPAuthForSave(configMap, currentMCPToken()); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-
-	// Same coerce-and-validate gate as the full PUT.
-	yamlData, repairs, err := marshalMainConfigYAML(configMap)
-	if err != nil {
-		http.Error(w, fmt.Sprintf("Invalid configuration value: %v", err), http.StatusBadRequest)
-		return
-	}
-	for _, r := range repairs {
-		log.Printf("Config patch: corrected type of %s", r)
-	}
-
-	if err := writeConfigAtomic(ah.configFile, yamlData); err != nil {
-		http.Error(w, fmt.Sprintf("Failed to write config file: %v", err), http.StatusInternalServerError)
-		return
-	}
-	applyMCPAuthFromYAML(yamlData)
 
 	w.WriteHeader(http.StatusOK)
 
@@ -1444,14 +1398,129 @@ func (ah *AdminHandler) handlePatchConfig(w http.ResponseWriter, r *http.Request
 		}); err != nil {
 			log.Printf("Error encoding config patch response: %v", err)
 		}
-	} else {
-		if err := json.NewEncoder(w).Encode(map[string]string{
-			"status":  "success",
-			"message": "Configuration updated. Restart server to apply changes.",
-		}); err != nil {
-			log.Printf("Error encoding config patch response: %v", err)
+		return
+	}
+
+	ah.applyLiveFromYAML(yamlData)
+	msg := "Configuration updated. Restart server to apply changes."
+	if allLiveConfigKeys(updates) {
+		msg = "Configuration updated and applied (no restart needed)."
+	}
+	if err := json.NewEncoder(w).Encode(map[string]string{
+		"status":  "success",
+		"message": msg,
+	}); err != nil {
+		log.Printf("Error encoding config patch response: %v", err)
+	}
+}
+
+// patchConfigFile applies dotted-key updates (e.g. "server.listen") to
+// config.yaml: read, set, the same coerce-and-validate gate as a full save,
+// then an atomic write. It returns what was written, or an error with the
+// HTTP status it calls for. Nothing is applied to the running server here.
+func (ah *AdminHandler) patchConfigFile(updates map[string]interface{}) ([]byte, int, error) {
+	ah.configWriteMu.Lock()
+	defer ah.configWriteMu.Unlock()
+
+	data, err := os.ReadFile(ah.configFile)
+	if err != nil {
+		return nil, http.StatusInternalServerError, fmt.Errorf("Failed to read config file: %v", err)
+	}
+
+	var configMap map[string]interface{}
+	if err := yaml.Unmarshal(data, &configMap); err != nil {
+		return nil, http.StatusInternalServerError, fmt.Errorf("Failed to parse config: %v", err)
+	}
+	if configMap == nil {
+		configMap = map[string]interface{}{}
+	}
+
+	// Apply updates using dot notation (e.g., "server.listen" -> configMap["server"]["listen"])
+	for key, value := range updates {
+		if err := ah.setNestedValue(configMap, key, value); err != nil {
+			return nil, http.StatusBadRequest, fmt.Errorf("Failed to update %s: %v", key, err)
 		}
 	}
+
+	// Check only the callsigns this patch touches, so an unrelated patch is
+	// not refused because of a value already on disk.
+	if v, ok := updates["admin.callsign"].(string); ok {
+		if err := validateConfigCallsign("Callsign", v, false); err != nil {
+			return nil, http.StatusBadRequest, err
+		}
+	}
+	if v, ok := updates["dxcluster.callsign"].(string); ok && strings.TrimSpace(v) != "" {
+		if err := validateConfigCallsign("DX cluster callsign", v, true); err != nil {
+			return nil, http.StatusBadRequest, err
+		}
+	}
+
+	if err := prepareMCPAuthForSave(configMap, currentMCPToken()); err != nil {
+		return nil, http.StatusBadRequest, err
+	}
+
+	// Same coerce-and-validate gate as the full PUT.
+	yamlData, repairs, err := marshalMainConfigYAML(configMap)
+	if err != nil {
+		return nil, http.StatusBadRequest, fmt.Errorf("Invalid configuration value: %v", err)
+	}
+	for _, r := range repairs {
+		log.Printf("Config patch: corrected type of %s", r)
+	}
+
+	if err := writeConfigAtomic(ah.configFile, yamlData); err != nil {
+		return nil, http.StatusInternalServerError, fmt.Errorf("Failed to write config file: %v", err)
+	}
+	applyMCPAuthFromYAML(yamlData)
+	return yamlData, http.StatusOK, nil
+}
+
+// liveConfigSections are the config.yaml sections a save applies to the
+// running server at once, with no restart (applyLiveFromYAML).
+var liveConfigSections = []string{"skimmer_feed"}
+
+// allLiveConfigKeys reports whether every dotted key of a patch is in a
+// section applied live, so the patch needs no restart.
+func allLiveConfigKeys(updates map[string]interface{}) bool {
+	if len(updates) == 0 {
+		return false
+	}
+	for key := range updates {
+		live := false
+		for _, sec := range liveConfigSections {
+			if key == sec || strings.HasPrefix(key, sec+".") {
+				live = true
+				break
+			}
+		}
+		if !live {
+			return false
+		}
+	}
+	return true
+}
+
+// applyLiveFromYAML applies to the running server the settings that need no
+// restart, from config.yaml as just written: the skimmer feed. Read back from
+// what was written, so the values are the coerced ones.
+func (ah *AdminHandler) applyLiveFromYAML(yamlData []byte) {
+	var configMap map[string]interface{}
+	if err := yaml.Unmarshal(yamlData, &configMap); err != nil {
+		log.Printf("Config: could not apply live settings: %v", err)
+		return
+	}
+	ah.applySkimmerFeedLive(skimmerFeedSettingsFrom(configMap))
+}
+
+// applySkimmerFeedLive switches the skimmer feed as config.yaml now says (see
+// applySkimmerFeed), one switch at a time.
+func (ah *AdminHandler) applySkimmerFeedLive(s skimmerFeedSettings) (bool, []string) {
+	if ah.config == nil {
+		return false, nil
+	}
+	ah.skimmerFeedMu.Lock()
+	defer ah.skimmerFeedMu.Unlock()
+	return applySkimmerFeed(ah.config, ah.cwSkimmerConfig, ah.skimmerFeed, ah.multiDecoder, ah.cwSkimmerClient, s)
 }
 
 // setNestedValue sets a value in a nested map using dot notation
@@ -5602,6 +5671,16 @@ func buildCWSkimmerHealthPayload(cwSkimmerConfig *CWSkimmerConfig, cwSkimmerClie
 
 	if cwSkimmerClient == nil {
 		status["issues"] = []string{"CW Skimmer client not initialized"}
+		return status
+	}
+
+	// Held off while the skimmer feed is on: CW spots come from the feed,
+	// whose own health covers them. Not a fault.
+	if cwSkimmerClient.FeedOnly() {
+		status["healthy"] = true
+		status["paused"] = true
+		status["connected"] = false
+		status["note"] = "Telnet connection paused: CW spots come from the skimmer feed"
 		return status
 	}
 

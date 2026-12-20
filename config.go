@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -62,6 +63,39 @@ type Config struct {
 	Bands              []Band                    `yaml:"bands"`
 	Extensions         []string                  `yaml:"extensions"`
 	DefaultExtension   string                    `yaml:"default_extension,omitempty"`
+
+	// skimmerFeedOn is whether the skimmer feed is on now. It starts as
+	// skimmer_feed.enabled and changes without a restart (applySkimmerFeed);
+	// nil until InitLiveState, when SkimmerFeed.Enabled is used as it is.
+	skimmerFeedOn *atomic.Bool
+}
+
+// InitLiveState readies the settings that change without a restart. Called
+// once, after the config is loaded and before anything reads it.
+func (c *Config) InitLiveState() {
+	c.skimmerFeedOn = &atomic.Bool{}
+	c.skimmerFeedOn.Store(c.SkimmerFeed.Enabled)
+}
+
+// SkimmerFeedEnabled reports whether the skimmer feed is on now: the live
+// value, which follows skimmer_feed.enabled as it is changed while running.
+func (c *Config) SkimmerFeedEnabled() bool {
+	if c == nil {
+		return false
+	}
+	if c.skimmerFeedOn != nil {
+		return c.skimmerFeedOn.Load()
+	}
+	return c.SkimmerFeed.Enabled
+}
+
+// setSkimmerFeedEnabled records the feed's live state (see applySkimmerFeed).
+func (c *Config) setSkimmerFeedEnabled(on bool) {
+	if c.skimmerFeedOn == nil {
+		c.SkimmerFeed.Enabled = on
+		return
+	}
+	c.skimmerFeedOn.Store(on)
 }
 
 // MonitorDisplayConfig contains settings for the optional Pimoroni Unicorn LED

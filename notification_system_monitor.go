@@ -374,10 +374,14 @@ func BuildSystemHealthProbes(
 	// The skimmer feed: unhealthy only when critical (down, stalled, or the
 	// skimmer itself in error).  Its warnings come and go with a minute's
 	// upload failures, too often to notify on; the Monitor tab shows them.
+	// Switched off (it can be, without a restart), it is healthy.
 	if skimmerFeed != nil {
 		probes = append(probes, systemHealthProbe{
 			component: "skimmer_feed",
 			probe: func() (bool, []string) {
+				if !config.SkimmerFeedEnabled() {
+					return true, nil
+				}
 				p := buildSkimmerFeedHealthPayload(true, skimmerFeed)
 				issues, _ := p["issues"].([]string)
 				return p["status"] != "critical", issues
@@ -386,11 +390,15 @@ func BuildSystemHealthProbes(
 	}
 
 	// Only a telnet connection has a health to probe; a client delivering the
-	// skimmer feed's spots alone has none.
-	if cwSkimmer.TelnetEnabled() {
+	// skimmer feed's spots alone has none, and nor does one the feed is
+	// holding off for now (it can be switched without a restart).
+	if cwSkimmer != nil && cwSkimmer.config != nil && cwSkimmer.config.Enabled {
 		probes = append(probes, systemHealthProbe{
 			component: "cw_skimmer",
 			probe: func() (bool, []string) {
+				if !cwSkimmer.TelnetEnabled() {
+					return true, nil
+				}
 				connected := cwSkimmer.IsConnected()
 				if !connected {
 					return false, []string{"Not connected to CW Skimmer server"}

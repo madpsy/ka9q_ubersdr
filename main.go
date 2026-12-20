@@ -3486,6 +3486,7 @@ func main() {
 	http.HandleFunc("/admin/session-activity/events", adminHandler.AuthMiddleware(adminHandler.HandleSessionActivityEvents))
 	http.HandleFunc("/admin/chat/logs", adminHandler.AuthMiddleware(adminHandler.HandleChatLogs))
 	http.HandleFunc("/admin/chat/delete", adminHandler.AuthMiddleware(adminHandler.HandleChatDelete))
+	http.HandleFunc("/admin/chat/purge", adminHandler.AuthMiddleware(adminHandler.HandleChatPurge))
 	http.HandleFunc("/admin/chat/moderation", adminHandler.AuthMiddleware(chatModAdmin.HandleModeration))
 	http.HandleFunc("/admin/chat/moderation/test", adminHandler.AuthMiddleware(chatModAdmin.HandleModerationTest))
 	http.HandleFunc("/admin/chat/bans", adminHandler.AuthMiddleware(chatModAdmin.HandleBans))

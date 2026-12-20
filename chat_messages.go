@@ -16,8 +16,9 @@ const chatSeedDays = 7
 const pendingChatDeleteTTL = time.Minute
 
 type pendingChatDelete struct {
-	by string
-	at time.Time
+	by    string
+	at    time.Time
+	purge bool // remove the row for good rather than mark it deleted
 }
 
 // nextMessageID hands out the next chat message id.
@@ -180,6 +181,12 @@ func (cm *ChatManager) applyPendingDelete(id int64) {
 	}
 	cm.pendingDeletesMu.Unlock()
 	if ok && cm.chatLogger != nil {
+		if p.purge {
+			if err := cm.chatLogger.PurgeIDs([]int64{id}); err != nil {
+				log.Printf("Chat: failed to purge message %d: %v", id, err)
+			}
+			return
+		}
 		if _, err := cm.chatLogger.MarkDeleted([]int64{id}, p.by, p.at); err != nil {
 			log.Printf("Chat: failed to mark message %d deleted: %v", id, err)
 		}
@@ -249,4 +256,41 @@ func (cm *ChatManager) DeleteMessagesForSession(sessionID, by string) []int64 {
 		return nil
 	}
 	return cm.DeleteMessages(func(m ChatMessage) bool { return m.SessionID == sessionID }, by)
+}
+
+// PurgeFromLive starts a history purge: it takes the messages sent at or
+// after since (zero = all) out of the replay buffer, tells chat clients to
+// remove them and returns the highest id the purge covers. The caller then
+// removes the stored rows with chatPurgeMessages(db, since, maxID); messages
+// sent after this call keep their higher ids and are left alone. Rows whose
+// insert hasn't landed yet are removed when it does.
+func (cm *ChatManager) PurgeFromLive(since time.Time, by string) (maxID int64, removed []int64) {
+	maxID = cm.lastID.Load()
+	removed = cm.removeFromBuffer(func(m ChatMessage) bool {
+		return m.ID <= maxID && (since.IsZero() || !m.Timestamp.Before(since))
+	})
+	if len(removed) == 0 {
+		return maxID, nil
+	}
+	sort.Slice(removed, func(i, j int) bool { return removed[i] < removed[j] })
+
+	if cm.chatLogger != nil {
+		at := cm.now().UTC()
+		cm.pendingDeletesMu.Lock()
+		for id, p := range cm.pendingDeletes {
+			if at.Sub(p.at) > pendingChatDeleteTTL {
+				delete(cm.pendingDeletes, id)
+			}
+		}
+		for _, id := range removed {
+			cm.pendingDeletes[id] = pendingChatDelete{by: by, at: at, purge: true}
+		}
+		cm.pendingDeletesMu.Unlock()
+	}
+
+	cm.wsHandler.broadcast(map[string]interface{}{
+		"type": "chat_messages_deleted",
+		"data": map[string]interface{}{"ids": removed},
+	})
+	return maxID, removed
 }

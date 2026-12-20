@@ -345,3 +345,101 @@ func TestChatModAdminBanUnknownAddress(t *testing.T) {
 		t.Fatalf("banned %v", e.cm.ChatBans())
 	}
 }
+
+func chatRowCount(t *testing.T, e *chatTestEnv) int {
+	t.Helper()
+	var n int
+	if err := e.db.ReadDB().QueryRow(`SELECT COUNT(*) FROM chat_messages`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestChatPurgePeriod(t *testing.T) {
+	e, clk, _ := newChatModAdminEnv(t)
+	e.joinConn(t, "s1", "G4ABC", "10.0.0.1")
+	trySay(e, clk, "s1", "old")
+	clk.Add(3 * time.Hour)
+	trySay(e, clk, "s1", "recent one")
+	trySay(e, clk, "s1", "recent two")
+	ah := sdrBanAdmin(e, e.ban)
+
+	code, out, _ := call(t, ah.HandleChatPurge, "POST", "/admin/chat/purge", `{"period":"1h","dry_run":true}`)
+	if code != 200 || out["count"] != 2.0 {
+		t.Fatalf("dry run = %d %v", code, out)
+	}
+	if n := chatRowCount(t, e); n != 3 {
+		t.Fatalf("dry run deleted rows: %d left", n)
+	}
+
+	code, out, _ = call(t, ah.HandleChatPurge, "POST", "/admin/chat/purge", `{"period":"1h"}`)
+	if code != 200 || out["deleted"] != 2.0 {
+		t.Fatalf("purge 1h = %d %v", code, out)
+	}
+	if n := chatRowCount(t, e); n != 1 {
+		t.Fatalf("rows left = %d, want 1", n)
+	}
+	if got := bufferIDs(e.cm); len(got) != 1 || got[0] != 1 {
+		t.Fatalf("buffer = %v, want [1]", got)
+	}
+	del := e.out.ofType("chat_messages_deleted")
+	if len(del) != 1 || fmt.Sprint(broadcastIDs(del[0])) != "[2 3]" {
+		t.Fatalf("broadcast = %v", del)
+	}
+
+	code, out, _ = call(t, ah.HandleChatPurge, "POST", "/admin/chat/purge", `{"period":"all"}`)
+	if code != 200 || out["deleted"] != 1.0 {
+		t.Fatalf("purge all = %d %v", code, out)
+	}
+	if n := chatRowCount(t, e); n != 0 || len(bufferIDs(e.cm)) != 0 {
+		t.Fatalf("after all: rows %d, buffer %v", n, bufferIDs(e.cm))
+	}
+
+	// Ids carry on after a purge.
+	trySay(e, clk, "s1", "after")
+	if got := bufferIDs(e.cm); len(got) != 1 || got[0] != 4 {
+		t.Fatalf("id after purge = %v, want [4]", got)
+	}
+}
+
+func TestChatPurgePendingInsert(t *testing.T) {
+	e, clk, _ := newChatModAdminEnv(t)
+	e.joinConn(t, "s1", "G4ABC", "10.0.0.1")
+	trySay(e, clk, "s1", "stored")
+	_, live := e.cm.PurgeFromLive(time.Time{}, "admin")
+	if len(live) != 1 {
+		t.Fatalf("live = %v", live)
+	}
+	// A row that lands after the purge (as an async insert would) goes too.
+	if err := e.cm.chatLogger.LogMessageFull(99, clk.Now(), "10.0.0.1", "G4ABC", "late", "", "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	e.cm.pendingDeletesMu.Lock()
+	e.cm.pendingDeletes[99] = pendingChatDelete{by: "admin", at: clk.Now(), purge: true}
+	e.cm.pendingDeletesMu.Unlock()
+	e.cm.applyPendingDelete(99)
+	var n int
+	e.db.ReadDB().QueryRow(`SELECT COUNT(*) FROM chat_messages WHERE id = 99`).Scan(&n)
+	if n != 0 {
+		t.Fatal("pending purge left the late row")
+	}
+}
+
+func TestChatPurgeChatOffAndBadInput(t *testing.T) {
+	e, clk, _ := newChatModAdminEnv(t)
+	e.joinConn(t, "s1", "G4ABC", "10.0.0.1")
+	trySay(e, clk, "s1", "one")
+	trySay(e, clk, "s1", "two")
+	ah := &AdminHandler{dbManager: e.db} // chat switched off
+
+	if code, _, _ := call(t, ah.HandleChatPurge, "POST", "/admin/chat/purge", `{"period":"week"}`); code != 400 {
+		t.Fatalf("bad period = %d", code)
+	}
+	if code, _, _ := call(t, ah.HandleChatPurge, "GET", "/admin/chat/purge", ""); code != 405 {
+		t.Fatalf("GET = %d", code)
+	}
+	code, out, _ := call(t, ah.HandleChatPurge, "POST", "/admin/chat/purge", `{"period":"all"}`)
+	if code != 200 || out["deleted"] != 2.0 || chatRowCount(t, e) != 0 {
+		t.Fatalf("purge with chat off = %d %v", code, out)
+	}
+}

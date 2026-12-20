@@ -159,6 +159,70 @@ func chatMarkDeleted(db *sql.DB, ids []int64, by string, at time.Time) ([]int64,
 	return changed, nil
 }
 
+// chatPurgeWhere builds the WHERE clause shared by chatPurgeMessages and
+// chatCountPurge: rows at or after since (zero = any time) with an id of at
+// most maxID (<= 0 = any id).
+func chatPurgeWhere(since time.Time, maxID int64) (string, []interface{}) {
+	where := ` WHERE 1 = 1`
+	var args []interface{}
+	if !since.IsZero() {
+		where += ` AND ts >= ?`
+		args = append(args, since.Unix())
+	}
+	if maxID > 0 {
+		where += ` AND id <= ?`
+		args = append(args, maxID)
+	}
+	return where, args
+}
+
+// chatPurgeMessages permanently removes stored chat messages (every status,
+// deleted or not) at or after since (zero = all of them) with an id of at most
+// maxID (<= 0 = no limit). Returns how many rows went.
+func chatPurgeMessages(db *sql.DB, since time.Time, maxID int64) (int64, error) {
+	where, args := chatPurgeWhere(since, maxID)
+	res, err := db.Exec(`DELETE FROM chat_messages`+where, args...)
+	if err != nil {
+		return 0, fmt.Errorf("[DB] chat_messages purge: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
+}
+
+// chatCountPurge counts the rows chatPurgeMessages would remove.
+func chatCountPurge(db *sql.DB, since time.Time, maxID int64) (int64, error) {
+	where, args := chatPurgeWhere(since, maxID)
+	var n int64
+	if err := db.QueryRow(`SELECT COUNT(*) FROM chat_messages`+where, args...).Scan(&n); err != nil {
+		return 0, fmt.Errorf("[DB] chat_messages purge count: %w", err)
+	}
+	return n, nil
+}
+
+// PurgeIDs permanently removes the given rows.
+func (cl *ChatLogger) PurgeIDs(ids []int64) error {
+	if !cl.enabled || cl.db == nil || len(ids) == 0 {
+		return nil
+	}
+	const chunk = 500
+	for start := 0; start < len(ids); start += chunk {
+		end := start + chunk
+		if end > len(ids) {
+			end = len(ids)
+		}
+		part := ids[start:end]
+		args := make([]interface{}, len(part))
+		for i, id := range part {
+			args[i] = id
+		}
+		if _, err := cl.db.Exec(`DELETE FROM chat_messages WHERE id IN (?`+
+			strings.Repeat(",?", len(part)-1)+`)`, args...); err != nil {
+			return fmt.Errorf("[DB] chat_messages purge ids: %w", err)
+		}
+	}
+	return nil
+}
+
 // FindMessageIDs returns ids of not-yet-deleted rows newer than since whose
 // source IP matches ipMatch (when non-nil) and whose username equals username
 // case-insensitively (when non-empty).

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -259,6 +260,127 @@ func (ah *AdminHandler) HandleChatDelete(w http.ResponseWriter, r *http.Request)
 	}); err != nil {
 		log.Printf("Error encoding chat delete response: %v", err)
 	}
+}
+
+// chatPurgePeriods are the periods "Delete chat history" offers, by request
+// value. "all" is handled on its own.
+var chatPurgePeriods = map[string]time.Duration{
+	"1h":  time.Hour,
+	"24h": 24 * time.Hour,
+	"7d":  7 * 24 * time.Hour,
+	"30d": 30 * 24 * time.Hour,
+}
+
+// chatPurgeLabels names each period in the reply.
+var chatPurgeLabels = map[string]string{
+	"1h":  "from the last hour",
+	"24h": "from the last 24 hours",
+	"7d":  "from the last 7 days",
+	"30d": "from the last 30 days",
+	"all": "",
+}
+
+// HandleChatPurge permanently deletes chat history for a period: the stored
+// messages (whatever their status) and, when chat is on, the same messages in
+// the live chat window. The moderation history is kept.
+//
+// POST /admin/chat/purge {period:"1h"|"24h"|"7d"|"30d"|"all", dry_run?:bool}
+// -> {status:"success", deleted:int, message} (dry run: {status, count})
+func (ah *AdminHandler) HandleChatPurge(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		Period string `json:"period"`
+		DryRun bool   `json:"dry_run"`
+	}
+	if !chatDecodeBody(w, r, &req) {
+		return
+	}
+	label, ok := chatPurgeLabels[req.Period]
+	if !ok {
+		http.Error(w, "Choose a period: 1h, 24h, 7d, 30d or all", http.StatusBadRequest)
+		return
+	}
+
+	cm := ah.chatManagerOrNil()
+	now := time.Now()
+	if cm != nil {
+		now = cm.now()
+	}
+	var since time.Time // zero = all
+	if d, ok := chatPurgePeriods[req.Period]; ok {
+		since = now.Add(-d)
+	}
+
+	var db *sql.DB
+	if ah.dbManager != nil {
+		db = ah.dbManager.DB()
+	}
+	if db == nil && cm == nil {
+		http.Error(w, "Chat logs are not available (database not configured)", http.StatusServiceUnavailable)
+		return
+	}
+
+	if req.DryRun {
+		var n int64
+		if db != nil {
+			var err error
+			if n, err = chatCountPurge(ah.dbManager.ReadDB(), since, 0); err != nil {
+				log.Printf("Chat: purge count failed: %v", err)
+				http.Error(w, "Could not count the messages", http.StatusInternalServerError)
+				return
+			}
+		} else {
+			for _, m := range cm.GetBufferedMessages() {
+				if m.ID > 0 && (since.IsZero() || !m.Timestamp.Before(since)) {
+					n++
+				}
+			}
+		}
+		chatWriteJSON(w, http.StatusOK, map[string]interface{}{"status": "success", "count": n})
+		return
+	}
+
+	const by = "admin"
+	var maxID int64
+	var live []int64
+	if cm != nil {
+		maxID, live = cm.PurgeFromLive(since, by)
+	}
+	n := int64(len(live))
+	if db != nil {
+		stored, err := chatPurgeMessages(db, since, maxID)
+		if err != nil {
+			log.Printf("Chat: purge failed: %v", err)
+			http.Error(w, "Could not delete the chat history", http.StatusInternalServerError)
+			return
+		}
+		if stored > n {
+			n = stored
+		}
+	}
+	what := "all chat history"
+	if label != "" {
+		what = "chat history " + label
+	}
+	log.Printf("Chat: %s deleted by %s (%d message(s))", what, by, n)
+
+	var msg string
+	switch n {
+	case 0:
+		msg = "No messages to delete for that period"
+	case 1:
+		msg = "Deleted 1 message"
+	default:
+		msg = fmt.Sprintf("Deleted %d messages", n)
+	}
+	chatWriteJSON(w, http.StatusOK, map[string]interface{}{
+		"status":  "success",
+		"deleted": n,
+		"message": msg,
+	})
 }
 
 // chatAdminBodyLimit caps the request body of the moderation endpoints.

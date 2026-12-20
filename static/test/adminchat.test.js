@@ -212,6 +212,23 @@ t('logsQuery maps Show to show= (omitted for All)', () => {
     assert.strictEqual(H.logsQuery({ show: 'visible' }), 'show=visible');
 });
 
+t('purgeConfirmText names the period, the count and All', () => {
+    const day = H.purgeConfirmText('24h', 12);
+    assert.ok(day.includes('12 chat message(s) from the last 24 hours'), day);
+    assert.ok(day.includes('cannot be undone'), day);
+    const all = H.purgeConfirmText('all', 3);
+    assert.ok(all.includes('ALL 3 chat message(s)'), all);
+    assert.deepStrictEqual(Object.keys(H.PURGE_PERIODS), ['1h', '24h', '7d', '30d', 'all']);
+});
+
+t('Delete history periods match the page', () => {
+    const html = fs.readFileSync(path.join(STATIC, 'admin.html'), 'utf8');
+    const sel = html.match(/<select id="chatPurgePeriod"[\s\S]*?<\/select>/);
+    assert.ok(sel, 'chatPurgePeriod select missing');
+    const vals = [...sel[0].matchAll(/value="([^"]+)"/g)].map((m) => m[1]);
+    assert.deepStrictEqual(vals, Object.keys(H.PURGE_PERIODS));
+});
+
 t('sortLogs by time and name', () => {
     const logs = [{ timestamp: '2026-01-01T00:00:02Z', username: 'b' }, { timestamp: '2026-01-01T00:00:01Z', username: 'A' }];
     assert.deepStrictEqual(H.sortLogs(logs, 'timestamp', 'desc').map((l) => l.username), ['b', 'A']);

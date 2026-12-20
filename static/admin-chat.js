@@ -360,6 +360,24 @@
         return (logs || []).filter((l) => l.id && rowActions(l).del).map((l) => l.id);
     }
 
+    // "Delete chat history": what each period is called in the confirmation.
+    const PURGE_PERIODS = {
+        '1h': 'from the last hour',
+        '24h': 'from the last 24 hours',
+        '7d': 'from the last 7 days',
+        '30d': 'from the last 30 days',
+        all: '',
+    };
+
+    function purgeConfirmText(period, count) {
+        const when = PURGE_PERIODS[period];
+        const n = Number(count) || 0;
+        const what = period === 'all'
+            ? `ALL ${n} chat message(s), the whole history`
+            : `${n} chat message(s) ${when}`;
+        return `Permanently delete ${what}?\n\nThey are removed from the logs and from chat for everyone, including removed and blocked messages. This cannot be undone.`;
+    }
+
     function sortLogs(logs, column, dir) {
         const key = (l) => {
             switch (column) {
@@ -382,6 +400,7 @@
         checkWord, checkDomain, addItems, describeAdd, settingsToForm, formToSettings, formsEqual,
         rowActions, statusTag, renderMessageCell, deletedNote, statusLabel, csvField, csvRow, buildCsv,
         actionName, durationLabel, describeTest, parseTarget, logsQuery, deletableIds, sortLogs,
+        PURGE_PERIODS, purgeConfirmText,
     };
 
     if (typeof module !== 'undefined' && module.exports) module.exports = helpers;
@@ -635,6 +654,28 @@
         if (!ids.length) return;
         if (!confirm(`Delete all ${ids.length} message(s) shown?\n\nThey will disappear from chat for everyone.`)) return;
         postDelete({ ids }, `${ids.length} message(s) deleted`);
+    }
+
+    async function purgeHistory() {
+        const sel = $('chatPurgePeriod');
+        const period = sel ? sel.value : '';
+        if (!(period in PURGE_PERIODS)) return;
+        const btn = $('chatPurgeBtn');
+        if (btn) btn.disabled = true;
+        try {
+            const c = await api('/admin/chat/purge', { method: 'POST', json: { period, dry_run: true } });
+            const n = Number(c.count) || 0;
+            if (!n) { showAlert('No chat messages to delete for that period', 'info'); return; }
+            if (!confirm(purgeConfirmText(period, n))) return;
+            if (period === 'all' && !confirm('Are you sure? Every chat message ever stored will be gone.')) return;
+            const r = await api('/admin/chat/purge', { method: 'POST', json: { period } });
+            showAlert(esc(r.message || 'Chat history deleted'), 'success');
+            loadChatLogs(true);
+        } catch (e) {
+            showAlert('Could not delete chat history: ' + esc(e.message), 'error');
+        } finally {
+            if (btn) btn.disabled = false;
+        }
     }
 
     function clearChatFilters() {
@@ -1136,6 +1177,7 @@
         if ($('chatEndDate')) $('chatEndDate').value = today;
         if ($('chatLogsList')) $('chatLogsList').addEventListener('click', onLogsClick);
         if ($('chatDeleteAllShown')) $('chatDeleteAllShown').addEventListener('click', deleteAllShown);
+        if ($('chatPurgeBtn')) $('chatPurgeBtn').addEventListener('click', purgeHistory);
         if ($('chatShowFilter')) $('chatShowFilter').addEventListener('change', () => loadChatLogs());
         setupModerationUi();
     }

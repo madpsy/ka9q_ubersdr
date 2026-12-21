@@ -90,6 +90,14 @@ func ssbBand(rng *rand.Rand, band string, start uint64, bins int, floorAt func(i
 func flatFloor(int) float64 { return -115 }
 
 // scan runs the detector over a buffer whose frames end at now.
+// detectorParams are the defaults without the minimum SNR, which the caches
+// apply to the best of a station's looks: what one scan finds.
+func detectorParams() DetectionParams {
+	p := DefaultDetectionParams()
+	p.MinSNR = 0
+	return p
+}
+
 func scan(buf *FFTBuffer, params DetectionParams) []VoiceActivity {
 	return detectVoiceActivityMultiFrame(buf, params, 5*time.Second)
 }
@@ -121,7 +129,7 @@ func TestVoiceDialFrequency(t *testing.T) {
 			rng := rand.New(rand.NewSource(int64(100 + i)))
 			buf := ssbBand(rng, c.band, c.start, c.bins, flatFloor,
 				[]ssbSignal{{dial: c.dial, lsb: c.lsb, levelDB: 25, lowCut: c.lowCut}}, time.Now().Add(time.Hour))
-			got := scan(buf, DefaultDetectionParams())
+			got := scan(buf, detectorParams())
 			if len(got) != 1 {
 				t.Fatalf("%d activities, want 1: %+v", len(got), got)
 			}
@@ -150,16 +158,14 @@ func TestSSBModeFor(t *testing.T) {
 func TestSmartRoundTo500Hz(t *testing.T) {
 	for in, want := range map[uint64]uint64{
 		14200000: 14200000,
-		14200250: 14200000,
-		14199750: 14200000,
-		14200260: 14200300,
-		14200349: 14200300,
-		14200350: 14200500,
+		14200280: 14200000,
+		14199720: 14200000,
+		14200281: 14200500,
+		14200300: 14200500,
 		14200500: 14200500,
-		14200650: 14200500,
-		14200660: 14200700,
-		14200749: 14200700,
-		14200750: 14201000,
+		14200719: 14200500,
+		14200720: 14201000,
+		3721250:  3721000,
 		3721400:  3721500,
 		3721600:  3721500,
 		3721800:  3722000,
@@ -235,7 +241,7 @@ func TestVoiceFindsWeakStation(t *testing.T) {
 	buf := ssbBand(rng, "80m", 3500000, 2500, flatFloor, []ssbSignal{
 		{dial: 3765000, lsb: true, levelDB: 8, lowCut: 150},
 	}, time.Now().Add(time.Hour))
-	got := scan(buf, DefaultDetectionParams())
+	got := scan(buf, detectorParams())
 	if len(got) != 1 || absDiffUint64(got[0].EstimatedDialFreq, 3765000) > 200 || got[0].Mode != "LSB" {
 		t.Fatalf("activities %+v, want the weak station on 3765 kHz LSB", got)
 	}
@@ -250,7 +256,7 @@ func TestVoiceSidebandFromTilt(t *testing.T) {
 		{dial: 14230000, lsb: true, levelDB: 25, lowCut: 150},
 		{dial: 14260000, lsb: false, levelDB: 25, lowCut: 150},
 	}, time.Now().Add(time.Hour))
-	got := scan(buf, DefaultDetectionParams())
+	got := scan(buf, detectorParams())
 	if len(got) != 2 || got[0].Mode != "LSB" || got[1].Mode != "USB" ||
 		got[0].EstimatedDialFreq != 14230000 || got[1].EstimatedDialFreq != 14260000 {
 		t.Fatalf("activities %+v, want 14230 LSB and 14260 USB", got)
@@ -276,7 +282,7 @@ func TestVoiceAMStation(t *testing.T) {
 			smp.Data[k+d] = float32(10 * math.Log10(math.Pow(10, float64(smp.Data[k+d])/10)+math.Pow(10, lvl/10)))
 		}
 	}
-	got := scan(buf, DefaultDetectionParams())
+	got := scan(buf, detectorParams())
 	if len(got) != 1 || got[0].Mode != "AM" || got[0].EstimatedDialFreq != carrier {
 		t.Fatalf("activities %+v, want one AM station on %d", got, carrier)
 	}
@@ -306,7 +312,7 @@ func TestVoiceAMStationFading(t *testing.T) {
 			add(smp.Data, k+d, flatFloor(k)+20+fade+g-8*math.Abs(float64(d))/12)
 		}
 	}
-	got := scan(buf, DefaultDetectionParams())
+	got := scan(buf, detectorParams())
 	if len(got) != 1 || got[0].Mode != "AM" || got[0].EstimatedDialFreq != carrier {
 		t.Fatalf("activities %+v, want one AM station on %d", got, carrier)
 	}
@@ -328,7 +334,7 @@ func TestVoiceRejectsDataModes(t *testing.T) {
 			smp.Data[b] += 15 + float32(rng.NormFloat64()*0.5)
 		}
 	}
-	if got := scan(buf, DefaultDetectionParams()); len(got) != 0 {
+	if got := scan(buf, detectorParams()); len(got) != 0 {
 		t.Fatalf("data signals reported as voice: %+v", got)
 	}
 }
@@ -345,7 +351,7 @@ func TestVoiceOnSlopedBand(t *testing.T) {
 		{dial: 3560000, lsb: true, levelDB: 20, lowCut: 150},
 		{dial: 3940000, lsb: true, levelDB: 20, lowCut: 150},
 	}, time.Now().Add(time.Hour))
-	got := scan(buf, DefaultDetectionParams())
+	got := scan(buf, detectorParams())
 	sort.Slice(got, func(i, j int) bool { return got[i].EstimatedDialFreq < got[j].EstimatedDialFreq })
 	if len(got) != 2 || got[0].EstimatedDialFreq != 3560000 || got[1].EstimatedDialFreq != 3940000 {
 		t.Fatalf("activities %+v, want the stations on 3560 and 3940 kHz", got)
@@ -360,7 +366,7 @@ func TestVoiceSurvivesPauseInNewestFrame(t *testing.T) {
 	buf := ssbBand(rng, "40m", 7000000, 1000, flatFloor, []ssbSignal{
 		{dial: 7150000, lsb: true, levelDB: 25, lowCut: 150, present: func(f int) bool { return f < 35 }},
 	}, time.Now().Add(time.Hour))
-	got := scan(buf, DefaultDetectionParams())
+	got := scan(buf, detectorParams())
 	if len(got) != 1 || got[0].EstimatedDialFreq != 7150000 {
 		t.Fatalf("activities %+v, want the station on 7150 kHz", got)
 	}
@@ -379,7 +385,7 @@ func TestVoiceIgnoresSteadyCarrier(t *testing.T) {
 			s.Data[1000+b] += 12 // flat hump
 		}
 	}
-	got := scan(buf, DefaultDetectionParams())
+	got := scan(buf, detectorParams())
 	if len(got) != 1 || got[0].EstimatedDialFreq != 14250000 {
 		t.Fatalf("activities %+v, want just the station on 14250 kHz", got)
 	}
@@ -417,12 +423,12 @@ func TestVoiceMinSNR(t *testing.T) {
 func TestVoiceDetectionIsDeterministic(t *testing.T) {
 	rng := rand.New(rand.NewSource(13))
 	buf := voiceBuffer(rng, 1750, time.Now().Add(time.Hour))
-	first := scan(buf, DefaultDetectionParams())
+	first := scan(buf, detectorParams())
 	if len(first) == 0 {
 		t.Fatal("nothing detected; the comparison proves nothing")
 	}
 	for i := 0; i < 20; i++ {
-		if again := scan(buf, DefaultDetectionParams()); !reflect.DeepEqual(again, first) {
+		if again := scan(buf, detectorParams()); !reflect.DeepEqual(again, first) {
 			t.Fatalf("run %d differs:\n got %+v\nwant %+v", i, again, first)
 		}
 	}
@@ -430,8 +436,7 @@ func TestVoiceDetectionIsDeterministic(t *testing.T) {
 
 // TestVoiceCacheOneEntryPerStation: a station whose estimate moves between
 // scans stays one entry, reported at the median of its recent estimates, with
-// its newest measurements but its best recent confidence; a station 3 kHz
-// away is a second entry.
+// its best recent confidence and SNR; a station 3 kHz away is a second entry.
 func TestVoiceCacheOneEntryPerStation(t *testing.T) {
 	vac := &VoiceActivityCache{cache: make(map[string]map[uint64]*CachedVoiceActivity)}
 	act := func(dial uint64, conf, snr float32) VoiceActivity {
@@ -443,7 +448,7 @@ func TestVoiceCacheOneEntryPerStation(t *testing.T) {
 	t0 := time.Now()
 	for i, dial := range []uint64{3722000, 3722000, 3723000, 3722000, 3721500, 3722000} {
 		conf := 0.95 - float32(i)*0.05 // 0.95 then 0.90 ... 0.70
-		got = vac.mergeWithCacheAt("80m", []VoiceActivity{act(dial, conf, float32(10+i)), act(3725500, 0.8, 20)},
+		got = vac.mergeWithCacheAt("80m", []VoiceActivity{act(dial, conf, float32(15-i)), act(3725500, 0.8, 20)},
 			t0.Add(time.Duration(i)*5*time.Second))
 	}
 	if len(got) != 2 {
@@ -455,8 +460,8 @@ func TestVoiceCacheOneEntryPerStation(t *testing.T) {
 	if math.Abs(float64(got[0].Confidence)-0.90) > 1e-6 {
 		t.Fatalf("confidence %.2f, want 0.90, the best of the last five scans", got[0].Confidence)
 	}
-	if got[0].SNR != 15 {
-		t.Fatalf("SNR %.1f, want the newest scan's 15", got[0].SNR)
+	if got[0].SNR != 14 {
+		t.Fatalf("SNR %.1f, want 14, the best of the last five scans", got[0].SNR)
 	}
 }
 
@@ -472,23 +477,23 @@ func TestVoiceCacheServesEachCallersThresholds(t *testing.T) {
 		return VoiceActivity{EstimatedDialFreq: dial, Mode: "USB", Confidence: conf, SNR: 15}
 	}
 
-	// Two scans with a strong station on 14205 and a weak one on 14230, then
+	// Five scans with a strong station on 14205 and a weak one on 14230, then
 	// two in which the 14205 station is weak and estimated 1 kHz higher; five
 	// seconds apart.
 	t0 := time.Now()
 	at := func(i int) time.Time { return t0.Add(time.Duration(i) * 5 * time.Second) }
-	for i := 0; i < 2; i++ {
+	for i := 0; i < 5; i++ {
 		cacheVoiceActivityAt(band, []VoiceActivity{act(14205000, 0.9), act(14230000, 0.5)}, defaults, at(i))
 	}
-	for i := 2; i < 4; i++ {
+	for i := 5; i < 7; i++ {
 		cacheVoiceActivityAt(band, []VoiceActivity{act(14206000, 0.4)}, defaults, at(i))
 	}
 
-	got := filterActivitiesByThresholds(cacheVoiceActivityAt(band, nil, defaults, at(4)), defaults)
+	got := filterActivitiesByThresholds(cacheVoiceActivityAt(band, nil, defaults, at(7)), defaults)
 	if len(got) != 1 || got[0].EstimatedDialFreq != 14205000 {
 		t.Fatalf("on the defaults: %+v, want just the station on 14205 kHz, unmoved", got)
 	}
-	got = filterActivitiesByThresholds(cacheVoiceActivityAt(band, nil, loose, at(4)), loose)
+	got = filterActivitiesByThresholds(cacheVoiceActivityAt(band, nil, loose, at(7)), loose)
 	if len(got) != 2 || got[0].EstimatedDialFreq > 14206000 || got[1].EstimatedDialFreq != 14230000 {
 		t.Fatalf("at min_confidence 0.3: %+v, want both stations", got)
 	}
@@ -524,20 +529,43 @@ func TestVoiceCustomDetectionKeepsOutOfSharedCache(t *testing.T) {
 	}
 }
 
-// TestVoiceCacheConfirmsFromSeparateAudio: an entry is confirmed only by a
-// detection voiceConfirmAfter or more after its first -- a scan of much the
-// same frames a moment later does not count -- and a band is scanned at most
-// once a voiceScanInterval, the callers in between reading the caches.
+// TestVoiceCacheConfirmsFromSeparateAudio: an entry is confirmed only once
+// heard in voiceConfirmLooks separate looks over voiceConfirmSpan -- scans of
+// much the same frames a moment apart count once -- and its best look reached
+// the cache's minimum SNR; it is then held for voiceHoldAfter without a
+// detection. A band is scanned at most once a voiceScanInterval, the callers
+// in between reading the caches.
 func TestVoiceCacheConfirmsFromSeparateAudio(t *testing.T) {
-	vac := &VoiceActivityCache{cache: make(map[string]map[uint64]*CachedVoiceActivity)}
-	act := []VoiceActivity{{EstimatedDialFreq: 7150000, Mode: "LSB", Confidence: 0.9, SNR: 15}}
-	t0 := time.Now()
-	vac.mergeWithCacheAt("40m", act, t0)
-	if got := vac.mergeWithCacheAt("40m", act, t0.Add(time.Second)); len(got) != 0 {
-		t.Fatalf("confirmed one second after the first detection: %+v", got)
+	vac := &VoiceActivityCache{cache: make(map[string]map[uint64]*CachedVoiceActivity), minSNR: 12}
+	act := func(dial uint64, snr float32) []VoiceActivity {
+		return []VoiceActivity{{EstimatedDialFreq: dial, StartFreq: dial - 2700, EndFreq: dial - 300, Mode: "LSB", Confidence: 0.9, SNR: snr}}
 	}
-	if got := vac.mergeWithCacheAt("40m", act, t0.Add(voiceConfirmAfter)); len(got) != 1 {
-		t.Fatalf("not confirmed %v after the first detection", voiceConfirmAfter)
+	t0 := time.Now()
+	var got []VoiceActivity
+	// Scanned every second: the looks are 4 s apart, so the fifth is 16 s in,
+	// and the span reaches voiceConfirmSpan at 20 s.
+	for i := 0; i < 20; i++ {
+		if got = vac.mergeWithCacheAt("40m", act(7150000, 15), t0.Add(time.Duration(i)*time.Second)); len(got) != 0 {
+			t.Fatalf("confirmed %d s after the first detection: %+v", i, got)
+		}
+	}
+	if got = vac.mergeWithCacheAt("40m", act(7150000, 15), t0.Add(voiceConfirmSpan)); len(got) != 1 {
+		t.Fatalf("not confirmed after %v of looks", voiceConfirmSpan)
+	}
+	// Held, whatever happens, until voiceHoldAfter passes without a detection.
+	last := t0.Add(voiceConfirmSpan)
+	if got = vac.mergeWithCacheAt("40m", nil, last.Add(voiceHoldAfter-time.Second)); len(got) != 1 {
+		t.Fatal("dropped before voiceHoldAfter passed")
+	}
+	if got = vac.mergeWithCacheAt("40m", nil, last.Add(voiceHoldAfter+time.Second)); len(got) != 0 {
+		t.Fatal("still held after voiceHoldAfter")
+	}
+
+	// Never strong enough: plenty of looks, none reaching minSNR.
+	for i := 0; i <= 60; i += 5 {
+		if got = vac.mergeWithCacheAt("80m", act(3750000, 8), t0.Add(time.Duration(i)*time.Second)); len(got) != 0 {
+			t.Fatalf("confirmed a station whose best look was 8 dB: %+v", got)
+		}
 	}
 
 	const band = "test-interval"
@@ -546,5 +574,28 @@ func TestVoiceCacheConfirmsFromSeparateAudio(t *testing.T) {
 	}
 	if !voiceScanDue(band, t0) {
 		t.Fatal("voiceScanDue: frames whose clock went back must be scanned")
+	}
+}
+
+// TestVoiceCacheShowsAStationOnce: two confirmed entries that have come to
+// describe one station, its estimate having wandered 2 kHz, are shown once.
+func TestVoiceCacheShowsAStationOnce(t *testing.T) {
+	vac := &VoiceActivityCache{cache: make(map[string]map[uint64]*CachedVoiceActivity)}
+	act := func(dial uint64) VoiceActivity {
+		return VoiceActivity{EstimatedDialFreq: dial, StartFreq: dial - 2700, EndFreq: dial - 300, Mode: "LSB", Confidence: 0.9, SNR: 15}
+	}
+	t0 := time.Now()
+	var got []VoiceActivity
+	for i := 0; i <= 6; i++ {
+		got = vac.mergeWithCacheAt("80m", []VoiceActivity{act(3710000), act(3740000)}, t0.Add(time.Duration(i)*5*time.Second))
+	}
+	for i := 7; i <= 13; i++ {
+		got = vac.mergeWithCacheAt("80m", []VoiceActivity{act(3712000), act(3740000)}, t0.Add(time.Duration(i)*5*time.Second))
+	}
+	vac.mu.RLock()
+	entries := len(vac.cache["80m"])
+	vac.mu.RUnlock()
+	if entries != 3 || len(got) != 2 || got[0].EstimatedDialFreq < 3710000 || got[0].EstimatedDialFreq > 3712000 || got[1].EstimatedDialFreq != 3740000 {
+		t.Fatalf("%d entries showing %+v; want three entries, of which two shown: 3710-3712 kHz and 3740 kHz", entries, got)
 	}
 }

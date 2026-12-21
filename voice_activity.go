@@ -24,7 +24,6 @@ type CachedVoiceActivity struct {
 	Timestamp      time.Time // last time this frequency was detected
 	DetectionCount int       // Number of times detected
 	Confirmed      bool      // once true, kept in results until it expires (sticky)
-	firstSeen      time.Time
 
 	// recentDials and recentConfidence hold the dial estimates and
 	// confidences of the latest scans that matched this entry. Activity
@@ -33,6 +32,13 @@ type CachedVoiceActivity struct {
 	recentDials      []uint64
 	recentConfidence []float32
 	recentModes      []string
+	recentSNR        []float32
+
+	// looks are the times of its detections within voiceConfirmWindow, at
+	// most one per voiceLookGap: separate stretches of audio, not the same
+	// window scanned again a moment later. lookSNR is each look's SNR.
+	looks   []time.Time
+	lookSNR []float32
 }
 
 const (
@@ -45,10 +51,21 @@ const (
 	// dial, confidence and mode of.
 	voiceCacheRecentDials = 5
 
-	// voiceConfirmAfter is how long after an entry's first detection another
-	// must come to confirm it: from a different stretch of audio, not the
-	// same five seconds scanned again a moment later.
-	voiceConfirmAfter = 4 * time.Second
+	// An entry is shown only once it has strong evidence, and then holds
+	// steady: listeners click on what is shown, and a mark with nothing on it
+	// or one that comes and goes is worse than a station shown late. It is
+	// confirmed once heard in voiceConfirmLooks separate looks (each at least
+	// voiceLookGap after the last) spread over voiceConfirmSpan or more, all
+	// within voiceConfirmWindow -- on and off, as one side of a QSO is -- and
+	// once the best of those looks reached the cache's minimum SNR. A
+	// confirmed entry is then shown, whatever its SNR does, until
+	// voiceHoldAfter passes without a detection; an unconfirmed one is
+	// forgotten after voiceConfirmWindow without one.
+	voiceLookGap       = 4 * time.Second
+	voiceConfirmLooks  = 5
+	voiceConfirmSpan   = 20 * time.Second
+	voiceConfirmWindow = 2 * time.Minute
+	voiceHoldAfter     = 3 * time.Minute
 
 	// voiceScanInterval is the least time between two scans of a band. Every
 	// caller asks for one (the background scanner, the MQTT publisher every
@@ -108,18 +125,23 @@ func modeByVote(modes []string, dials []uint64) (string, uint64) {
 type VoiceActivityCache struct {
 	cache map[string]map[uint64]*CachedVoiceActivity // map[band]map[first dial seen]*activity
 	mu    sync.RWMutex
+	// minSNR is the SNR the best of an entry's looks must reach before it is
+	// confirmed (see voiceConfirmLooks).
+	minSNR float32
 }
 
 // The two caches, both fed by every scan made with the default detection
 // settings (see voiceActivityForBand). voiceActivityCache holds the
-// detections that meet the default min_confidence and min_snr, and serves
-// every caller asking for those or more: the SSE stream, MQTT, notifications.
+// detections that meet the default min_confidence, confirms only stations
+// whose best look reached the default min_snr, and serves every caller
+// asking for those or more: the SSE stream, MQTT, notifications.
 // voiceActivityCacheAll holds every detection, and serves callers asking for
 // less. Kept apart so that weak detections, whose dial estimates are noisier,
 // cannot confirm or move the entries the default callers see.
 var (
 	voiceActivityCache = &VoiceActivityCache{
-		cache: make(map[string]map[uint64]*CachedVoiceActivity),
+		cache:  make(map[string]map[uint64]*CachedVoiceActivity),
+		minSNR: DefaultDetectionParams().MinSNR,
 	}
 	voiceActivityCacheAll = &VoiceActivityCache{
 		cache: make(map[string]map[uint64]*CachedVoiceActivity),
@@ -183,12 +205,13 @@ func StartVoiceActivityBackgroundScanner(nfm *NoiseFloorMonitor, hub *VoiceActiv
 }
 
 // mergeWithCache merges a scan's detections into the band's cache and returns
-// the confirmed entries: those detected again voiceConfirmAfter or more after
-// their first detection, kept until 90 s pass without a detection. A
-// detection refreshes an entry rather than starting
-// another when it is within voiceCacheMatchHz of it in the same mode, or its
-// block overlaps the entry's (voiceCacheOverlap) whatever the mode; the entry
-// reports the mode most of its recent detections had.
+// the confirmed entries (see voiceConfirmLooks), each held until
+// voiceHoldAfter passes without a detection. A detection refreshes an entry
+// rather than starting another when it is within voiceCacheMatchHz of it in
+// the same mode, or its block overlaps the entry's (voiceCacheOverlap)
+// whatever the mode; the entry reports the mode most of its recent
+// detections had, the median of their dials, and the best of their
+// confidences and SNRs.
 func (vac *VoiceActivityCache) mergeWithCache(band string, newActivities []VoiceActivity) []VoiceActivity {
 	return vac.mergeWithCacheAt(band, newActivities, voiceNow())
 }
@@ -197,8 +220,6 @@ func (vac *VoiceActivityCache) mergeWithCache(band string, newActivities []Voice
 func (vac *VoiceActivityCache) mergeWithCacheAt(band string, newActivities []VoiceActivity, now time.Time) []VoiceActivity {
 	vac.mu.Lock()
 	defer vac.mu.Unlock()
-
-	cacheExpiry := 90 * time.Second
 
 	// Initialize band cache if needed
 	if vac.cache[band] == nil {
@@ -209,7 +230,11 @@ func (vac *VoiceActivityCache) mergeWithCacheAt(band string, newActivities []Voi
 
 	// Remove expired cache entries
 	for key, ca := range bandCache {
-		if now.Sub(ca.Timestamp) > cacheExpiry {
+		expiry := voiceConfirmWindow
+		if ca.Confirmed {
+			expiry = voiceHoldAfter
+		}
+		if now.Sub(ca.Timestamp) > expiry {
 			delete(bandCache, key)
 		}
 	}
@@ -247,19 +272,22 @@ func (vac *VoiceActivityCache) mergeWithCacheAt(band string, newActivities []Voi
 			bandCache[key] = &CachedVoiceActivity{
 				Activity:         activity,
 				Timestamp:        now,
-				firstSeen:        now,
 				DetectionCount:   1,
 				recentDials:      []uint64{activity.EstimatedDialFreq},
 				recentConfidence: []float32{activity.Confidence},
 				recentModes:      []string{activity.Mode},
+				recentSNR:        []float32{activity.SNR},
+				looks:            []time.Time{now},
+				lookSNR:          []float32{activity.SNR},
 			}
 			continue
 		}
 
 		match.DetectionCount++
 		match.Timestamp = now
-		if now.Sub(match.firstSeen) >= voiceConfirmAfter {
-			match.Confirmed = true // sticky: stays in results until expiry
+		match.look(now, activity.SNR)
+		if !match.Confirmed && match.confirmable(vac.minSNR) {
+			match.Confirmed = true // sticky: stays in results until it expires
 		}
 		// The newest detection's measurements, reported at the median of the
 		// recent dial estimates so the frequency holds still, and with the
@@ -268,13 +296,17 @@ func (vac *VoiceActivityCache) mergeWithCacheAt(band string, newActivities []Voi
 		match.recentDials = append(match.recentDials, activity.EstimatedDialFreq)
 		match.recentConfidence = append(match.recentConfidence, activity.Confidence)
 		match.recentModes = append(match.recentModes, activity.Mode)
+		match.recentSNR = append(match.recentSNR, activity.SNR)
 		if len(match.recentDials) > voiceCacheRecentDials {
 			match.recentDials = match.recentDials[len(match.recentDials)-voiceCacheRecentDials:]
 			match.recentConfidence = match.recentConfidence[len(match.recentConfidence)-voiceCacheRecentDials:]
 			match.recentModes = match.recentModes[len(match.recentModes)-voiceCacheRecentDials:]
+			match.recentSNR = match.recentSNR[len(match.recentSNR)-voiceCacheRecentDials:]
 		}
 		activity.Mode, activity.EstimatedDialFreq = modeByVote(match.recentModes, match.recentDials)
 		activity.Confidence = slices.Max(match.recentConfidence)
+		// A pause or a fade in the newest look must not hide a station.
+		activity.SNR = slices.Max(match.recentSNR)
 		alts := activity.AlternativeDialFreqs[:0:0]
 		for _, f := range activity.AlternativeDialFreqs {
 			if f != activity.EstimatedDialFreq {
@@ -286,24 +318,50 @@ func (vac *VoiceActivityCache) mergeWithCacheAt(band string, newActivities []Voi
 	}
 
 	// Return confirmed activities. Membership is sticky: once a frequency has
-	// been confirmed it is returned until its entry expires (90s with no
-	// detection), so results don't bounce on a single missed scan.
+	// been confirmed it is returned until its entry expires (voiceHoldAfter
+	// with no detection), so results don't bounce on a missed scan.
 	// SSB voice inside a confirmed AM station's span is one of its
-	// sidebands, read as SSB in a scan that missed its carrier.
-	result := []VoiceActivity{}
+	// sidebands, read as SSB in a scan that missed its carrier. Two confirmed
+	// entries that have come to describe one station -- its estimate wandered
+	// from one to start the other -- are shown once, as the one heard in
+	// more looks.
+	var confirmed []*CachedVoiceActivity
 	for _, ca := range bandCache {
-		if !ca.Confirmed {
-			continue
+		if ca.Confirmed {
+			confirmed = append(confirmed, ca)
 		}
-		inAM := false
-		for _, am := range bandCache {
-			if am.Confirmed && am.Activity.Mode == "AM" && ca.Activity.Mode != "AM" &&
+	}
+	sort.Slice(confirmed, func(i, j int) bool {
+		a, b := confirmed[i], confirmed[j]
+		if len(a.looks) != len(b.looks) {
+			return len(a.looks) > len(b.looks)
+		}
+		if !a.Timestamp.Equal(b.Timestamp) {
+			return a.Timestamp.After(b.Timestamp)
+		}
+		return a.Activity.EstimatedDialFreq < b.Activity.EstimatedDialFreq
+	})
+	result := []VoiceActivity{}
+	var shown []*CachedVoiceActivity
+	for _, ca := range confirmed {
+		hidden := false
+		for _, am := range confirmed {
+			if am.Activity.Mode == "AM" && ca.Activity.Mode != "AM" &&
 				ca.Activity.EstimatedDialFreq >= am.Activity.StartFreq && ca.Activity.EstimatedDialFreq <= am.Activity.EndFreq {
-				inAM = true
+				hidden = true
 				break
 			}
 		}
-		if !inAM {
+		for _, o := range shown {
+			sameMode := o.Activity.Mode == ca.Activity.Mode
+			if (sameMode && absDiffUint64(o.Activity.EstimatedDialFreq, ca.Activity.EstimatedDialFreq) < voiceShownApartHz) ||
+				spanOverlap(o.Activity, ca.Activity) >= voiceCacheShownOverlap {
+				hidden = true
+				break
+			}
+		}
+		if !hidden {
+			shown = append(shown, ca)
 			result = append(result, ca.Activity)
 		}
 	}
@@ -314,6 +372,45 @@ func (vac *VoiceActivityCache) mergeWithCacheAt(band string, newActivities []Voi
 	})
 
 	return result
+}
+
+// voiceWholeKHzHz is how near a whole kHz a dial estimate snaps to it rather
+// than to x.500: where the two are equally likely given an estimate good to
+// about 150 Hz and whole kHz twice as common.
+const voiceWholeKHzHz = 280
+
+// Two confirmed entries are shown as one when their blocks overlap by
+// voiceCacheShownOverlap of the narrower, or they share a mode and their
+// dials are closer than voiceShownApartHz: two such stations would sit on
+// top of each other, so it is one station whose estimate wandered.
+const (
+	voiceCacheShownOverlap = 0.3
+	voiceShownApartHz      = 2500
+)
+
+// look records a detection at now with the given SNR as a new look if
+// voiceLookGap has passed since the last, and forgets looks older than
+// voiceConfirmWindow.
+func (ca *CachedVoiceActivity) look(now time.Time, snr float32) {
+	if n := len(ca.looks); n > 0 && now.Sub(ca.looks[n-1]) < voiceLookGap && !now.Before(ca.looks[n-1]) {
+		ca.lookSNR[n-1] = fmax32(ca.lookSNR[n-1], snr)
+		return
+	}
+	ca.looks = append(ca.looks, now)
+	ca.lookSNR = append(ca.lookSNR, snr)
+	i := 0
+	for i < len(ca.looks) && now.Sub(ca.looks[i]) > voiceConfirmWindow {
+		i++
+	}
+	ca.looks, ca.lookSNR = ca.looks[i:], ca.lookSNR[i:]
+}
+
+// confirmable reports whether an entry's looks are the evidence
+// voiceConfirmLooks asks for, the best of them reaching minSNR.
+func (ca *CachedVoiceActivity) confirmable(minSNR float32) bool {
+	n := len(ca.looks)
+	return n >= voiceConfirmLooks && ca.looks[n-1].Sub(ca.looks[0]) >= voiceConfirmSpan &&
+		slices.Max(ca.lookSNR) >= minSNR
 }
 
 func absDiffUint64(a, b uint64) uint64 {
@@ -386,6 +483,11 @@ func voiceActivityForBand(buffer *FFTBuffer, band string, params DetectionParams
 		// so the band filters apply to what comes out as well.
 		activities = filterActivitiesBySSBStart(activities, band)
 		activities = filterActivitiesByExclusionRange(activities, band)
+		if params.MinConfidence == DefaultDetectionParams().MinConfidence && params.MinSNR == DefaultDetectionParams().MinSNR {
+			// What the default callers see was judged at confirmation, and
+			// is held whatever its SNR does since.
+			return activities
+		}
 	} else {
 		activities = detect(params)
 		sort.Slice(activities, func(i, j int) bool {
@@ -406,7 +508,9 @@ func cacheVoiceActivity(band string, all []VoiceActivity, params DetectionParams
 // cacheVoiceActivityAt is cacheVoiceActivity for a scan of frames ending at now.
 func cacheVoiceActivityAt(band string, all []VoiceActivity, params DetectionParams, now time.Time) []VoiceActivity {
 	defaults := DefaultDetectionParams()
-	strong := voiceActivityCache.mergeWithCacheAt(band, filterActivitiesByThresholds(all, defaults), now)
+	byConfidence := defaults
+	byConfidence.MinSNR = float32(math.Inf(-1))
+	strong := voiceActivityCache.mergeWithCacheAt(band, filterActivitiesByThresholds(all, byConfidence), now)
 	weak := voiceActivityCacheAll.mergeWithCacheAt(band, all, now)
 	if params.MinConfidence < defaults.MinConfidence || params.MinSNR < defaults.MinSNR {
 		return weak
@@ -571,7 +675,7 @@ func DefaultDetectionParams() DetectionParams {
 		ThresholdDB:      3.0,  // a region starts 3 dB over the floor (window mean), carries on at half that
 		MinBandwidth:     1000, // a weak voice's loudest kHz; more is asked of stronger ones
 		MaxBandwidth:     8000, // wide enough for ESSB
-		MinSNR:           3.0,  // speaking level over the noise
+		MinSNR:           12.0, // speaking level over the noise, the best of a station's looks
 		MinConfidence:    0.7,  // passes every voice test
 		RoundingInterval: 100,  // Round to 100 Hz
 	}
@@ -1816,28 +1920,16 @@ func (s *voiceScan) activity(d voiceDetection) VoiceActivity {
 }
 
 // smartRoundTo500Hz rounds an estimated dial frequency to where operators
-// actually sit: a whole kHz if within 250 Hz of one, otherwise x.500 if within
-// 150 Hz of it, otherwise the nearest roundingInterval. Whole kHz get the
-// wider window because they are the more common choice.
+// actually sit: a whole kHz if within voiceWholeKHzHz of one, otherwise the
+// x.500 between. The estimate is good to a few hundred Hz, so a finer answer
+// would be false precision; whole kHz get the wider share because they are
+// the more common choice. roundingInterval is no longer used.
 func smartRoundTo500Hz(freq uint64, roundingInterval uint64) uint64 {
-	nearest := func(step uint64) (uint64, uint64) {
-		r := ((freq + step/2) / step) * step
-		if freq > r {
-			return r, freq - r
-		}
-		return r, r - freq
+	whole := ((freq + 500) / 1000) * 1000
+	if absDiffUint64(freq, whole) <= voiceWholeKHzHz {
+		return whole
 	}
-	if r, d := nearest(1000); d <= 250 {
-		return r
-	}
-	if r, d := nearest(500); d <= 150 {
-		return r
-	}
-	if roundingInterval == 0 {
-		return freq
-	}
-	r, _ := nearest(roundingInterval)
-	return r
+	return ((freq + 250) / 500) * 500
 }
 
 // imax, imin, fmax32 and fmin32 stand in for the built-in max and min, which

@@ -32,7 +32,6 @@ type CachedVoiceActivity struct {
 	recentDials      []uint64
 	recentConfidence []float32
 	recentModes      []string
-	recentSNR        []float32
 
 	// looks are the times of its detections within voiceConfirmWindow, at
 	// most one per voiceLookGap: separate stretches of audio, not the same
@@ -62,8 +61,8 @@ const (
 	// voiceHoldAfter passes without a detection; an unconfirmed one is
 	// forgotten after voiceConfirmWindow without one.
 	voiceLookGap       = 4 * time.Second
-	voiceConfirmLooks  = 5
-	voiceConfirmSpan   = 20 * time.Second
+	voiceConfirmLooks  = 4
+	voiceConfirmSpan   = 15 * time.Second
 	voiceConfirmWindow = 2 * time.Minute
 	voiceHoldAfter     = 3 * time.Minute
 
@@ -210,8 +209,8 @@ func StartVoiceActivityBackgroundScanner(nfm *NoiseFloorMonitor, hub *VoiceActiv
 // rather than starting another when it is within voiceCacheMatchHz of it in
 // the same mode, or its block overlaps the entry's (voiceCacheOverlap)
 // whatever the mode; the entry reports the mode most of its recent
-// detections had, the median of their dials, and the best of their
-// confidences and SNRs.
+// detections had, the median of their dials and the best of their
+// confidences, and the best SNR of its looks.
 func (vac *VoiceActivityCache) mergeWithCache(band string, newActivities []VoiceActivity) []VoiceActivity {
 	return vac.mergeWithCacheAt(band, newActivities, voiceNow())
 }
@@ -276,7 +275,6 @@ func (vac *VoiceActivityCache) mergeWithCacheAt(band string, newActivities []Voi
 				recentDials:      []uint64{activity.EstimatedDialFreq},
 				recentConfidence: []float32{activity.Confidence},
 				recentModes:      []string{activity.Mode},
-				recentSNR:        []float32{activity.SNR},
 				looks:            []time.Time{now},
 				lookSNR:          []float32{activity.SNR},
 			}
@@ -296,17 +294,15 @@ func (vac *VoiceActivityCache) mergeWithCacheAt(band string, newActivities []Voi
 		match.recentDials = append(match.recentDials, activity.EstimatedDialFreq)
 		match.recentConfidence = append(match.recentConfidence, activity.Confidence)
 		match.recentModes = append(match.recentModes, activity.Mode)
-		match.recentSNR = append(match.recentSNR, activity.SNR)
 		if len(match.recentDials) > voiceCacheRecentDials {
 			match.recentDials = match.recentDials[len(match.recentDials)-voiceCacheRecentDials:]
 			match.recentConfidence = match.recentConfidence[len(match.recentConfidence)-voiceCacheRecentDials:]
 			match.recentModes = match.recentModes[len(match.recentModes)-voiceCacheRecentDials:]
-			match.recentSNR = match.recentSNR[len(match.recentSNR)-voiceCacheRecentDials:]
 		}
 		activity.Mode, activity.EstimatedDialFreq = modeByVote(match.recentModes, match.recentDials)
 		activity.Confidence = slices.Max(match.recentConfidence)
-		// A pause or a fade in the newest look must not hide a station.
-		activity.SNR = slices.Max(match.recentSNR)
+		// A pause or a fade, even a run of them, must not hide a station.
+		activity.SNR = slices.Max(match.lookSNR)
 		alts := activity.AlternativeDialFreqs[:0:0]
 		for _, f := range activity.AlternativeDialFreqs {
 			if f != activity.EstimatedDialFreq {
@@ -1433,15 +1429,6 @@ func (s *voiceScan) classify(lo, hi int, out *[]voiceDetection) {
 	if m.presence >= steadyPresence && m.movement < steadyMove {
 		return // steady: a data signal, carrier or noise source
 	}
-	if !s.isVoice(m) {
-		// One sideband and its carrier at the edge: an AM station whose other
-		// sideband is lost or weak.
-		if pk, a, b, ok := s.edgeCarrier(lo, hi); ok && s.isVoice(s.metrics(a, b)) {
-			*out = append(*out, voiceDetection{lo: lo, hi: hi, am: true, dial: s.peakHz(imax(pk-1, 0), imin(pk+1, len(s.avg)-1)),
-				m: m, conf: s.confidence(s.metrics(a, b)), method: "window-am"})
-			return
-		}
-	}
 	conf := s.confidence(m)
 	if conf < voiceLeastConfidence {
 		return
@@ -1728,34 +1715,6 @@ func (s *voiceScan) carrierNear(dial float64, lo, hi int) (float64, bool) {
 		return 0, false
 	}
 	return s.peakHz(imax(pk-1, 0), imin(pk+1, n-1)), true
-}
-
-// edgeCarrier is a steady carrier within carrierAtDialHz of either edge of a
-// region, standing over the rest as an AM station's carrier does: it, and the
-// rest of the region clear of it.
-func (s *voiceScan) edgeCarrier(lo, hi int) (pk, a, b int, ok bool) {
-	span := imax(1, int(math.Round(carrierAtDialHz/s.binWidth)))
-	guard := imax(1, int(math.Ceil(150/s.binWidth)))
-	best := -1
-	for _, r := range [][2]int{{lo, imin(lo+span, hi)}, {imax(hi-span, lo), hi}} {
-		p := s.argmax(r[0], r[1])
-		ra, rb := lo, p-guard-1
-		if p-lo < hi-p {
-			ra, rb = p+guard+1, hi
-		}
-		if rb <= ra+4 {
-			continue
-		}
-		rest := make([]float32, 0, rb-ra+1)
-		for c := ra; c <= rb; c++ {
-			rest = append(rest, linToDB(s.excessLin(c)))
-		}
-		if linToDB(s.excessLin(p)) >= quantile32(rest, 0.5)+amCarrierDB && s.isCarrier(p) &&
-			(best < 0 || s.avg[p] > s.avg[best]) {
-			best, a, b = p, ra, rb
-		}
-	}
-	return best, a, b, best >= 0
 }
 
 // am reports a region as an AM station: a carrier near its middle standing

@@ -436,7 +436,8 @@ func TestVoiceDetectionIsDeterministic(t *testing.T) {
 
 // TestVoiceCacheOneEntryPerStation: a station whose estimate moves between
 // scans stays one entry, reported at the median of its recent estimates, with
-// its best recent confidence and SNR; a station 3 kHz away is a second entry.
+// its best recent confidence and best SNR; a station 3 kHz away is a second
+// entry.
 func TestVoiceCacheOneEntryPerStation(t *testing.T) {
 	vac := &VoiceActivityCache{cache: make(map[string]map[uint64]*CachedVoiceActivity)}
 	act := func(dial uint64, conf, snr float32) VoiceActivity {
@@ -460,8 +461,8 @@ func TestVoiceCacheOneEntryPerStation(t *testing.T) {
 	if math.Abs(float64(got[0].Confidence)-0.90) > 1e-6 {
 		t.Fatalf("confidence %.2f, want 0.90, the best of the last five scans", got[0].Confidence)
 	}
-	if got[0].SNR != 14 {
-		t.Fatalf("SNR %.1f, want 14, the best of the last five scans", got[0].SNR)
+	if got[0].SNR != 15 {
+		t.Fatalf("SNR %.1f, want 15, the best of its looks", got[0].SNR)
 	}
 }
 
@@ -542,18 +543,20 @@ func TestVoiceCacheConfirmsFromSeparateAudio(t *testing.T) {
 	}
 	t0 := time.Now()
 	var got []VoiceActivity
-	// Scanned every second: the looks are 4 s apart, so the fifth is 16 s in,
-	// and the span reaches voiceConfirmSpan at 20 s.
-	for i := 0; i < 20; i++ {
+	// Scanned every second: the looks are 4 s apart (0, 4, 8, 12, 16 s), so
+	// the fourth comes 12 s in, and the span reaches voiceConfirmSpan with
+	// the fifth.
+	confirmAt := 16 * time.Second
+	for i := 0; i < 16; i++ {
 		if got = vac.mergeWithCacheAt("40m", act(7150000, 15), t0.Add(time.Duration(i)*time.Second)); len(got) != 0 {
 			t.Fatalf("confirmed %d s after the first detection: %+v", i, got)
 		}
 	}
-	if got = vac.mergeWithCacheAt("40m", act(7150000, 15), t0.Add(voiceConfirmSpan)); len(got) != 1 {
-		t.Fatalf("not confirmed after %v of looks", voiceConfirmSpan)
+	if got = vac.mergeWithCacheAt("40m", act(7150000, 15), t0.Add(confirmAt)); len(got) != 1 {
+		t.Fatalf("not confirmed after %v of looks", confirmAt)
 	}
 	// Held, whatever happens, until voiceHoldAfter passes without a detection.
-	last := t0.Add(voiceConfirmSpan)
+	last := t0.Add(confirmAt)
 	if got = vac.mergeWithCacheAt("40m", nil, last.Add(voiceHoldAfter-time.Second)); len(got) != 1 {
 		t.Fatal("dropped before voiceHoldAfter passed")
 	}

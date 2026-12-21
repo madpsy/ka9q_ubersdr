@@ -137,7 +137,7 @@ func (m *MCPServer) registerSpotTools() {
 	m.mcpServer.AddTool(
 		mcp.NewTool("get_voice_activity",
 			mcpReadOnlyTool,
-			mcp.WithDescription("Get SSB voice signals detected on the amateur bands right now from the receiver's spectrum: estimated dial frequency (Hz), sideband, bandwidth, SNR and detection confidence, plus the callsign and country when the DX cluster has spotted a station on that frequency in the last 30 minutes. 30m, 630m and 2200m are not scanned (no voice there). Use this to find active SSB stations or a busy band."),
+			mcp.WithDescription("Get SSB voice signals detected on the amateur bands right now from the receiver's spectrum: estimated dial frequency (Hz), mode (LSB or USB; AM for an AM station, on its carrier), bandwidth, SNR and detection confidence, plus the callsign and country when the DX cluster has spotted a station on that frequency in the last 30 minutes. 30m, 630m and 2200m are not scanned (no voice there). Use this to find active SSB stations or a busy band."),
 			mcp.WithString("band",
 				mcp.Pattern(`^[A-Za-z0-9.\-]+$`),
 				mcp.MaxLength(32),

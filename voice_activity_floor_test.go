@@ -1,14 +1,11 @@
 package main
 
-// Voice-activity detection against its pre-optimisation copy in
-// voice_activity_ref_test.go. The noise floor is now selected rather than
-// sorted for, and estimated once per frame rather than twice; neither may
-// change a floor, a candidate or a reported activity.
+// The voice-activity noise floor's selection against the sort it replaced,
+// and the band-like frames the voice-activity tests are built from.
 
 import (
 	"math"
 	"math/rand"
-	"reflect"
 	"slices"
 	"sort"
 	"testing"
@@ -51,6 +48,24 @@ func bandFrame(rng *rand.Rand, bins int) []float32 {
 	return f
 }
 
+// refEstimateNoiseFloor is the floor as it was computed before selection
+// replaced the sort: the 10th percentile of a sorted copy. Do not "fix" it.
+func refEstimateNoiseFloor(data []float32) float32 {
+	sorted := make([]float32, len(data))
+	copy(sorted, data)
+	sort.Slice(sorted, func(i, j int) bool {
+		return sorted[i] < sorted[j]
+	})
+	if len(sorted) == 0 {
+		return 0
+	}
+	idx := len(sorted) * 10 / 100
+	if idx >= len(sorted) {
+		idx = len(sorted) - 1
+	}
+	return sorted[idx]
+}
+
 // TestNoiseFloorMatchesReference: the same floor, to the bit, over band-like
 // frames and over the shapes that stress a selection -- every value equal,
 // already sorted either way, a handful of levels, the no-data sentinel, and
@@ -90,8 +105,8 @@ func TestNoiseFloorMatchesReference(t *testing.T) {
 				}
 			}
 		}
-		want := refEstimateNoiseFloorMedianFilter(d, 1000, 3000, 200, 14000000)
-		got := estimateNoiseFloorMedianFilter(d, 1000, 3000, 200, 14000000)
+		want := refEstimateNoiseFloor(d)
+		got := estimateNoiseFloor(d)
 		if math.Float32bits(got) != math.Float32bits(want) {
 			t.Fatalf("trial %d (shape %d, %d bins): floor %v, reference %v", trial, trial%8, n, got, want)
 		}
@@ -101,9 +116,7 @@ func TestNoiseFloorMatchesReference(t *testing.T) {
 // voiceBuffer builds five seconds of a 20 m-like band at ten frames a second:
 // SSB voice signals with formant ripple and syllabic level changes, a steady
 // carrier, an FT8-like block of narrow tones and a flat wideband hump --
-// signals the detector should report and signals it should reject, spaced so
-// no candidate can overlap two tracked regions (where the tracker's choice
-// between them depends on map order, in the reference as much as here).
+// signals the detector should report and signals it should reject.
 func voiceBuffer(rng *rand.Rand, bins int, now time.Time) *FFTBuffer {
 	const binWidth = 200.0
 	buf := NewFFTBuffer("20m", 14000000, 14000000+uint64(bins)*binWidth, binWidth, 10*time.Second)
@@ -135,114 +148,39 @@ func voiceBuffer(rng *rand.Rand, bins int, now time.Time) *FFTBuffer {
 	return buf
 }
 
-// candidateFields drops the wall-clock times a candidate is stamped with,
-// which no two runs share.
-func candidateFields(c []CandidateRegion) []CandidateRegion {
-	out := append([]CandidateRegion(nil), c...)
-	for i := range out {
-		out[i].FirstSeen, out[i].LastSeen = time.Time{}, time.Time{}
-	}
-	return out
-}
-
-func TestCandidateRegionsMatchReference(t *testing.T) {
-	rng := rand.New(rand.NewSource(3))
-	params := DefaultDetectionParams()
-	buf := voiceBuffer(rng, 1750, time.Now())
-	found := 0
-	for _, fr := range buf.Samples {
-		floor := estimateNoiseFloorMedianFilter(fr.Data, 1000, 3000, buf.BinWidth, buf.StartFreq)
-		thr := floor + params.ThresholdDB
-		want := refDetectCandidateRegions(fr.Data, thr, buf.BinWidth, buf.StartFreq, params)
-		got := detectCandidateRegionsWithFloor(fr.Data, thr, floor, buf.BinWidth, buf.StartFreq, params)
-		if !reflect.DeepEqual(candidateFields(got), candidateFields(want)) {
-			t.Fatalf("candidates differ:\n got %+v\nwant %+v", got, want)
-		}
-		found += len(got)
-	}
-	if found == 0 {
-		t.Fatal("no candidates in the synthetic band; the comparison proves nothing")
-	}
-}
-
-// TestVoiceActivityMatchesReference is the end-to-end check: the activities
-// reported for the band, field for field, over many independent bands.
-func TestVoiceActivityMatchesReference(t *testing.T) {
-	rng := rand.New(rand.NewSource(4))
-	params := DefaultDetectionParams()
-	reported := 0
-	for trial := 0; trial < 40; trial++ {
-		// Frames stamped an hour ahead stay inside the scan's window however
-		// long the two scans take; otherwise the oldest can age out between
-		// them, as it did under the race detector.
-		buf := voiceBuffer(rng, 1000+rng.Intn(1500), time.Now().Add(time.Hour))
-		want := refDetectVoiceActivityMultiFrame(buf, params, 5*time.Second)
-		got := detectVoiceActivityMultiFrame(buf, params, 5*time.Second)
-		byStart := func(a []VoiceActivity) {
-			sort.Slice(a, func(i, j int) bool { return a[i].StartBin < a[j].StartBin })
-		}
-		byStart(want)
-		byStart(got)
-		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("trial %d: activities differ:\n got %+v\nwant %+v", trial, got, want)
-		}
-		reported += len(got)
-	}
-	if reported == 0 {
-		t.Fatal("no voice reported in any synthetic band; the comparison proves nothing")
-	}
-	t.Logf("%d activities reported across 40 bands, identical to the reference", reported)
-}
-
-// TestSingleFrameVoiceActivityMatchesReference covers detectVoiceActivity, the
-// single-frame path, where the floor handed to candidate detection reaches
-// the reported SNR.
-func TestSingleFrameVoiceActivityMatchesReference(t *testing.T) {
-	rng := rand.New(rand.NewSource(7))
-	params := DefaultDetectionParams()
-	reported := 0
-	for trial := 0; trial < 40; trial++ {
-		buf := voiceBuffer(rng, 1000+rng.Intn(1500), time.Now())
-		for _, fr := range buf.Samples[len(buf.Samples)-5:] {
-			fft := &BandFFT{Data: fr.Data, BinWidth: buf.BinWidth, StartFreq: buf.StartFreq, EndFreq: buf.EndFreq}
-			want := refDetectVoiceActivity(fft, params)
-			got := detectVoiceActivity(fft, params)
-			if !reflect.DeepEqual(got, want) {
-				t.Fatalf("trial %d: activities differ:\n got %+v\nwant %+v", trial, got, want)
-			}
-			reported += len(got)
-		}
-	}
-	if reported == 0 {
-		t.Fatal("no voice reported in any frame; the comparison proves nothing")
-	}
-	t.Logf("%d single-frame activities, identical to the reference", reported)
-}
-
-// The two benchmarks are one band's scan as the MQTT publisher runs it every
-// second for every band: five seconds of frames, 1750 bins (20 m at 200 Hz).
-func benchVoiceScan(b *testing.B, scan func(*FFTBuffer, DetectionParams, time.Duration) []VoiceActivity) {
+// BenchmarkVoiceActivityScan is one band's scan as the MQTT publisher runs it
+// every second for every band: five seconds of frames, 1750 bins (20 m at
+// 200 Hz).
+func BenchmarkVoiceActivityScan(b *testing.B) {
 	buf := voiceBuffer(rand.New(rand.NewSource(5)), 1750, time.Now().Add(time.Hour))
 	params := DefaultDetectionParams()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		scan(buf, params, 2*time.Hour)
-	}
-}
-
-func BenchmarkVoiceActivityScanRef(b *testing.B) { benchVoiceScan(b, refDetectVoiceActivityMultiFrame) }
-func BenchmarkVoiceActivityScan(b *testing.B)    { benchVoiceScan(b, detectVoiceActivityMultiFrame) }
-
-func BenchmarkNoiseFloorRef(b *testing.B) {
-	d := bandFrame(rand.New(rand.NewSource(6)), 1750)
-	for i := 0; i < b.N; i++ {
-		refEstimateNoiseFloorMedianFilter(d, 0, 0, 200, 0)
+		detectVoiceActivityMultiFrame(buf, params, 2*time.Hour)
 	}
 }
 
 func BenchmarkNoiseFloor(b *testing.B) {
 	d := bandFrame(rand.New(rand.NewSource(6)), 1750)
 	for i := 0; i < b.N; i++ {
-		estimateNoiseFloorMedianFilter(d, 0, 0, 200, 0)
+		estimateNoiseFloor(d)
+	}
+}
+
+// BenchmarkVoiceFloor is the floor of one band's scan: 12 s of frames at ten
+// a second, 1750 bins.
+func BenchmarkVoiceFloor(b *testing.B) {
+	rng := rand.New(rand.NewSource(6))
+	hist := make([][]float32, 120)
+	for t := range hist {
+		d := bandFrame(rng, 1750)
+		hist[t] = make([]float32, len(d))
+		for i, v := range d {
+			hist[t][i] = dbToLin(v)
+		}
+	}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		voiceFloor(hist, 200)
 	}
 }

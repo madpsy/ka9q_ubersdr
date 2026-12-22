@@ -48,6 +48,15 @@
 //                drawn as widgets, for one that wants more than the ordinary
 //                width or a height that is not its content's. See widgetSize in
 //                lib/widgets.js.
+//   float        optional { w, h, anchor }: the window it becomes when somebody
+//                floats it, for a panel the ordinary square one does not suit.
+//   fitHeight    a floating window whose height is always its content's: only the
+//                width is dragged. See FloatingPanel.
+//   ownRow       in the bottom dock, a line of its own above the row the others
+//                share, as wide as the dock and as tall as its content. The dock
+//                grows by it, so the others keep the height they had.
+//   desktopOnly  never offered in the phone layout, whatever is stored — for a
+//                panel that phones have another one in place of.
 //   requires     optional (serverInfo, env) => bool; false hides the panel
 //                entirely — see usePanelApplies() at the foot of this file.
 //                A host can also hide any panel by id, without a predicate
@@ -60,12 +69,14 @@ import PanelIcon from '../components/panelIcons.jsx';
 import { useRadio } from '../radio/RadioContext.jsx';
 import { useExtensions } from '../extensions/ExtensionsContext.jsx';
 import { hiddenByHost } from '../lib/hostPanels.js';
+import { useShellInForce } from '../lib/useShell.js';
 import { cachedPanels, onPanels, panelIds } from './custom/cache.js';
 import { panelEntries } from './custom/manifest.js';
 import CustomPanel from './custom/CustomPanel.jsx';
 
 import MultipadPanel from './MultipadPanel.jsx';
 import ReceiverPanel from './ReceiverPanel.jsx';
+import ControlBarPanel from './ControlBarPanel.jsx';
 import MarkerNavPanel from './MarkerNavPanel.jsx';
 import ScannerPanel from './ScannerPanel.jsx';
 import VfosPanel from './VfosPanel.jsx';
@@ -1191,6 +1202,25 @@ const BUILT_IN = [
         requires: (serverInfo) => dxClusterAvailable(serverInfo),
     },
 
+    // A line of its own along the bottom dock: a long, thin panel given an equal fifth of
+    // the row would be neither. The Multipad's counterpart for a mouse, so it
+    // stays off phones as the Multipad stays off a desktop.
+    //
+    // Minimal: one line. The dial and its step, the modes, the bands and the squelch.
+    {
+        id: 'controlbar',
+        title: 'Control bar',
+        icon: <PanelIcon.ControlBar />,
+        dock: 'bottom',
+        ownRow: true,
+        minimal: true,
+        desktopOnly: true,
+        fitHeight: true,
+        // Wide enough for one line of all five blocks, and held to the room there is.
+        float: { w: 1130, h: 110, anchor: 'bottom-left' },
+        widget: { w: 1130 },
+        Component: ControlBarPanel,
+    },
     // The launcher for the extensions, not the extensions themselves: an open
     // extension is a window of its own (extensions/ExtensionWindow.jsx) and
     // never joins the dock layout.
@@ -1334,11 +1364,13 @@ export function usePanelApplies() {
     const extensions = useExtensions();
     const live = useLivePanelIds();
     const dxpeditions = useDXpeditionsPresent();
+    const desktop = useShellInForce() === 'full';
     return useCallback(
         // The host's list first, and it is not a question about this receiver:
         // a client that does not want a panel does not want it whatever the
         // receiver offers. See lib/hostPanels.js.
         (p) => !hiddenByHost(p.id)
+            && (desktop || !p.desktopOnly)
             // Then, for a custom panel, whether the operator still has it
             // enabled. This is the whole of the removal story: the panel leaves
             // the docks, the layout manager and the mobile tabs, while its
@@ -1352,7 +1384,7 @@ export function usePanelApplies() {
             // the panel, which is already listed and already switchable.
             && (!p.custom || live.has(p.id))
             && (!p.requires || p.requires(serverInfo, { extensions, dxpeditions })),
-        [serverInfo, extensions, live, dxpeditions],
+        [serverInfo, extensions, live, dxpeditions, desktop],
     );
 }
 

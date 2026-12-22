@@ -761,6 +761,10 @@ export function LayoutProvider({ children }) {
                         x: 48 + n * FLOAT_CASCADE,
                         y: 40 + n * FLOAT_CASCADE,
                         ...FLOAT_DEFAULT,
+                        // The panel's own idea of a window, where it has one. An
+                        // anchor takes the place of the cascade until the layer
+                        // has turned it into a position.
+                        ...((PANEL_BY_ID[id] && PANEL_BY_ID[id].float) || null),
                         min: false,
                     };
                 } else if (floats[id].min) {

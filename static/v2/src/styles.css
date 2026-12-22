@@ -1110,6 +1110,17 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .dock--bottom .section--fill { align-self: stretch; min-height: 0; }
 .dock--bottom .section--fill .section__body { flex: 1; min-height: 0; overflow: hidden; }
 
+/* The bottom dock's panels that take a line of their own, above the row the others
+   share. As tall as they are, until the dock is out of room: then this scrolls, and the
+   row below has already given way. */
+.dock__rows { flex: 0 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; }
+.dock__rows-in { display: grid; gap: 8px; padding: 8px 8px 0; }
+.dock--bottom .dock__rows .section { max-height: none; }
+/* Nothing under them but somewhere to drop the next panel. */
+.dock__body.is-slim { flex: none; padding: 0; overflow: hidden; }
+.dock__body.is-slim .dock__empty { padding: 3px; border: 0; }
+.dock__body.is-slim.is-dropping .dock__empty { padding: 20px; }
+
 /* A pinned panel: the top one in a side dock, held still while the rest scroll
  * under it. See lib/dockPin.js, and the note in Dock.jsx for why it is rendered
  * here — above the dock body — rather than stuck to the top of it.
@@ -4199,6 +4210,201 @@ a.btn { text-decoration: none; }
 /* A thumb, not a pointer: the mode buttons are the only tap targets in the pad
    and they get the height for it. */
 .shell--mobile .pad .segmented__item { padding-block: 9px; }
+
+/* =========================================================================
+   Control bar
+   ========================================================================= */
+
+/* Everything is in em of this one font size, the container queries included, so the
+   point at which a line wraps moves with the text size rather than being right at one
+   of them. A container query cannot read --ui-scale; it can read an em. */
+.cbar { container: cbar / inline-size; font-size: calc(10px * var(--ui-scale)); padding-top: 4px; }
+
+/* One column, which is the shape that needs nothing. The widths each wider one starts at
+   are the sum of what its blocks need to stay on two rows. */
+.cbar__grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.8em 1.2em; align-items: start; }
+.cbar__block { container: cblock / inline-size; display: grid; gap: 0.5em; grid-auto-rows: minmax(2.8em, auto); align-items: center; min-width: 0; }
+
+/* Two columns, the bands across both: they are the row with the most in it. */
+@container cbar (min-width: 44em) {
+    .cbar__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .cbar__block--band { grid-column: 1 / -1; }
+    .cbar--min .cbar__grid > * { grid-column: 1 / -1; }
+}
+@container cbar (min-width: 52em) {
+    .cbar--min .cbar__grid { grid-template-columns: minmax(0, 13fr) minmax(0, 8fr); }
+    .cbar--min .cbar__block--tune, .cbar--min .cbar__block--sound { grid-column: auto; }
+    .cbar--min .cbar__block--mode { grid-row: 2; }
+    .cbar--min .cbar__block--band { grid-row: 3; }
+}
+/* Two lines. */
+@container cbar (min-width: 62em) {
+    .cbar__grid, .cbar--min .cbar__grid { grid-template-columns: repeat(20, minmax(0, 1fr)); }
+    .cbar__block--tune { grid-column: 1 / span 7; }
+    .cbar__block--mode { grid-column: 8 / span 8; }
+    .cbar__block--view { grid-column: 16 / span 5; grid-row: 1; }
+    .cbar__block--band { grid-column: 1 / span 12; }
+    .cbar__block--sound { grid-column: 13 / span 8; }
+    .cbar--min .cbar__block--tune { grid-column: 1 / span 10; }
+    .cbar--min .cbar__block--mode { grid-column: 11 / span 10; grid-row: 1; }
+    .cbar--min .cbar__block--band { grid-column: 1 / span 12; grid-row: 2; }
+    .cbar--min .cbar__block--sound { grid-column: 13 / span 8; }
+}
+/* One, and to get there a little early it goes without what is said twice: where the
+   step buttons land, and the squelch and volume as figures. A docked bar on a laptop
+   with one side dock open is just this wide. */
+@container cbar (min-width: 102em) {
+    .cbar__grid { gap: 0.8em 0.9em; grid-template-columns: minmax(0, 20fr) minmax(0, 24.3fr) minmax(0, 28.8fr) minmax(0, 15.8fr) minmax(0, 11.1fr); }
+    .cbar--min .cbar__grid { grid-template-columns: minmax(0, 31.5fr) minmax(0, 24.3fr) minmax(0, 28.8fr) minmax(0, 15.8fr); }
+    .cbar .cbar__grid > .cbar__block { grid-column: auto; grid-row: 1; }
+}
+@container cbar (min-width: 102em) and (max-width: 124em) {
+    .cbar .cbar__landing, .cbar .cbar__block--sound .pad-row__value { display: none; }
+    .cbar .cbar__zoom { grid-template-columns: 2.5em minmax(0, 1fr) 2.5em; gap: 0.3em; }
+    .cbar .cbar__block--mode .pad-row__label { width: auto; }
+    .cbar .cbar__block--mode .pad-row__value { min-width: 0; }
+}
+@container cbar (min-width: 124em) {
+    .cbar__grid { gap: 0.8em 1.6em; grid-template-columns: minmax(0, 25fr) minmax(0, 26fr) minmax(0, 31fr) minmax(0, 23fr) minmax(0, 13fr); }
+}
+
+/* The keys. One look for everything that is pressed, at the height of a row. */
+.cbar__btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4em;
+    min-width: 0;
+    height: 2.55em;
+    padding: 0 0.6em;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface-3);
+    color: var(--text-dim);
+    font-size: 1.1em;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+.cbar__btn:hover:not(:disabled) { background: var(--surface-hover); color: var(--text); }
+.cbar__btn:active:not(:disabled) { background: var(--accent-soft); color: var(--accent); }
+.cbar__btn:disabled { opacity: 0.45; cursor: default; }
+.cbar__btn.is-active { background: var(--bad); border-color: var(--bad); color: #fff; }
+.cbar__btn > svg { flex: none; }
+
+/* The frequency, what is on it, and how strong that is, in one box. */
+.cbar__dial {
+    position: relative;
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    height: 2.8em;
+    padding-right: 0.6em;
+    background: var(--surface-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+}
+.cbar__dial .dial { flex: 1; min-width: 8.6em; padding: 0 0.4em; border: 0; background: none; align-items: center; }
+.cbar__dial .dial__digits { font-size: clamp(13px, 14.5cqi, 2.3em); line-height: 1; }
+.cbar__dial .dial__digit { padding: 1px 0; }
+.cbar__dial .dial__sep { padding: 0; }
+.cbar__dial .dial__unit { display: none; }
+.cbar__dial .dial__input { height: 1.6em; padding: 0 0.3em; font-size: 1.5em; }
+/* Two lines in the height of the digits: what it is, how much, the figure. The S-point
+   is beside the pair where there is room for a third way of saying it. */
+.cbar__meter { flex: 0 1 9.2em; margin-left: 0.3em; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; cursor: default; }
+.cbar__line { display: grid; grid-template-columns: 2.4em minmax(0, 1fr) 2.6em; align-items: center; gap: 0.4em; font-family: var(--mono); font-size: 0.9em; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.cbar__line small { font-size: 0.9em; color: var(--text-faint); }
+.cbar__line b { font-weight: 600; text-align: right; color: var(--text); white-space: nowrap; }
+.cbar__track { position: relative; height: 5px; border-radius: 3px; background: var(--border-strong); overflow: hidden; }
+.cbar__track > i { position: absolute; top: 0; bottom: 0; }
+.cbar__level { left: 0; border-radius: 3px; transition: width 90ms linear, background-color 160ms linear; }
+.cbar__peak { width: 2px; margin-left: -2px; background: var(--text); opacity: 0.75; transition: left 90ms linear; }
+.cbar__gate { width: 2px; margin-left: -1px; background: var(--accent); }
+.cbar__s { display: none; }
+/* In the minimal view the steps are in the same block, so it has to be that much wider. */
+@container cblock (min-width: 41em) {
+    .cbar--min .cbar__meter { flex: 1 1 0; }
+}
+@container cblock (min-width: 28em) {
+    .cbar:not(.cbar--min) .cbar__meter { flex: 1 1 0; grid-template-columns: 4em minmax(0, 1fr); column-gap: 0.6em; }
+    .cbar:not(.cbar--min) .cbar__line { grid-column: 2; }
+    .cbar:not(.cbar--min) .cbar__s { display: block; grid-column: 1; grid-row: 1 / span 2; align-self: center; text-align: right; font-size: 1.2em; font-weight: 650; white-space: nowrap; color: var(--text); }
+}
+
+.cbar__steps { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 0.4em; min-width: 0; }
+.cbar__to { padding: 0 0.3em; }
+.cbar__landing { overflow: hidden; text-overflow: ellipsis; }
+.cbar__select { color: var(--accent); padding: 0 0.2em; }
+/* The dial and its steps share the line in the minimal view, where the buttons are
+   just buttons: the readout they would repeat is right beside them. */
+.cbar--min .cbar__landing { display: none; }
+/* Asked of the bar rather than of the block: a container cannot answer for itself. */
+@container cbar (min-width: 30em) {
+    .cbar--min .cbar__block--tune { grid-template-columns: minmax(0, 1fr) 12.8em; }
+    .cbar--min .cbar__steps { grid-template-columns: 2.5em minmax(0, 1fr) 2.5em; }
+}
+/* One column, but wide enough for the short rows to share a line. */
+@container cbar (min-width: 28em) and (max-width: 43.99em) {
+    .cbar__block--view { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.2em; }
+}
+
+/* The modes and the bands on one row each, or an even two where that would cut the
+   words. Fixed counts rather than auto-fit, which leaves one on
+   a line of its own. */
+.cbar .segmented { gap: 2px; padding: 2px; grid-auto-columns: auto; }
+.cbar .segmented__item { height: 2.2em; padding: 0 1px; font-size: 1.05em; line-height: 1; text-overflow: clip; }
+.cbar .cbar__bands .segmented__item { font-size: 0.98em; }
+.cbar__cond { display: none; margin-left: 0.35em; font-size: 0.85em; font-weight: 500; opacity: 0.8; font-variant-numeric: tabular-nums; }
+@container cblock (max-width: 23.5em) {
+    .cbar__modes.segmented { grid-auto-flow: row; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+@container cblock (max-width: 25.5em) {
+    .cbar__bands.segmented { grid-auto-flow: row; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+@container cblock (max-width: 28.5em) {
+    .cbar__bands--six.segmented { grid-auto-flow: row; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
+@container cblock (min-width: 48em) {
+    .cbar__cond { display: inline; }
+}
+
+/* What is below the dial, on it and above it. */
+.cbar__marks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.4em; }
+.cbar__mark { justify-content: space-between; padding: 0 0.3em; --mark-ink: var(--text); }
+.cbar__mark[data-type="dx"] { --mark-ink: var(--accent); }
+.cbar__mark[data-type="cw"] { --mark-ink: var(--good); }
+.cbar__mark[data-type="voice"] { --mark-ink: var(--warn); }
+.cbar__mark-text, .cbar__now { flex: 1; min-width: 0; display: grid; justify-items: center; align-content: center; line-height: 1.15; }
+.cbar__marks b, .cbar__marks small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cbar__marks b { font-weight: 650; font-size: 0.95em; }
+.cbar__marks small { font-weight: 500; font-size: 0.82em; color: var(--text-faint); }
+.cbar__mark b { color: var(--mark-ink); }
+.cbar__now { font-size: 1.1em; color: var(--text-dim); }
+.cbar__now.is-marker { color: var(--text); }
+.cbar__flag { margin-right: 0.3em; }
+
+/* The Multipad's rows, at this bar's height. */
+.cbar .pad-row { gap: 0.8em; }
+.cbar .pad-row__field { gap: 0.8em; }
+.cbar .pad-row__label { width: 5.4em; font-size: 1em; }
+.cbar .pad-row__value { min-width: 4em; font-size: 1.05em; }
+/* "Unavailable", in IQ, is a word where the others are figures. */
+.cbar .pad-row__value { white-space: nowrap; }
+.cbar__mute { width: 5.4em; height: 2.3em; font-size: 1em; padding: 0; flex: none; }
+.cbar__volume.is-ducked { opacity: 0.55; }
+.cbar__fader { display: flex; flex: 1; min-width: 0; }
+.cbar__fader .slider { transition: --fill 90ms linear; }
+
+.cbar__zoom { display: grid; grid-template-columns: 2.8em minmax(0, 1fr) 2.8em; gap: 0.4em; }
+.cbar__zoom .cbar__btn { padding: 0; }
+.cbar .cbar__span { font-family: var(--mono); font-size: 1em; height: 2.8em; letter-spacing: -0.03em; color: var(--text); font-weight: 500; }
+.cbar__noise { display: flex; gap: 0.4em; min-width: 0; }
+.cbar__noise .pad__nb { flex: 1; height: 2.55em; padding: 0; font-size: 1.1em; border-radius: var(--radius-sm); }
 
 /* =========================================================================
    Meters and readouts
@@ -8516,6 +8722,9 @@ a.btn { text-decoration: none; }
     border-bottom-right-radius: var(--radius);
 }
 .floatwin__grip:hover { background: linear-gradient(135deg, transparent 50%, var(--accent) 50%); }
+/* As tall as what is in it, up to the room there is — see fitHeight in FloatingPanel. */
+.floatwin--fit { min-height: 0; max-height: 100%; }
+.floatwin--fit .floatwin__grip { cursor: ew-resize; }
 
 /* Minimised floating windows. The strip is pinned to the bottom of the float
    layer, which ends where the bottom dock begins, so the chips sit just above

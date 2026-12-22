@@ -703,7 +703,9 @@ function NoiseSelect() {
 // impulses and runs alongside whichever NR is picked, or none — and a
 // dropdown whose options were not mutually exclusive would be lying about
 // being a dropdown.
-function NbToggle() {
+//
+// Exported, as are the width and the squelch below: the Control bar has the same rows.
+export function NbToggle() {
     const { noise, actions, running, tuning } = useRadio();
     if (!running) return null;
     // Out of circuit in IQ for the reason the NR beside it is — see
@@ -845,7 +847,7 @@ function PadRow({ label, value, children, action }) {
 // The filter width. Its own component because it is drawn in two places — on a
 // line of its own, or beside the squelch where the pad is wide enough for the
 // pair — and a slider defined inline twice is two sliders to keep in step.
-function WidthRow() {
+export function WidthRow() {
     const { tuning, actions } = useRadio();
     const width = Math.abs(tuning.bandwidthHigh - tuning.bandwidthLow);
     const maxWidth = maxFilterWidth(tuning.mode);
@@ -929,7 +931,7 @@ function AutoSquelch({ snr, iq }) {
 
 // Its own component so the 12 Hz meter sampling behind the live SNR marker
 // re-renders this line alone, and not the barrels above it.
-function SquelchRow() {
+export function SquelchRow() {
     const { squelch, actions, tuning } = useRadio();
     const m = useMeters(12);
     const snr = m.snr;

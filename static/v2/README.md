@@ -349,6 +349,32 @@ The sheet's own × is the way back, which is why every sheet has one — and why
 `.sheet__body` carries the bottom safe-area inset itself rather than leaning on
 the tab bar for it.
 
+### The Control bar
+
+`ControlBarPanel` is the Multipad's counterpart for a mouse: the whole receiver in one
+long, thin strip of buttons, docked along the bottom or floating over the waterfall. It
+has no controls of its own making. The dial is the Receiver panel's, the squelch, width
+and blanker are the Multipad's rows, the bands are the Quick bands panel's, and the
+markers step between whatever the Markers panel is set to. **NR** is HamNoise.
+
+A strip has no room for captions, so the controls carry the information: the step
+buttons say where they land, the marker buttons what is there, the zoom button how much
+is on screen, and the meter beside the frequency is dBFS over SNR with the squelch marked
+on the second.
+
+It folds by **container query on its own width**, never the window's: one line, two, two
+columns, one. Every size is in `em` of one font size, the breakpoints included, because a
+container query cannot read `--ui-scale` and larger text has to fold sooner. The minimal
+view is the top row of each block.
+
+Four registry flags exist for it, and any panel may use them:
+
+* `ownRow` gives it a line of its own in the bottom dock, above the row the others
+  share. The dock grows by its height, so the others keep theirs.
+* `fitHeight` makes its window as tall as its content; only the width is dragged.
+* `float: { w, h, anchor }` is the window it becomes when somebody floats it.
+* `desktopOnly` keeps it out of the phone layout whatever is stored.
+
 ### The Multipad, and barrels
 
 `MultipadPanel` is the whole receiver under one thumb: frequency, mode, zoom,

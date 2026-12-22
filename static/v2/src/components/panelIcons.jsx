@@ -38,6 +38,8 @@ export const PanelIcon = {
     Terminal: (p) => <Svg {...p}><rect x="2.5" y="4" width="19" height="16" rx="2.5" /><path d="m6.5 9 3 3-3 3M12.5 15.5h5" /></Svg>,
     // Speech, as a recording of it looks.
     Speech: (p) => <Svg {...p}><path d="M3 10.5v3M7 7.5v9M11 3.5v17M15 8v8M18.5 10v4M21.5 11.5v1" /></Svg>,
+    // A long strip with a dial, a display and keys on it.
+    ControlBar: (p) => <Svg {...p}><rect x="2" y="7" width="20" height="10" rx="2" /><circle cx="6.5" cy="12" r="2" /><path d="M11 10.2h7.5M11 13.8h1.5M14 13.8h1.5M17 13.8h1.5" /></Svg>,
     // Upright faders.
     Equaliser: (p) => <Svg {...p}><path d="M6 3v9M6 16v5M12 3v3M12 10v11M18 3v10M18 17v4" /><circle cx="6" cy="14" r="2" /><circle cx="12" cy="8" r="2" /><circle cx="18" cy="15" r="2" /></Svg>,
     Monitor: (p) => <Svg {...p}><rect x="2.5" y="4" width="19" height="13" rx="2" /><path d="M12 17v3.5M8 20.5h8" /></Svg>,

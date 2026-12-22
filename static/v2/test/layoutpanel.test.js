@@ -22,6 +22,8 @@ globalThis.cancelAnimationFrame = () => {};
 globalThis.fetch = () => Promise.reject(new Error('no network in a test'));
 globalThis.addEventListener = () => {};
 globalThis.removeEventListener = () => {};
+// A desktop: whether a panel applies depends on the layout in force.
+globalThis.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
 
 const {
     deep, render, reset, walk, words,

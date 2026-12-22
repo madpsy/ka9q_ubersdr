@@ -104,7 +104,12 @@ export default function FloatingLayer() {
             // and an open one give the centre area very different heights.
             // setFloat drops the anchor, so this happens exactly once.
             if (g.anchor) {
-                setFloat(id, resolveAnchor(g, b));
+                // A window as tall as its content is measured rather than asked: the
+                // seed cannot know how its rows will wrap in the room there is.
+                const fit = PANEL_BY_ID[id] && PANEL_BY_ID[id].fitHeight;
+                const el = fit && ref.current ? ref.current.querySelector(`[data-float="${id}"]`) : null;
+                const drawn = el ? { ...g, w: el.offsetWidth, h: el.offsetHeight } : g;
+                setFloat(id, { ...resolveAnchor(drawn, b), w: drawn.w });
                 continue;
             }
             // Nothing else is written here, and that is the fix rather than an

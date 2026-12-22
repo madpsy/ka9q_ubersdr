@@ -70,7 +70,10 @@ export function nearestPanelGap(body, clientX, clientY, side, moving) {
 export function dockBodyAt(clientX, clientY) {
     if (typeof document === 'undefined' || !document.elementsFromPoint) return null;
     for (const el of document.elementsFromPoint(clientX, clientY)) {
-        const body = el.closest && el.closest('.dock__body, .widgetrail');
+        // The bottom dock's own-row panels stand above the body and stand for it.
+        const above = el.closest && el.closest('.dock__rows');
+        const body = above ? above.parentElement.querySelector('.dock__body')
+            : el.closest && el.closest('.dock__body, .widgetrail');
         if (!body) continue;
         const dock = body.closest('[data-dock]');
         const side = dock && dock.dataset ? dock.dataset.dock : '';

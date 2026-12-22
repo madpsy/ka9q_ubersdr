@@ -287,9 +287,14 @@ export default function Dock({ side }) {
     // geometry that matches what you can see, and the gates need to know nothing
     // about pinning at all.
     const pinned = pinnedPanel(pins, side, visible);
+    // The bottom dock's panels that take a line of their own (`ownRow` in the registry).
+    // Drawn above the body, as a pinned panel is, so what the others share is untouched.
+    const rows = side === 'bottom' ? visible.filter((id) => PANEL_BY_ID[id].ownRow) : [];
+    const shared = rows.length ? visible.filter((id) => !rows.includes(id)) : visible;
+    const alone = rows.length > 0 && shared.length === 0;
     // What is left to scroll. The dock is empty when nothing is *in the body* —
     // a dock holding only a pinned panel still wants somewhere to drop the next.
-    const scrolling = pinned ? visible.length - 1 : visible.length;
+    const scrolling = pinned ? visible.length - 1 : shared.length;
     // What the header's collapse-all would close: everything drawn bar the
     // pinned panel, which stays as it is — it is pinned because it is the one
     // being kept in view. Side docks only: the bottom dock's own collapse
@@ -297,6 +302,21 @@ export default function Dock({ side }) {
     // as the same button twice.
     const closable = PINNABLE.includes(side) ? visible.filter((id) => id !== pinned) : [];
     const anyOpen = closable.some((id) => sections[id]?.open !== false);
+
+    // How much height those lines want. Their content rather than the box they are in,
+    // which is what gives way when the dock runs out of room.
+    const [rowsH, setRowsH] = useState(0);
+    const rowsWatch = useRef(null);
+    const rowsRef = useCallback((el) => {
+        if (rowsWatch.current) rowsWatch.current.disconnect();
+        rowsWatch.current = null;
+        if (!el) { setRowsH(0); return; }
+        const measure = () => setRowsH(el.firstElementChild.offsetHeight);
+        measure();
+        if (typeof ResizeObserver === 'undefined') return;
+        rowsWatch.current = new ResizeObserver(measure);
+        rowsWatch.current.observe(el.firstElementChild);
+    }, []);
 
     const onResizeDown = useCallback((e) => {
         e.preventDefault();
@@ -312,10 +332,10 @@ export default function Dock({ side }) {
             // shorter than what is stored: starting from the stored figure
             // would snap the dock back to its full height on the first pixel of
             // a drag that was trying to make it smaller.
-            size: fitDock(dock.size, ceiling),
-            max: ceiling,
+            size: fitDock(dock.size, ceiling - rowsH),
+            max: ceiling - rowsH,
         };
-    }, [dock.size, ceiling, side]);
+    }, [dock.size, ceiling, side, rowsH]);
 
     const onResizeMove = useCallback((e) => {
         const r = resizeRef.current;
@@ -346,7 +366,47 @@ export default function Dock({ side }) {
 
     // Computed even while collapsed: the peek overlay is the same markup and
     // needs the same size, and the collapsed rail does not use it.
-    const style = side === 'bottom' ? { height: fitDock(dock.size, ceiling) } : { width: dock.size };
+    //
+    // `dock.size` is what the panels sharing the row get, whatever is above them. With
+    // none there, the dock is as tall as what it holds and has nothing to resize.
+    const style = side !== 'bottom' ? { width: dock.size }
+        : alone ? { maxHeight: Number.isFinite(ceiling) ? ceiling : undefined }
+            : { height: fitDock(dock.size + rowsH, ceiling) };
+
+    // Taking a drop: the body, and the lines above it, which stand for the body's row.
+    const dropProps = {
+        onDragOver: (e) => {
+            if (!e.dataTransfer.types.includes('text/ubersdr-panel')) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'move';
+            setDropping(true);
+            // Every move, everywhere in the body: the marker follows the
+            // pointer to the nearest gap instead of appearing only when
+            // it happens to be over a panel.
+            setDropAt(nearestSection(e.clientX, e.clientY));
+        },
+        onDragLeave: (e) => {
+            // dragleave also fires crossing between children, and
+            // clearing then makes the marker flicker off and on.
+            if (e.currentTarget.contains(e.relatedTarget)) return;
+            setDropping(false);
+            setDropAt(null);
+        },
+        onDrop: (e) => {
+            setDropping(false);
+            const at = dropAt;
+            setDropAt(null);
+            e.preventDefault();
+            const id = e.dataTransfer.getData('text/ubersdr-panel');
+            if (!id) return;
+            // Wherever the marker was is where it goes — the same answer
+            // the operator was looking at when they let go.
+            if (at) { movePanelNear(id, side, at.id, at.edge); return; }
+            // No marker means no other panel to sit beside: an empty
+            // dock, or one holding only the panel being dragged.
+            movePanel(id, side, null);
+        },
+    };
 
     // Peeking: the dock is collapsed, and the pointer is over its rail.
     //
@@ -421,51 +481,29 @@ export default function Dock({ side }) {
                 </div>
             )}
 
+            {rows.length > 0 && (
+                <div className="dock__rows" onFocus={onBodyFocus} {...dropProps}>
+                    <div className="dock__rows-in" ref={rowsRef}>
+                        {rows.map((id) => <Section key={id} panel={PANEL_BY_ID[id]} dock={side} index={0} />)}
+                    </div>
+                </div>
+            )}
+
             <div
-                className={`dock__body${dropping ? ' is-dropping' : ''}`}
+                className={`dock__body${dropping ? ' is-dropping' : ''}${alone ? ' is-slim' : ''}`}
                 ref={bodyRef}
                 onScroll={onBodyScroll}
                 onFocus={onBodyFocus}
-                onDragOver={(e) => {
-                    if (!e.dataTransfer.types.includes('text/ubersdr-panel')) return;
-                    e.preventDefault();
-                    e.dataTransfer.dropEffect = 'move';
-                    setDropping(true);
-                    // Every move, everywhere in the body: the marker follows the
-                    // pointer to the nearest gap instead of appearing only when
-                    // it happens to be over a panel.
-                    setDropAt(nearestSection(e.clientX, e.clientY));
-                }}
-                onDragLeave={(e) => {
-                    // dragleave also fires crossing between children, and
-                    // clearing then makes the marker flicker off and on.
-                    if (e.currentTarget.contains(e.relatedTarget)) return;
-                    setDropping(false);
-                    setDropAt(null);
-                }}
-                onDrop={(e) => {
-                    setDropping(false);
-                    const at = dropAt;
-                    setDropAt(null);
-                    e.preventDefault();
-                    const id = e.dataTransfer.getData('text/ubersdr-panel');
-                    if (!id) return;
-                    // Wherever the marker was is where it goes — the same answer
-                    // the operator was looking at when they let go.
-                    if (at) { movePanelNear(id, side, at.id, at.edge); return; }
-                    // No marker means no other panel to sit beside: an empty
-                    // dock, or one holding only the panel being dragged.
-                    movePanel(id, side, null);
-                }}
+                {...dropProps}
             >
-                {visible.map((id, i) => (id === pinned ? null : (
+                {shared.map((id, i) => (id === pinned ? null : (
                     <React.Fragment key={id}>
                         {/* Only the bottom dock lays panels out side by side, so
                             only it has anything to split. The side docks size
                             panels to their content and let the dock scroll. */}
                         {side === 'bottom' && i > 0 && (
                             <SectionSplitter
-                                before={visible[i - 1]}
+                                before={shared[i - 1]}
                                 after={id}
                                 weights={weights}
                                 setWeights={setWeights}
@@ -479,8 +517,8 @@ export default function Dock({ side }) {
                             // to. Visible ones: a panel that is hidden, or that
                             // does not apply here, is not somewhere the arrow
                             // can appear to move this one past.
-                            prev={visible[i - 1]}
-                            next={visible[i + 1]}
+                            prev={shared[i - 1]}
+                            next={shared[i + 1]}
                             dropEdge={dropAt && dropAt.id === id ? dropAt.edge : null}
                             weight={side === 'bottom' ? shareOf(weights, id) : undefined}
                             height={side === 'bottom' ? heights[id] : undefined}
@@ -490,14 +528,14 @@ export default function Dock({ side }) {
                 {scrolling === 0 && <div className="dock__empty">Drop a panel here</div>}
             </div>
 
-            <div
+            {!alone && <div
                 className={`dock__resizer dock__resizer--${side}`}
                 onPointerDown={onResizeDown}
                 onPointerMove={onResizeMove}
                 onPointerUp={onResizeUp}
                 onPointerCancel={onResizeUp}
                 onDoubleClick={() => setDockSize(side, side === 'bottom' ? 240 : 320)}
-            />
+            />}
         </div>
     );
 

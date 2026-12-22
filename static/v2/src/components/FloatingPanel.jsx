@@ -13,7 +13,7 @@
 // asked to be logged out of a cluster. Same treatment ExtensionWindow gives a
 // minimised extension, for the same reason.
 
-import React, { useEffect, useRef } from '../react.js';
+import React, { useEffect, useRef, useState } from '../react.js';
 import { DOCKS, UNHIDEABLE, useLayout } from '../layout/LayoutContext.jsx';
 import { useFloatDrag } from '../lib/useFloatDrag.js';
 import { dockBodyAt, nearestPanelGap } from '../lib/panelDrag.js';
@@ -28,6 +28,9 @@ import { useViewport } from '../lib/useViewport.js';
 // Wider than the docked header's, because a window's controls are — see
 // .floatwin__btn.
 const ZOOM_W = 50;
+
+// How far a window held to the room there is stays from its edges.
+const FIT_GAP = 12;
 
 const DOCK_LABEL = { left: 'left dock', right: 'right dock', bottom: 'bottom dock' };
 
@@ -54,8 +57,31 @@ export default function FloatingPanel({ panel, geom, z, bounds, minimised }) {
     // so a window pulled up by a keyboard goes back down when the keyboard
     // does.
     const viewport = useViewport();
-    const drawX = fitX(geom.x, geom.w, viewport.w);
-    const drawY = fitY(geom.y, geom.h, viewport.h);
+    // `fitHeight`: as tall as what is in it, so a bar that wraps onto a second line
+    // grows and one cut down to its minimal view shrinks, and there is never blank
+    // window under it. The height is measured to keep it on screen, and only the width
+    // is stored or dragged. Such a window is also held to the width of the layer, since
+    // it can lay itself out in less.
+    const fit = !!panel.fitHeight;
+    const win = useRef(null);
+    const [tall, setTall] = useState(0);
+    useEffect(() => {
+        const el = win.current;
+        if (!fit || !el || typeof ResizeObserver === 'undefined') return undefined;
+        const ro = new ResizeObserver(() => setTall(el.offsetHeight));
+        ro.observe(el);
+        return () => ro.disconnect();
+    }, [fit]);
+    const layer = fit ? bounds.current : null;
+    const w = layer ? Math.min(geom.w, Math.max(0, layer.width - FIT_GAP * 2)) : geom.w;
+    const h = fit && tall ? tall : geom.h;
+    let drawX = fitX(geom.x, w, viewport.w);
+    let drawY = fitY(geom.y, h, viewport.h);
+    if (layer) {
+        if (w < geom.w) drawX = Math.min(drawX, FIT_GAP);
+        // The layer ends above the bottom dock, which the viewport does not know.
+        drawY = Math.max(0, Math.min(drawY, layer.height - h));
+    }
 
     const head = useRef(null);
     const roomToZoom = useHeaderFits(head, '.floatwin__title', ZOOM_W);
@@ -65,9 +91,9 @@ export default function FloatingPanel({ panel, geom, z, bounds, minimised }) {
         // would jump under the finger by however far it had been pulled.
         // Dragging then writes that position down, which is right — a drag is
         // somebody placing the window, whatever moved it beforehand.
-        geom: { ...geom, x: drawX, y: drawY },
+        geom: { ...geom, x: drawX, y: drawY, w, h },
         bounds,
-        onChange: (patch) => setFloat(panel.id, patch),
+        onChange: ({ h: dragged, ...patch }) => setFloat(panel.id, fit || dragged == null ? patch : { ...patch, h: dragged }),
         onRaise: () => raiseFloat(panel.id),
     });
 
@@ -163,8 +189,10 @@ export default function FloatingPanel({ panel, geom, z, bounds, minimised }) {
 
     return (
         <section
-            className={`floatwin${minimised ? ' floatwin--min' : ''}`}
-            style={{ left: drawX, top: drawY, width: geom.w, height: geom.h, zIndex: 10 + z, ...zoom.style }}
+            className={`floatwin${minimised ? ' floatwin--min' : ''}${fit ? ' floatwin--fit' : ''}`}
+            ref={win}
+            data-float={panel.id}
+            style={{ left: drawX, top: drawY, width: w, height: fit ? undefined : geom.h, zIndex: 10 + z, ...zoom.style }}
             /* Hidden, not merely transparent: visibility takes it out of the
                accessibility tree and out of the tab order too, so a window on the
                strip cannot be tabbed into or read out from where it is not. */
@@ -240,7 +268,7 @@ export default function FloatingPanel({ panel, geom, z, bounds, minimised }) {
 
             <span
                 className="floatwin__grip"
-                title="Resize"
+                title={fit ? 'Drag to change the width' : 'Resize'}
                 onPointerDown={onSizeDown}
                 onPointerMove={onMove}
                 onPointerUp={onEnd}

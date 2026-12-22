@@ -74,7 +74,7 @@ func TestPublicSessionStatsMatchAfterMigration(t *testing.T) {
 
 	// After: aggregate queries over the session tables.
 	sqlStart := time.Now()
-	migrated, err := PublicSessionStatsFromDB(mgr.ReadDB(), startTime, endTime)
+	migrated, err := PublicSessionStatsFromDB(mgr.ReadDB(), startTime, endTime, 0)
 	if err != nil {
 		t.Fatalf("PublicSessionStatsFromDB: %v", err)
 	}

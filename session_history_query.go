@@ -277,8 +277,9 @@ func SynthesiseActivityLogs(records []SessionHistoryRecord, startTime, endTime t
 // in SQL by a second query.
 //
 // Only sessions that ended inside the window count, matching the old behaviour of
-// aggregating session_end events.
-func PublicSessionStatsFromDB(db *sql.DB, startTime, endTime time.Time) (map[string]interface{}, error) {
+// aggregating session_end events. Sessions shorter than minDuration are left out
+// of every figure; 0 counts them all.
+func PublicSessionStatsFromDB(db *sql.DB, startTime, endTime time.Time, minDuration time.Duration) (map[string]interface{}, error) {
 	if db == nil {
 		return nil, fmt.Errorf("session database not configured")
 	}
@@ -286,6 +287,7 @@ func PublicSessionStatsFromDB(db *sql.DB, startTime, endTime time.Time) (map[str
 	// "Regular" auth users only, as the endpoint has always done.
 	const where = `WHERE session.ended_at >= ? AND session.ended_at <= ? AND COALESCE(session.auth_method, '') = ''`
 	args := []interface{}{startTime.Unix(), endTime.Unix()}
+	minSeconds := int64(minDuration / time.Second)
 
 	rows, err := db.Query(`
 		SELECT session.started_at, session.ended_at, COALESCE(session.client_ip, ''),
@@ -322,8 +324,13 @@ func PublicSessionStatsFromDB(db *sql.DB, startTime, endTime time.Time) (map[str
 			return nil, err
 		}
 
-		if totalSessions == 0 || ended < earliest {
+		// Short sessions still show the receiver was up, so they count towards the
+		// span the averages are taken over, and are skipped only after that.
+		if earliest == 0 || ended < earliest {
 			earliest = ended
+		}
+		if minSeconds > 0 && ended-started < minSeconds {
+			continue
 		}
 		totalSessions++
 		if ip != "" {
@@ -367,7 +374,12 @@ func PublicSessionStatsFromDB(db *sql.DB, startTime, endTime time.Time) (map[str
 		return nil, err
 	}
 
-	bands, modes, err := queryBandsAndModes(db, where, args)
+	bandWhere := where
+	if minSeconds > 0 {
+		bandWhere += ` AND session.ended_at - session.started_at >= ?`
+		args = append(args, minSeconds)
+	}
+	bands, modes, err := queryBandsAndModes(db, bandWhere, args)
 	if err != nil {
 		return nil, err
 	}
@@ -376,7 +388,7 @@ func PublicSessionStatsFromDB(db *sql.DB, startTime, endTime time.Time) (map[str
 	// window: a receiver with two days of history must not have its activity
 	// divided by 28.
 	observedStart := startTime
-	if totalSessions > 0 {
+	if earliest > 0 {
 		if t := time.Unix(earliest, 0).UTC(); t.After(startTime) {
 			observedStart = t
 		}

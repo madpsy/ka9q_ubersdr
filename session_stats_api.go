@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -45,6 +46,9 @@ func isValidMode(mode string) bool {
 // - Per-hour average session activity (00-23)
 // - Unique user count (without exposing IPs)
 // - Only includes 'regular' auth users (not bypassed/password)
+// ?min_duration=<seconds> leaves out sessions shorter than that. Only the
+// duration bucket bounds are accepted (60, 300, ...), and the response then
+// carries "min_duration_seconds" so a caller can tell the filter was applied.
 // Rate limited to 1 request per 3 seconds per IP
 func handlePublicSessionStats(w http.ResponseWriter, r *http.Request, config *Config, readDB *sql.DB, rateLimiter *SessionStatsRateLimiter, geoIPService *GeoIPService) {
 	if r.Method != http.MethodGet {
@@ -77,6 +81,16 @@ func handlePublicSessionStats(w http.ResponseWriter, r *http.Request, config *Co
 
 	w.Header().Set("Content-Type", "application/json")
 
+	minDuration, ok := parsePublicMinDuration(r.URL.Query().Get("min_duration"))
+	if !ok {
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{
+			"error":   "invalid_min_duration",
+			"message": "min_duration must be 0 or a duration bucket bound in seconds: 60, 300, 900, 1800, 3600 or 7200",
+		})
+		return
+	}
+
 	// Check if session activity DB is available
 	if readDB == nil {
 		w.WriteHeader(http.StatusServiceUnavailable)
@@ -87,7 +101,7 @@ func handlePublicSessionStats(w http.ResponseWriter, r *http.Request, config *Co
 		return
 	}
 
-	body, err := cachedPublicSessionStats(readDB)
+	body, err := cachedPublicSessionStats(readDB, minDuration)
 	if err != nil {
 		http.Error(w, "Failed to read session statistics", http.StatusInternalServerError)
 		log.Printf("Error reading session statistics: %v", err)
@@ -107,11 +121,35 @@ const (
 	publicSessionStatsCacheTTL = time.Minute
 )
 
-// publicSessionStatsCache holds the last encoded response. Computing it
-// costs about half a second at 60k sessions in the window, and the per-IP rate limit
-// does nothing to stop many clients each paying it.
+// parsePublicMinDuration reads the min_duration query value, in seconds. Only the
+// duration bucket bounds are allowed: every accepted value gets its own cached
+// response, so an open range would let callers force a recompute at will.
+func parsePublicMinDuration(value string) (time.Duration, bool) {
+	if value == "" || value == "0" {
+		return 0, true
+	}
+	seconds, err := strconv.ParseInt(value, 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	for _, b := range publicDurationBuckets[:len(publicDurationBuckets)-1] {
+		if seconds == b.below {
+			return time.Duration(seconds) * time.Second, true
+		}
+	}
+	return 0, false
+}
+
+// publicSessionStatsCache holds the last encoded response per minimum session
+// duration. Computing one costs about half a second at 60k sessions in the
+// window, and the per-IP rate limit does nothing to stop many clients each
+// paying it.
 var publicSessionStatsCache struct {
 	sync.Mutex
+	entries map[time.Duration]publicSessionStatsCacheEntry
+}
+
+type publicSessionStatsCacheEntry struct {
 	body []byte
 	at   time.Time
 }
@@ -120,32 +158,39 @@ var publicSessionStatsCache struct {
 // cached copy is older than publicSessionStatsCacheTTL. The lock is held across
 // the recompute, so concurrent requests on expiry wait for one pass rather than
 // each starting their own. Errors are not cached.
-func cachedPublicSessionStats(readDB *sql.DB) ([]byte, error) {
+func cachedPublicSessionStats(readDB *sql.DB, minDuration time.Duration) ([]byte, error) {
 	c := &publicSessionStatsCache
 	c.Lock()
 	defer c.Unlock()
 
-	if c.body != nil && time.Since(c.at) < publicSessionStatsCacheTTL {
-		return c.body, nil
+	if e, ok := c.entries[minDuration]; ok && time.Since(e.at) < publicSessionStatsCacheTTL {
+		return e.body, nil
 	}
 
 	endTime := time.Now().UTC()
 	startTime := endTime.Add(-publicSessionStatsDays * 24 * time.Hour)
-	stats, err := PublicSessionStatsFromDB(readDB, startTime, endTime)
+	stats, err := PublicSessionStatsFromDB(readDB, startTime, endTime, minDuration)
 	if err != nil {
 		return nil, err
 	}
-	body, err := json.Marshal(map[string]interface{}{
+	response := map[string]interface{}{
 		"period_start": startTime.Format(time.RFC3339),
 		"period_end":   endTime.Format(time.RFC3339),
 		"period_days":  publicSessionStatsDays,
 		"stats":        stats,
-	})
+	}
+	if minDuration > 0 {
+		response["min_duration_seconds"] = int64(minDuration / time.Second)
+	}
+	body, err := json.Marshal(response)
 	if err != nil {
 		return nil, err
 	}
 
-	c.body, c.at = body, endTime
+	if c.entries == nil {
+		c.entries = make(map[time.Duration]publicSessionStatsCacheEntry)
+	}
+	c.entries[minDuration] = publicSessionStatsCacheEntry{body: body, at: endTime}
 	return body, nil
 }
 

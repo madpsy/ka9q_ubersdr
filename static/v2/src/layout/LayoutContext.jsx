@@ -10,11 +10,13 @@
 // An id the registry does not currently know is *parked*, not discarded — see
 // parkedIds below.
 
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from '../react.js';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from '../react.js';
 import { PANELS, PANEL_BY_ID } from '../panels/registry.jsx';
 import { MOBILE_QUERY, TOUCH_QUERY } from '../lib/useMediaQuery.js';
 import { cleanScale } from '../lib/panelScale.js';
 import { PINNABLE } from '../lib/dockPin.js';
+import { NO_WIDGETS, cleanSize, cleanWidgets } from '../lib/widgets.js';
+import { useWidgetMode } from '../lib/useShell.js';
 
 const STORAGE_KEY = 'ubersdr.v2.layout';
 const VERSION = 1;
@@ -290,6 +292,11 @@ export function defaultLayout(env = machine()) {
         // desktops and skip everything else, and a dock that scrolls is a
         // desktop concern above all. See pinDefault().
         pinDefaulted: true,
+        // The docks' other face: which widgets are open, and at what size. Kept
+        // beside the docks rather than instead of them — `collapsed` and each
+        // section's `open` are left alone while widgets are in use, so switching
+        // back finds the panels exactly as they were left. See lib/widgets.js.
+        widgets: { ...NO_WIDGETS },
     };
 }
 
@@ -449,6 +456,7 @@ export function reconcile(stored, env = machine()) {
     // The desktop flag's own one-shot, read the same way and recorded the same
     // way — see DEFAULT_MINIMAL_LATECOMERS.
     const defaultMinimal = !stored.minimalDefaulted;
+    base.widgets = cleanWidgets(stored.widgets, keep);
     base.sections = {};
     const { phone, touch } = env;
     for (const p of PANELS) {
@@ -614,8 +622,29 @@ function load() {
 
 const LayoutContext = createContext(null);
 
+// A widget opened, or closed. Opening appends: the order they were opened in is
+// the order they are placed in, so a new one works round the ones already there.
+export function withWidget(l, id, open) {
+    const now = (l.widgets && l.widgets.open) || [];
+    if (now.includes(id) === !!open) return l;
+    return {
+        ...l,
+        widgets: {
+            ...NO_WIDGETS,
+            ...l.widgets,
+            open: open ? [...now, id] : now.filter((w) => w !== id),
+        },
+    };
+}
+
 export function LayoutProvider({ children }) {
     const [layout, setLayout] = useState(load);
+    // The docks drawn as rails of icons. Two things below mean something
+    // different then — "reveal this panel", and putting one in a dock — and both
+    // are callbacks that outlive the render, hence the ref.
+    const widgetMode = useWidgetMode();
+    const asWidgets = useRef(widgetMode);
+    asWidgets.current = widgetMode;
 
     useEffect(() => {
         try { localStorage.setItem(STORAGE_KEY, JSON.stringify(layout)); } catch (e) { /* ignore */ }
@@ -705,7 +734,9 @@ export function LayoutProvider({ children }) {
         // missed by the fourth.
         if (hidden && id === UNHIDEABLE) return;
         setLayout((l) => ({
-            ...l,
+            // Hidden is put away altogether: shown again, it comes back as an
+            // icon and not as a widget that opened itself.
+            ...(hidden ? withWidget(l, id, false) : l),
             sections: { ...l.sections, [id]: { ...l.sections[id], hidden } },
         }));
     }, []);
@@ -740,15 +771,16 @@ export function LayoutProvider({ children }) {
                 // A floating panel is always expanded; a collapsed window with
                 // nothing but a title bar is just clutter.
                 sections[id] = { ...sections[id], open: true };
-                return { ...l, docks, floats, floatOrder, sections };
+                return { ...withWidget(l, id, false), docks, floats, floatOrder, sections };
             }
 
             delete floats[id];
             const target = docks[dock];
             const at = index == null ? target.panels.length : Math.max(0, Math.min(target.panels.length, index));
             target.panels = [...target.panels.slice(0, at), id, ...target.panels.slice(at)];
-            // Moving a panel into a collapsed dock should reveal it.
-            if (target.collapsed) target.collapsed = false;
+            // Moving a panel into a collapsed dock should reveal it. On a rail
+            // its icon already has, and `collapsed` belongs to the panels.
+            if (target.collapsed && !asWidgets.current) target.collapsed = false;
             return { ...l, docks, floats, floatOrder, sections };
         });
     }, []);
@@ -777,7 +809,7 @@ export function LayoutProvider({ children }) {
             docks[dock] = {
                 ...docks[dock],
                 panels: insertNear(docks[dock].panels, id, anchorId, edge),
-                collapsed: false,
+                collapsed: asWidgets.current ? docks[dock].collapsed : false,
             };
             return {
                 ...l,
@@ -833,6 +865,14 @@ export function LayoutProvider({ children }) {
             }
             const dock = DOCKS.find((d) => l.docks[d].panels.includes(id));
             if (!dock) return { ...l, sections };
+            // As widgets the whole answer is to open it, and what the panels
+            // were doing is not disturbed.
+            if (asWidgets.current) {
+                return withWidget({
+                    ...l,
+                    sections: { ...l.sections, [id]: { ...l.sections[id], hidden: false } },
+                }, id, true);
+            }
             return { ...l, sections, docks: { ...l.docks, [dock]: { ...l.docks[dock], collapsed: false } } };
         });
     }, []);
@@ -932,6 +972,42 @@ export function LayoutProvider({ children }) {
         });
     }, []);
 
+    // Opened by a click and open until the next one — see lib/widgetPeek.js for
+    // the kind that is open because the pointer is on it, which is not stored.
+    const setWidgetOpen = useCallback((id, open) => {
+        setLayout((l) => withWidget(l, id, open));
+    }, []);
+
+    // Gives one the first claim on its place, ahead of those opened before it.
+    // For the one somebody has just sized by hand: it was drawn round while the
+    // drag ran, and has to go on being when the drag ends.
+    const settleWidget = useCallback((id) => {
+        setLayout((l) => {
+            const open = (l.widgets && l.widgets.open) || [];
+            if (!open.includes(id) || open[0] === id) return l;
+            return { ...l, widgets: { ...l.widgets, open: [id, ...open.filter((w) => w !== id)] } };
+        });
+    }, []);
+
+    // Several at once, in one write. The caller says which: it knows what is on
+    // screen, and one stored open for a panel this receiver has not got is not.
+    const closeWidgets = useCallback((ids) => {
+        setLayout((l) => ids.reduce((acc, id) => withWidget(acc, id, false), l));
+    }, []);
+
+    // null puts a widget back to its automatic size.
+    const setWidgetSize = useCallback((id, size) => {
+        setLayout((l) => {
+            const sizes = { ...(l.widgets && l.widgets.sizes) };
+            const next = size && cleanSize(size);
+            const cur = sizes[id];
+            if (!next && !cur) return l;
+            if (next && cur && next.w === cur.w && next.h === cur.h) return l;
+            if (next) sizes[id] = next; else delete sizes[id];
+            return { ...l, widgets: { ...NO_WIDGETS, ...l.widgets, sizes } };
+        });
+    }, []);
+
     const resetLayout = useCallback(() => setLayout(defaultLayout()), []);
 
     const value = useMemo(() => ({
@@ -962,8 +1038,14 @@ export function LayoutProvider({ children }) {
         movePanelNear,
         swapPanels,
         revealPanel,
+        widgetMode,
+        widgets: layout.widgets,
+        setWidgetOpen,
+        closeWidgets,
+        settleWidget,
+        setWidgetSize,
         resetLayout,
-    }), [layout, toggleDock, setDockCollapsed, setDockSize, toggleSection, closeSections, toggleSectionMinimal, setSectionScale, setSectionHidden, movePanel, movePanelNear,
+    }), [layout, widgetMode, setWidgetOpen, closeWidgets, settleWidget, setWidgetSize, toggleDock, setDockCollapsed, setDockSize, toggleSection, closeSections, toggleSectionMinimal, setSectionScale, setSectionHidden, movePanel, movePanelNear,
         swapPanels, revealPanel, setFloat, setFloatMin, raiseFloat, placementOf, setWeights, setPanelHeight, togglePin, resetLayout]);
 
     return <LayoutContext.Provider value={value}>{children}</LayoutContext.Provider>;

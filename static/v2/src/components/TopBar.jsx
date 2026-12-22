@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from '../react.js';
 import { useRadio, useMeters } from '../radio/RadioContext.jsx';
 import { useDisplay, UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_STEP } from '../display/DisplayContext.jsx';
-import { useLayout } from '../layout/LayoutContext.jsx';
+import { DOCKS, useLayout } from '../layout/LayoutContext.jsx';
 import { Button, Icon, Slider } from './ui.jsx';
 import LinksMenu from './LinksMenu.jsx';
 import ShareMenu from './ShareMenu.jsx';
@@ -29,6 +29,7 @@ import { onFreqEntry } from '../lib/freqEntry.js';
 import useDigitWheel from '../lib/useDigitWheel.js';
 import { haptic } from '../lib/haptics.js';
 import { HOVER_QUERY, useMediaQuery } from '../lib/useMediaQuery.js';
+import { useWidgetDocks } from '../lib/useWidgetDocks.js';
 import { useRoomFor } from '../lib/useRoomFor.js';
 import { useFitScale } from '../lib/useFitScale.js';
 import { gradeTone, subscribeSpaceWeather } from '../lib/spaceWeather.js';
@@ -403,7 +404,10 @@ export default function TopBar({ compact }) {
     const display = useDisplay();
     // revealPanel for the callsign lookup below — the panel is the answer to it
     // inside an app, so it has to be brought out before the result arrives.
-    const { docks, toggleDock, revealPanel } = useLayout();
+    const { docks, toggleDock, revealPanel, widgetMode, widgets, closeWidgets } = useLayout();
+    const widgetDocks = useWidgetDocks();
+    const openWidgets = widgetMode
+        ? widgets.open.filter((id) => DOCKS.some((side) => widgetDocks[side].includes(id))) : [];
     // Eight was already close to this; ten so the two live readings in this bar
     // tick together rather than beating against each other, which is visible as
     // the strip repainting at the sum of the two rates rather than at either.
@@ -979,9 +983,26 @@ export default function TopBar({ compact }) {
 
             {!compact && (
                 <div className="topbar__docks">
-                    <Button size="sm" variant="ghost" active={!docks.left.collapsed} title="Left panels" icon={<Icon.ChevronLeft />} onClick={() => toggleDock('left')} />
-                    <Button size="sm" variant="ghost" active={!docks.bottom.collapsed} title="Bottom panels" icon={<Icon.Chevron />} onClick={() => toggleDock('bottom')} />
-                    <Button size="sm" variant="ghost" active={!docks.right.collapsed} title="Right panels" icon={<Icon.ChevronRight />} onClick={() => toggleDock('right')} />
+                    {/* The docks as widgets have nothing to collapse: a rail is
+                        always there and its panels are each open or not. What
+                        there is to do from here is to put the open ones away. */}
+                    {widgetMode ? (
+                        <Button
+                            size="sm"
+                            variant="ghost"
+                            title="Close all open widgets"
+                            aria-label="Close all open widgets"
+                            icon={<Icon.Collapse />}
+                            disabled={!openWidgets.length}
+                            onClick={() => closeWidgets(openWidgets)}
+                        />
+                    ) : (
+                        <>
+                            <Button size="sm" variant="ghost" active={!docks.left.collapsed} title="Left panels" icon={<Icon.ChevronLeft />} onClick={() => toggleDock('left')} />
+                            <Button size="sm" variant="ghost" active={!docks.bottom.collapsed} title="Bottom panels" icon={<Icon.Chevron />} onClick={() => toggleDock('bottom')} />
+                            <Button size="sm" variant="ghost" active={!docks.right.collapsed} title="Right panels" icon={<Icon.ChevronRight />} onClick={() => toggleDock('right')} />
+                        </>
+                    )}
                     {/* Beside the three dock buttons because it governs what
                         they leave behind: with the docks collapsed, this is
                         what decides whether resting on a rail opens it. Same
@@ -1000,8 +1021,8 @@ export default function TopBar({ compact }) {
                             variant="ghost"
                             active={display.hoverPanels !== false}
                             title={display.hoverPanels !== false
-                                ? 'Collapsed panels open on hover — click to turn that off'
-                                : 'Collapsed panels stay shut until clicked — click to open them on hover'}
+                                ? `${widgetMode ? 'Widgets' : 'Collapsed panels'} open on hover — click to turn that off`
+                                : `${widgetMode ? 'Widgets' : 'Collapsed panels'} stay shut until clicked — click to open them on hover`}
                             aria-label="Show panels on hover"
                             icon={<Icon.Eye />}
                             onClick={() => display.set({ hoverPanels: display.hoverPanels === false })}

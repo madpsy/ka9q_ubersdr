@@ -58,7 +58,10 @@ export function nearestPanelGap(body, clientX, clientY, side, moving) {
 }
 
 /**
- * The dock body under a point, if any, as `{ el, side }`.
+ * The dock body under a point, if any, as `{ el, side }` — or the rail of icons,
+ * where the docks are drawn as widgets. The whole rail rather than the list in
+ * it: the rail reaches the edge of the screen, and an empty one has no list to
+ * speak of. Both carry `data-dock`, and both hold their panels in order.
  *
  * `elementsFromPoint` rather than `elementFromPoint`: during a float drag the
  * window being dragged is itself under the pointer, and the singular call would
@@ -67,7 +70,7 @@ export function nearestPanelGap(body, clientX, clientY, side, moving) {
 export function dockBodyAt(clientX, clientY) {
     if (typeof document === 'undefined' || !document.elementsFromPoint) return null;
     for (const el of document.elementsFromPoint(clientX, clientY)) {
-        const body = el.closest && el.closest('.dock__body');
+        const body = el.closest && el.closest('.dock__body, .widgetrail');
         if (!body) continue;
         const dock = body.closest('[data-dock]');
         const side = dock && dock.dataset ? dock.dataset.dock : '';

@@ -3,7 +3,7 @@
 
 import React from '../react.js';
 
-function Svg({ children, size = 16, ...rest }) {
+export function Svg({ children, size = 16, ...rest }) {
     return (
         <svg
             width={size}

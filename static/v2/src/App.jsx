@@ -1,10 +1,11 @@
 import React, { useEffect, useRef } from './react.js';
 import { RadioProvider, useRadio } from './radio/RadioContext.jsx';
 import { DisplayProvider } from './display/DisplayContext.jsx';
-import { onShell, readShell, resolveShell } from './lib/shellPref.js';
 import { LayoutProvider, useLayout } from './layout/LayoutContext.jsx';
-import { MOBILE_QUERY, useMediaQuery, useTelevision } from './lib/useMediaQuery.js';
+import { useShellInForce, useWidgetMode } from './lib/useShell.js';
 import Dock from './components/Dock.jsx';
+import WidgetRail from './components/WidgetRail.jsx';
+import WidgetLayer from './components/WidgetLayer.jsx';
 import TopBar from './components/TopBar.jsx';
 import SpectrumGrid from './components/SpectrumGrid.jsx';
 import MobileShell from './components/MobileShell.jsx';
@@ -55,7 +56,7 @@ import { subscribeSpots } from './lib/spotStore.js';
  * the cursor instead of the window's top-left corner sitting on it, which reads
  * as the window having jumped down and right on release.
  */
-function Centre() {
+function Centre({ widgets }) {
     const { movePanel, setFloat } = useLayout();
     const [over, setOver] = React.useState(false);
 
@@ -92,6 +93,7 @@ function Centre() {
         >
             <SpectrumGrid />
             <FloatingLayer />
+            {widgets && <WidgetLayer />}
         </main>
     );
 }
@@ -101,17 +103,24 @@ function Centre() {
 const GRAB_X = 60;
 const GRAB_Y = 12;
 
+// The docks, or the same docks as rails of icons — the Display panel's setting.
+//
+// One tree with the edges swapped, rather than a shell for each: Centre has to
+// keep its place in it, or changing the setting would remount the spectrum and
+// throw the waterfall's history away.
 function DesktopShell() {
+    const widgets = useWidgetMode();
+    const Edge = widgets ? WidgetRail : Dock;
     return (
         <div className="shell">
             <TopBar />
             <div className="shell__main">
-                <Dock side="left" />
+                <Edge side="left" />
                 <div className="shell__column">
-                    <Centre />
-                    <Dock side="bottom" />
+                    <Centre widgets={widgets} />
+                    <Edge side="bottom" />
                 </div>
-                <Dock side="right" />
+                <Edge side="right" />
             </div>
         </div>
     );
@@ -198,14 +207,7 @@ function AudioDefaults() {
 // receiver is running, and swapping shell is exactly the sort of change that
 // must not need a reload to appear.
 function Shell() {
-    const narrow = useMediaQuery(MOBILE_QUERY);
-    // The third answer, and the only one of the three that is a default rather
-    // than a measurement: a television has room for the docks and no way to
-    // work them. See resolveShell.
-    const tv = useTelevision();
-    const [shell, setShell] = React.useState(readShell);
-    React.useEffect(() => onShell(setShell), []);
-    return resolveShell(shell, narrow, tv) === 'minimal' ? <MobileShell /> : <DesktopShell />;
+    return useShellInForce() === 'minimal' ? <MobileShell /> : <DesktopShell />;
 }
 
 export default function App() {

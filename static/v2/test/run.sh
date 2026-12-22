@@ -500,6 +500,8 @@ esbuild layout.entry.js --bundle --format=cjs --platform=node \
     --outfile=.build/layout.cjs --log-level=warning
 esbuild custompanels.entry.js --bundle --format=cjs --platform=node \
     --outfile=.build/custompanels.cjs --log-level=warning
+esbuild widgets.entry.js --bundle --format=cjs --platform=node \
+    --outfile=.build/widgets.cjs --log-level=warning
 esbuild layoutpanel.entry.js --bundle --format=cjs --platform=node \
     --outfile=.build/layoutpanel.cjs --log-level=warning
 esbuild dockpin.entry.js --bundle --format=cjs --platform=node \
@@ -747,6 +749,7 @@ node dispatch.test.js
 node layout.test.js
 node custompanels.test.js
 node layoutpanel.test.js
+node widgets.test.js
 node dockpin.test.js
 node filterreset.test.js
 node tunestep.test.js

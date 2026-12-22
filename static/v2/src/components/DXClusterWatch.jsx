@@ -50,7 +50,7 @@ import {
 
 export default function DXClusterWatch() {
     const { serverInfo } = useRadio();
-    const { placementOf, sections } = useLayout();
+    const { placementOf, sections, widgetMode } = useLayout();
     const mobile = useMediaQuery(MOBILE_QUERY);
     const feeds = useFeedsAllowed();
 
@@ -62,7 +62,7 @@ export default function DXClusterWatch() {
     // The same test the panel's signpost makes, from the same layout state, so the
     // two cannot disagree about where the panel is. See useDockRoom.
     const where = placementOf(PANEL_ID);
-    const cramped = !mobile && (where === 'left' || where === 'right');
+    const cramped = !mobile && !widgetMode && (where === 'left' || where === 'right');
     const hidden = !!sections[PANEL_ID]?.hidden;
     const wanted = dxSessionWanted({
         available: dxClusterAvailable(serverInfo), cramped, hidden, feeds,

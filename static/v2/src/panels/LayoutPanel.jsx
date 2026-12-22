@@ -57,7 +57,7 @@ function PanelRow({ panel, hidden, onShown, placement, onPlace, minimal }) {
 }
 
 export default function LayoutPanel({ minimal }) {
-    const { sections, movePanel, setSectionHidden, resetLayout, placementOf } = useLayout();
+    const { sections, movePanel, setSectionHidden, resetLayout, placementOf, widgetMode } = useLayout();
     const d = useDisplay();
     const applies = usePanelApplies();
 
@@ -132,8 +132,9 @@ export default function LayoutPanel({ minimal }) {
                     <div className="divider" />
 
                     <div className="note note--tight">
-                        Drag a panel by its header to move it between docks, or
-                        set its place here. Drag a dock edge to resize.{' '}
+                        {widgetMode
+                            ? 'Drag an icon to reorder it or move it to another edge, or set its place here. Drag a widget’s corner to resize it.'
+                            : 'Drag a panel by its header to move it between docks, or set its place here. Drag a dock edge to resize.'}{' '}
                         <strong>Float</strong> detaches a panel into a window you
                         can move and resize; − parks it in the strip along the
                         bottom, and × drops it back into its dock.

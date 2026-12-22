@@ -49,12 +49,15 @@ export function floatSize(want = FLOAT_FALLBACK) {
  * replacing a usable panel with two buttons that lead nowhere. The panel keeps its dock
  * in the stored layout for when the same layout is opened on a desktop, which is why the
  * placement still says 'left' there and has to be ignored.
+ *
+ * Nor as a widget, which opens over the spectrum at whatever width the panel asks for —
+ * the edge its icon sits on says nothing about how much room it has.
  */
 export function useDockRoom(id, want = FLOAT_FALLBACK) {
-    const { placementOf, movePanel, setFloat, floats } = useLayout();
+    const { placementOf, movePanel, setFloat, floats, widgetMode } = useLayout();
     const mobile = useMediaQuery(MOBILE_QUERY);
     const where = placementOf(id);
-    const cramped = !mobile && (where === 'left' || where === 'right');
+    const cramped = !mobile && !widgetMode && (where === 'left' || where === 'right');
 
     const toBottom = () => movePanel(id, 'bottom', null);
 

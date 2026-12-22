@@ -44,6 +44,10 @@
 //                a window instead of putting it in a dock, and takes
 //                { w, h, anchor }, the anchor being resolved against the
 //                floating layer once it has measured — see FloatingLayer.
+//   widget       optional { w, h }: the size it opens at where the docks are
+//                drawn as widgets, for one that wants more than the ordinary
+//                width or a height that is not its content's. See widgetSize in
+//                lib/widgets.js.
 //   requires     optional (serverInfo, env) => bool; false hides the panel
 //                entirely — see usePanelApplies() at the foot of this file.
 //                A host can also hide any panel by id, without a predicate
@@ -52,6 +56,7 @@
 
 import React, { useCallback, useEffect, useState } from '../react.js';
 import Icon from '../components/icons.jsx';
+import PanelIcon from '../components/panelIcons.jsx';
 import { useRadio } from '../radio/RadioContext.jsx';
 import { useExtensions } from '../extensions/ExtensionsContext.jsx';
 import { hiddenByHost } from '../lib/hostPanels.js';
@@ -268,6 +273,7 @@ const BUILT_IN = [
         id: 'ifspectrum',
         title: 'IF Spectrum',
         icon: <Icon.Span />,
+        widget: { w: 380 },
         dock: 'left',
         defaultOpen: false,
         minimal: true,
@@ -290,7 +296,7 @@ const BUILT_IN = [
     {
         id: 'iqdemod',
         title: 'IQ Demod',
-        icon: <Icon.Waves />,
+        icon: <PanelIcon.Constellation />,
         dock: 'left',
         defaultOpen: false,
         minimal: true,
@@ -327,6 +333,7 @@ const BUILT_IN = [
         id: 'spots',
         title: 'Spots',
         icon: <Icon.Target />,
+        widget: { w: 420, h: 520 },
         dock: 'left',
         // As with the callsign panel: `fill` only bites in the bottom dock, so
         // it stays declared for anyone who drags it there. The table is wide,
@@ -371,7 +378,8 @@ const BUILT_IN = [
     {
         id: 'dxpeditions',
         title: 'DXpeditions',
-        icon: <Icon.Compass />,
+        icon: <PanelIcon.Globe />,
+        widget: { w: 380 },
         dock: 'left',
         defaultOpen: false,
         minimal: true,
@@ -405,7 +413,7 @@ const BUILT_IN = [
     {
         id: 'ncdxf',
         title: 'NCDXF Beacons',
-        icon: <Icon.Announce />,
+        icon: <PanelIcon.Beacon />,
         dock: 'left',
         defaultOpen: false,
         minimal: true,
@@ -416,6 +424,7 @@ const BUILT_IN = [
         id: 'callsign',
         title: 'Callsign lookup',
         icon: <Icon.Search />,
+        widget: { w: 360, h: 480 },
         dock: 'left',
         // `fill` only takes effect in the bottom dock, so it stays declared: it
         // says what this panel should do if someone moves it there. In a side
@@ -486,7 +495,7 @@ const BUILT_IN = [
     {
         id: 'doppler',
         title: 'Doppler',
-        icon: <Icon.Waves />,
+        icon: <PanelIcon.Doppler />,
         dock: 'left',
         defaultOpen: false,
         minimal: true,
@@ -548,7 +557,7 @@ const BUILT_IN = [
     {
         id: 'hfdl',
         title: 'HFDL',
-        icon: <Icon.Waves />,
+        icon: <PanelIcon.Plane />,
         dock: 'left',
         defaultOpen: false,
         minimal: true,
@@ -597,6 +606,7 @@ const BUILT_IN = [
         id: 'bandspectrum',
         title: 'Band Spectrum',
         icon: <Icon.ViewSpectrum />,
+        widget: { w: 380 },
         dock: 'left',
         defaultOpen: false,
         minimal: true,
@@ -609,6 +619,7 @@ const BUILT_IN = [
         id: 'spectrogram',
         title: 'Spectrogram',
         icon: <Icon.ViewWaterfall />,
+        widget: { w: 420 },
         dock: 'left',
         // Ships collapsed, and collapsed means silent: Section mounts a panel's
         // body only while its section is open, so a closed one has no image
@@ -693,7 +704,7 @@ const BUILT_IN = [
     {
         id: 'radiocontrol',
         title: 'Radio control',
-        icon: <Icon.Radio />,
+        icon: <PanelIcon.Transceiver />,
         dock: 'left',
         defaultOpen: false,
         // Minimal: the rig's frequency, mode and TX state — the readout is the
@@ -737,7 +748,7 @@ const BUILT_IN = [
     {
         id: 'localbookmarks',
         title: 'Local bookmarks',
-        icon: <Icon.Bookmark />,
+        icon: <PanelIcon.OwnBookmark />,
         dock: 'left',
         defaultOpen: false,
         minimal: true,
@@ -750,7 +761,7 @@ const BUILT_IN = [
     {
         id: 'topfreq',
         title: 'Most used',
-        icon: <Icon.Gauge />,
+        icon: <PanelIcon.Star />,
         dock: 'left',
         defaultOpen: false,
         minimal: true,
@@ -977,12 +988,12 @@ const BUILT_IN = [
     {
         id: 'noise',
         title: 'Noise reduction',
-        icon: <Icon.Waves />,
+        icon: <PanelIcon.Quiet />,
         dock: 'right',
         minimal: true,
         Component: NoisePanel,
     },
-    { id: 'filters', title: 'Audio filters', icon: <Icon.Sliders />, dock: 'right', defaultOpen: false, Component: AudioFiltersPanel },
+    { id: 'filters', title: 'Audio filters', icon: <PanelIcon.Equaliser />, dock: 'right', defaultOpen: false, Component: AudioFiltersPanel },
     // Spoken frequency and mode, for operating without watching the screen.
     // Ships collapsed and switched off: a receiver that starts talking on its
     // own is one somebody has to work out how to silence.
@@ -1010,7 +1021,7 @@ const BUILT_IN = [
     {
         id: 'announcements',
         title: 'Announcements',
-        icon: <Icon.Announce />,
+        icon: <PanelIcon.Megaphone />,
         dock: 'right',
         defaultOpen: false,
         minimal: true,
@@ -1036,13 +1047,14 @@ const BUILT_IN = [
     {
         id: 'scope',
         title: 'Audio scope',
-        icon: <Icon.Waves />,
+        icon: <PanelIcon.Scope />,
+        widget: { w: 380 },
         dock: 'right',
         defaultOpen: false,
         minimal: true,
         Component: ScopePanel,
     },
-    { id: 'display', title: 'Display', icon: <Icon.Sliders />, dock: 'right', defaultOpen: false, Component: DisplayPanel },
+    { id: 'display', title: 'Display', icon: <PanelIcon.Monitor />, dock: 'right', defaultOpen: false, Component: DisplayPanel },
     // Who else is on the receiver, as a list or as dots across the bands, and the
     // map popup that shows where they are.
     // Minimal: the chosen view without the count, the switch and the map button.
@@ -1115,7 +1127,7 @@ const BUILT_IN = [
     {
         id: 'layout',
         title: 'Layout',
-        icon: <Icon.Layers />,
+        icon: <PanelIcon.Arrange />,
         dock: 'right',
         defaultOpen: false,
         minimal: true,
@@ -1168,7 +1180,8 @@ const BUILT_IN = [
     {
         id: 'dxcluster',
         title: 'DX cluster',
-        icon: <Icon.Packet />,
+        icon: <PanelIcon.Terminal />,
+        widget: { w: 680, h: 460 },
         dock: 'left',
         fill: true,
         minimal: true,
@@ -1185,6 +1198,7 @@ const BUILT_IN = [
         id: 'extensions',
         title: 'Extensions',
         icon: <Icon.Plug />,
+        widget: { w: 380 },
         dock: 'bottom',
         // A launcher: a list of a few names needs half the width its neighbours
         // do, and the room is better spent on chat or the spot tables.
@@ -1203,7 +1217,8 @@ const BUILT_IN = [
     {
         id: 'voice',
         title: 'Voice activity',
-        icon: <Icon.Mic />,
+        icon: <PanelIcon.Speech />,
+        widget: { w: 420, h: 440 },
         dock: 'bottom',
         fill: true,
         // Two short lines per detection, so it reads fine at half width.
@@ -1226,6 +1241,7 @@ const BUILT_IN = [
         id: 'chat',
         title: 'Chat',
         icon: <Icon.Chat />,
+        widget: { w: 560, h: 420 },
         dock: 'bottom',
         fill: true,
         minimal: true,
@@ -1255,7 +1271,8 @@ const BUILT_IN = [
     {
         id: 'log',
         title: 'Events',
-        icon: <Icon.Sliders />,
+        icon: <PanelIcon.Entries />,
+        widget: { w: 460, h: 380 },
         dock: 'bottom',
         defaultOpen: false,
         defaultHidden: true,

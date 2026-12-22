@@ -80,8 +80,8 @@ src/
     RadioContext.jsx    the one place that owns the radio
   display/          spectrum/waterfall appearance settings
   extensions/       decoders that open in their own window — see "Extensions"
-  layout/           dock layout state and persistence
-  components/       chrome: docks, sections, top bar, spectrum canvas
+  layout/           dock layout state and persistence, and which widgets are open
+  components/       chrome: docks, sections, widget rails, top bar, spectrum canvas
   panels/           panel bodies + registry.jsx
   lib/              formatting, palettes, throttle, media query
 ```
@@ -110,6 +110,38 @@ cascade so a second float does not land on the first, and clicking one raises it
 
 Floating is desktop-only — `MobileShell` ignores it and shows every panel in its
 sheet list, since a draggable window on a phone is not useful.
+
+### Widgets
+
+**Display → Docks → Widgets** draws the three docks as slim rails of icons
+instead of stacks of panels, and gives the spectrum the room. Resting the pointer
+on an icon opens its panel over the spectrum; clicking keeps it open until it is
+clicked again. The panels are the same components in the same order on the same
+edges, so this is a second way of *drawing* the layout and not a second layout:
+`docks` is shared, and `collapsed` and each section's `open` are left untouched,
+so switching back finds the panels as they were. Which widgets are open, and any
+size they were dragged to, is `layout.widgets`.
+
+* **Desktop only.** `widgetsInForce` (`lib/widgets.js`) is the one test, and is
+  false in the phone layout whatever is stored.
+* **They open over the spectrum and never resize it**, and switching does not
+  remount it, so no waterfall history is lost either way.
+* **Placement** is `placeWidgets`: beside the icon if there is room, otherwise the
+  nearest clear space. Any number can be open. One that is open does not move
+  because another opened or closed, and the one the pointer is in does not move at
+  all. When nothing is clear they overlap, last used in front, leaving every title
+  bar in reach; resting on an icon brings its open widget forward. They keep below
+  the spectrum's toolbar and off the strip of minimised windows.
+* **Hovering** is `lib/widgetPeek.js`, a store outside React with its timings in
+  one place. A hovered widget goes round the open ones, to exactly where a click
+  would leave it, and waits while the pointer is on its way there. It does not
+  close while something in it is being typed into, dragged or chosen from a list,
+  or has a dialog open. **Show panels on hover** turns it off.
+* **Moving one**: drag an icon along its rail or on to another edge, or drag an
+  icon or an open widget's title bar out over the spectrum to float it.
+* **Every panel's icon has to be its own**, there being no title beside it on a
+  rail; `test/widgets.test.js` fails if two are alike. A panel that wants a
+  particular size as a widget asks for it in the registry (`widget: { w, h }`).
 
 ### Resizing
 

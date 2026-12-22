@@ -2,6 +2,7 @@ import React, { useEffect, useState } from '../react.js';
 import { resolveMaxFps, resolveZoomAnchor, useDisplay } from '../display/DisplayContext.jsx';
 import { onShell, readShell, resolveShell, shellChoosable, writeShell } from '../lib/shellPref.js';
 import { useRadio } from '../radio/RadioContext.jsx';
+import { useLayout } from '../layout/LayoutContext.jsx';
 import { PALETTE_NAMES, paletteGradient } from '../lib/palettes.js';
 import { markColors } from '../display/uiConfig.js';
 import { MAX_SECONDS, MIN_SECONDS } from '../lib/dss.js';
@@ -39,6 +40,7 @@ const FPS_CHOICES = [0, 60, 30, 20, 15, 10];
 export default function DisplayPanel() {
     const d = useDisplay();
     const { serverInfo, actions, tuning } = useRadio();
+    const { placementOf, setWidgetOpen, widgetMode } = useLayout();
     const audioClass = useAudioClass();
     // Whether the receiver's clock can be offered for the waterfall stamps.
     const rxZoneKnown = receiverOffsetMin(serverInfo && serverInfo.receiver) != null;
@@ -118,6 +120,38 @@ export default function DisplayPanel() {
             </Field>
 
             <UiColors />
+
+            {/* Where there are docks to draw either way — so never on a phone,
+                nor on a tablet showing the simple layout. Up here rather than
+                beside the hover switch because choosing Widgets takes the dock
+                this panel is in away with it: the panel is left open as a widget,
+                scrolled to its top, and the way back should be in sight there. */}
+            {!mobile && shellNow === 'full' && (
+                <Field label="Docks">
+                    <Segmented
+                        size="sm"
+                        value={d.dockStyle === 'widgets' ? 'widgets' : 'panels'}
+                        onChange={(v) => {
+                            d.set({ dockStyle: v });
+                            if (v === 'widgets' && placementOf('display') !== 'float') {
+                                setWidgetOpen('display', true);
+                            }
+                        }}
+                        options={[
+                            {
+                                value: 'panels',
+                                label: 'Panels',
+                                title: 'Panels stacked in docks either side of the spectrum and under it',
+                            },
+                            {
+                                value: 'widgets',
+                                label: 'Widgets',
+                                title: 'A slim row of icons along each edge. Rest on one to see its panel over the spectrum, click it to keep the panel open, click again to close it',
+                            },
+                        ]}
+                    />
+                </Field>
+            )}
 
             <Field label="View">
                 <Segmented
@@ -693,7 +727,9 @@ export default function DisplayPanel() {
                 <Switch
                     checked={d.hoverPanels !== false}
                     onChange={(v) => d.set({ hoverPanels: v })}
-                    title="Resting the pointer on a collapsed dock's rail slides it out over the receiver, and moving away puts it back. Clicking the rail still opens or closes the dock for good"
+                    title={widgetMode
+                        ? 'Resting the pointer on an icon opens its panel over the receiver, and moving away puts it back. Clicking the icon still opens or closes it for good'
+                        : "Resting the pointer on a collapsed dock's rail slides it out over the receiver, and moving away puts it back. Clicking the rail still opens or closes the dock for good"}
                 />
             </Field>
 

@@ -3,6 +3,7 @@ import { useRadio, useMeters } from '../radio/RadioContext.jsx';
 import { useDisplay, UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_STEP } from '../display/DisplayContext.jsx';
 import { DOCKS, useLayout } from '../layout/LayoutContext.jsx';
 import { Button, Icon, Slider } from './ui.jsx';
+import { Svg } from './icons.jsx';
 import LinksMenu from './LinksMenu.jsx';
 import ShareMenu from './ShareMenu.jsx';
 import { clockHint, nextClockMode, saveClockMode, savedClockMode } from '../lib/topClock.js';
@@ -50,6 +51,8 @@ const FILTER_W = 52;
 // separates the two. What is left when it goes is the button, which is a control
 // of its own rather than a stump — see VolumeSlider.
 const VOLUME_W = 124;
+// The S-meter's reading, bar and figure. Its min-width in styles.css.
+const METER_W = 180;
 
 // The frequency as one span per digit, each carrying what it is worth.
 //
@@ -382,6 +385,7 @@ function TopMeter({ meters }) {
         <button
             type="button"
             className="topbar__meter"
+            data-optional="meter"
             onClick={() => display.set({ topMeter: snrMode ? 'signal' : 'snr' })}
             title={snrMode
                 ? 'Signal-to-noise ratio — click for the S-meter'
@@ -398,6 +402,16 @@ function TopMeter({ meters }) {
         </button>
     );
 }
+
+// A window with a rail of icons down its edge. One edge: with both it is a strip
+// of film.
+const RailIcon = () => (
+    <Svg>
+        <rect x="3" y="4" width="18" height="16" rx="2.5" />
+        <path d="M10 4v16" />
+        <path d="M6.5 8.5h.01M6.5 12h.01M6.5 15.5h.01" strokeWidth="2.4" />
+    </Svg>
+);
 
 export default function TopBar({ compact }) {
     const { tuning, running, actions, audioState, spectrumState, serverInfo } = useRadio();
@@ -438,7 +452,13 @@ export default function TopBar({ compact }) {
     // panel's own slider is dropped in minimal view, so this can be the only
     // place it is shown. The session countdown goes first: it matters once, when
     // it is nearly up, and the Session panel has it either way.
+    //
+    // Ahead of all of them the S-meter, which is only ever short of room in a
+    // window about as narrow as a desktop's gets. Something has to go there or
+    // the bar runs off its own end and takes Share with it, and this is the one
+    // thing left that is not a control: the Signal panel has the same reading.
     const room = useRoomFor(barRef, [
+        ...(compact ? [] : [{ key: 'meter', width: METER_W }]),
         { key: 'width', width: FILTER_W },
         // Second, so the fader outlasts all three readouts: it is a control, and
         // the clock and the rest are things to glance at. Not first, because
@@ -826,7 +846,7 @@ export default function TopBar({ compact }) {
                 )}
             </div>
 
-            {!compact && <TopMeter meters={meters} />}
+            {!compact && room.meter && <TopMeter meters={meters} />}
 
             <div className="topbar__spacer" data-slack="" />
 
@@ -1028,6 +1048,22 @@ export default function TopBar({ compact }) {
                             onClick={() => display.set({ hoverPanels: display.hoverPanels === false })}
                         />
                     )}
+                    {/* The Display panel's Docks setting. Last of these, so that it
+                        stays where it is when pressed: the buttons before it are
+                        not the same ones in the two modes, and the bar is filled
+                        from the right. */}
+                    <Button
+                        size="sm"
+                        variant="ghost"
+                        active={widgetMode}
+                        title={widgetMode
+                            ? 'Docks are widgets — click for panels'
+                            : 'Docks are panels — click for widgets'}
+                        aria-label="Show docks as widgets"
+                        aria-pressed={widgetMode}
+                        icon={<RailIcon />}
+                        onClick={() => display.set({ dockStyle: widgetMode ? 'panels' : 'widgets' })}
+                    />
                 </div>
             )}
 

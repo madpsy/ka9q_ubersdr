@@ -42,7 +42,7 @@ export const PanelIcon = {
     Equaliser: (p) => <Svg {...p}><path d="M6 3v9M6 16v5M12 3v3M12 10v11M18 3v10M18 17v4" /><circle cx="6" cy="14" r="2" /><circle cx="12" cy="8" r="2" /><circle cx="18" cy="15" r="2" /></Svg>,
     Monitor: (p) => <Svg {...p}><rect x="2.5" y="4" width="19" height="13" rx="2" /><path d="M12 17v3.5M8 20.5h8" /></Svg>,
     // A megaphone. The speaker it stands in for is, at this size, the Audio panel's.
-    Megaphone: (p) => <Svg {...p}><path d="M4 9.5v4.5l3 .3L18 18.5V5L7 9.2z" /><path d="M7.5 14.5 9 20h2.5l-1.200-4.600" /><path d="M21 10v3.5" /></Svg>,
+    Megaphone: (p) => <Svg {...p}><path d="M4 9.5v4.5l3 .3L18 18.5V5L7 9.2z" /><path d="M7.5 14.5 9 20h2.5l-1.2-4.6" /><path d="M21 10v3.5" /></Svg>,
     // A page of entries.
     Entries: (p) => <Svg {...p}><path d="M6 3h8.5L19 7.5V21H6z" /><path d="M9 11h7M9 14.3h7M9 17.6h4" /></Svg>,
 };

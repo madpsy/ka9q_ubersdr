@@ -113,7 +113,7 @@ sheet list, since a draggable window on a phone is not useful.
 
 ### Widgets
 
-**Display → Docks → Widgets** draws the three docks as slim rails of icons
+**Display → Docks → Widgets**, or the button beside Share in the top bar, draws the three docks as slim rails of icons
 instead of stacks of panels, and gives the spectrum the room. Resting the pointer
 on an icon opens its panel over the spectrum; clicking keeps it open until it is
 clicked again. The panels are the same components in the same order on the same

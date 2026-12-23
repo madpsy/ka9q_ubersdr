@@ -268,7 +268,7 @@ t('an RC-28 unplugged while the picker is open leaves the list', () => {
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 const RULE_FILE = 'linux/70-ubersdr-rc28.rules';
 // Every HID device the client allows has a rule of its own.
-const RULE_FILES = [RULE_FILE, 'linux/70-ubersdr-tm2.rules'];
+const RULE_FILES = [RULE_FILE, 'linux/70-ubersdr-tm2.rules', 'linux/70-ubersdr-ecoder.rules'];
 
 t('hid.js is packaged', () => {
     // build.files is an allowlist; a module left off it works under

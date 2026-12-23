@@ -2,7 +2,7 @@ import React, { useEffect, useRef } from './react.js';
 import { RadioProvider, useRadio } from './radio/RadioContext.jsx';
 import { DisplayProvider } from './display/DisplayContext.jsx';
 import { LayoutProvider, useLayout } from './layout/LayoutContext.jsx';
-import { useShellInForce, useWidgetMode } from './lib/useShell.js';
+import { useShellInForce, useWidgetSides } from './lib/useShell.js';
 import Dock from './components/Dock.jsx';
 import WidgetRail from './components/WidgetRail.jsx';
 import WidgetLayer from './components/WidgetLayer.jsx';
@@ -42,6 +42,7 @@ import LegacyBridge from './compat/LegacyBridge.jsx';
 import BridgeHost from './bridge/BridgeHost.jsx';
 import { useDisplay } from './display/DisplayContext.jsx';
 import { subscribeSpots } from './lib/spotStore.js';
+import { widgetMix } from './lib/widgets.js';
 
 /**
  * The centre, which is also where a panel goes to become a floating window.
@@ -103,24 +104,24 @@ function Centre({ widgets }) {
 const GRAB_X = 60;
 const GRAB_Y = 12;
 
-// The docks, or the same docks as rails of icons — the Display panel's setting.
+// The docks, each as itself or as a rail of icons — the Display panel's setting.
 //
 // One tree with the edges swapped, rather than a shell for each: Centre has to
 // keep its place in it, or changing the setting would remount the spectrum and
 // throw the waterfall's history away.
 function DesktopShell() {
-    const widgets = useWidgetMode();
-    const Edge = widgets ? WidgetRail : Dock;
+    const sides = useWidgetSides();
+    const edge = (side) => (sides[side] ? <WidgetRail side={side} /> : <Dock side={side} />);
     return (
         <div className="shell">
             <TopBar />
             <div className="shell__main">
-                <Edge side="left" />
+                {edge('left')}
                 <div className="shell__column">
-                    <Centre widgets={widgets} />
-                    <Edge side="bottom" />
+                    <Centre widgets={widgetMix(sides) !== 'none'} />
+                    {edge('bottom')}
                 </div>
-                <Edge side="right" />
+                {edge('right')}
             </div>
         </div>
     );

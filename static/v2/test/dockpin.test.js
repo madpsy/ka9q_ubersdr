@@ -236,6 +236,7 @@ function context(over) {
     return {
         sections: {},
         weights: {},
+        widgetSides: { left: false, bottom: false, right: false },
         toggleSection() {},
         toggleSectionMinimal() {},
         setSectionHidden() {},

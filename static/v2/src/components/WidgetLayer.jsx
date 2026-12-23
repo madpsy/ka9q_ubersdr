@@ -1,6 +1,6 @@
-// Every widget that is open, from all three rails, over the spectrum.
+// Every widget that is open, from every edge that is a rail, over the spectrum.
 //
-// One layer for the three of them, because where a widget goes depends on the
+// One layer for all of them, because where a widget goes depends on the
 // others: one opened from the bottom edge has to go round one standing at the
 // left. The arithmetic is lib/widgets.js; this is the measuring it needs.
 //
@@ -319,7 +319,10 @@ export default function WidgetLayer() {
         };
     }, [peeking]);
 
-    // Hovering switched off, or the rails put away, takes the peek with it.
+    // Hovering switched off, or the rails put away — all of them, or just the one its
+    // icon was on — takes the peek with it.
+    const adrift = !!peeked && !sideOf[peeked];
+    useEffect(() => { if (adrift) widgetPeek.drop(); }, [adrift]);
     useEffect(() => { if (!hover) widgetPeek.drop(); }, [hover]);
     useEffect(() => () => widgetPeek.drop(), []);
 

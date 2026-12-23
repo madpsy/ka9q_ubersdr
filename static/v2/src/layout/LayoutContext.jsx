@@ -16,7 +16,7 @@ import { MOBILE_QUERY, TOUCH_QUERY } from '../lib/useMediaQuery.js';
 import { cleanScale } from '../lib/panelScale.js';
 import { PINNABLE } from '../lib/dockPin.js';
 import { NO_WIDGETS, cleanSize, cleanWidgets } from '../lib/widgets.js';
-import { useWidgetMode } from '../lib/useShell.js';
+import { useWidgetSides } from '../lib/useShell.js';
 
 const STORAGE_KEY = 'ubersdr.v2.layout';
 const VERSION = 1;
@@ -639,12 +639,12 @@ export function withWidget(l, id, open) {
 
 export function LayoutProvider({ children }) {
     const [layout, setLayout] = useState(load);
-    // The docks drawn as rails of icons. Two things below mean something
-    // different then — "reveal this panel", and putting one in a dock — and both
+    // Which docks are drawn as rails of icons. Two things below mean something
+    // different there — "reveal this panel", and putting one in a dock — and both
     // are callbacks that outlive the render, hence the ref.
-    const widgetMode = useWidgetMode();
-    const asWidgets = useRef(widgetMode);
-    asWidgets.current = widgetMode;
+    const widgetSides = useWidgetSides();
+    const asWidgets = useRef(widgetSides);
+    asWidgets.current = widgetSides;
 
     useEffect(() => {
         try { localStorage.setItem(STORAGE_KEY, JSON.stringify(layout)); } catch (e) { /* ignore */ }
@@ -741,6 +741,15 @@ export function LayoutProvider({ children }) {
         }));
     }, []);
 
+    // What a move does to the rest of the layout. A widget that is open and is put in
+    // a dock drawn as panels arrives open, and is a widget no longer: left marked as
+    // one it would come back by itself when that edge was next made a rail.
+    const arriving = (l, id, dock, sections) => {
+        const was = ((l.widgets && l.widgets.open) || []).includes(id);
+        if (asWidgets.current[dock] || !was) return { ...l, sections };
+        return { ...withWidget(l, id, false), sections: { ...sections, [id]: { ...sections[id], open: true } } };
+    };
+
     // Moves a panel to `dock` at `index` (append when index is null).
     // `dock` may also be 'float', which detaches it from every dock.
     const movePanel = useCallback((id, dock, index) => {
@@ -784,8 +793,8 @@ export function LayoutProvider({ children }) {
             target.panels = [...target.panels.slice(0, at), id, ...target.panels.slice(at)];
             // Moving a panel into a collapsed dock should reveal it. On a rail
             // its icon already has, and `collapsed` belongs to the panels.
-            if (target.collapsed && !asWidgets.current) target.collapsed = false;
-            return { ...l, docks, floats, floatOrder, sections };
+            if (target.collapsed && !asWidgets.current[dock]) target.collapsed = false;
+            return { ...arriving(l, id, dock, sections), docks, floats, floatOrder };
         });
     }, []);
 
@@ -813,14 +822,13 @@ export function LayoutProvider({ children }) {
             docks[dock] = {
                 ...docks[dock],
                 panels: insertNear(docks[dock].panels, id, anchorId, edge),
-                collapsed: asWidgets.current ? docks[dock].collapsed : false,
+                collapsed: asWidgets.current[dock] ? docks[dock].collapsed : false,
             };
             return {
-                ...l,
+                ...arriving(l, id, dock, { ...l.sections, [id]: { ...l.sections[id], hidden: false } }),
                 docks,
                 floats,
                 floatOrder: l.floatOrder.filter((f) => f !== id),
-                sections: { ...l.sections, [id]: { ...l.sections[id], hidden: false } },
             };
         });
     }, []);
@@ -871,7 +879,7 @@ export function LayoutProvider({ children }) {
             if (!dock) return { ...l, sections };
             // As widgets the whole answer is to open it, and what the panels
             // were doing is not disturbed.
-            if (asWidgets.current) {
+            if (asWidgets.current[dock]) {
                 return withWidget({
                     ...l,
                     sections: { ...l.sections, [id]: { ...l.sections[id], hidden: false } },
@@ -1042,14 +1050,14 @@ export function LayoutProvider({ children }) {
         movePanelNear,
         swapPanels,
         revealPanel,
-        widgetMode,
+        widgetSides,
         widgets: layout.widgets,
         setWidgetOpen,
         closeWidgets,
         settleWidget,
         setWidgetSize,
         resetLayout,
-    }), [layout, widgetMode, setWidgetOpen, closeWidgets, settleWidget, setWidgetSize, toggleDock, setDockCollapsed, setDockSize, toggleSection, closeSections, toggleSectionMinimal, setSectionScale, setSectionHidden, movePanel, movePanelNear,
+    }), [layout, widgetSides, setWidgetOpen, closeWidgets, settleWidget, setWidgetSize, toggleDock, setDockCollapsed, setDockSize, toggleSection, closeSections, toggleSectionMinimal, setSectionScale, setSectionHidden, movePanel, movePanelNear,
         swapPanels, revealPanel, setFloat, setFloatMin, raiseFloat, placementOf, setWeights, setPanelHeight, togglePin, resetLayout]);
 
     return <LayoutContext.Provider value={value}>{children}</LayoutContext.Provider>;

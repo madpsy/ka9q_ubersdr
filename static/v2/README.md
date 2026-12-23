@@ -113,8 +113,9 @@ sheet list, since a draggable window on a phone is not useful.
 
 ### Widgets
 
-**Display → Docks → Widgets**, or the button beside Share in the top bar, draws the three docks as slim rails of icons
-instead of stacks of panels, and gives the spectrum the room. Resting the pointer
+**Display → Docks**, or the menu beside Share in the top bar, sets each edge — left,
+bottom, right — to panels or widgets on its own. An edge set to widgets is drawn as a
+slim rail of icons instead of a stack of panels, and gives the spectrum the room. Resting the pointer
 on an icon opens its panel over the spectrum; clicking keeps it open until it is
 clicked again. The panels are the same components in the same order on the same
 edges, so this is a second way of *drawing* the layout and not a second layout:
@@ -122,8 +123,12 @@ edges, so this is a second way of *drawing* the layout and not a second layout:
 so switching back finds the panels as they were. Which widgets are open, and any
 size they were dragged to, is `layout.widgets`.
 
-* **Desktop only.** `widgetsInForce` (`lib/widgets.js`) is the one test, and is
-  false in the phone layout whatever is stored.
+* **Desktop only.** `widgetsInForce` (`lib/widgets.js`) is the one test: it answers
+  for each edge, `{ left, bottom, right }`, and is false for all of them in the phone
+  layout whatever is stored. Components read it as `widgetSides` from `useLayout()`,
+  and ask about the edge they mean.
+* **`dockStyle` was one word for all three** before each edge had its own.
+  `dockStyles` still reads that, so nobody's choice was lost.
 * **They open over the spectrum and never resize it**, and switching does not
   remount it, so no waterfall history is lost either way.
 * **Placement** is `placeWidgets`: beside the icon if there is room, otherwise the
@@ -138,7 +143,9 @@ size they were dragged to, is `layout.widgets`.
   close while something in it is being typed into, dragged or chosen from a list,
   or has a dialog open. **Show panels on hover** turns it off.
 * **Moving one**: drag an icon along its rail or on to another edge, or drag an
-  icon or an open widget's title bar out over the spectrum to float it.
+  icon or an open widget's title bar out over the spectrum to float it. Between an
+  edge of widgets and one of panels it works both ways, by header or by icon, and a
+  widget that was open arrives in the dock as an open panel.
 * **Every panel's icon has to be its own**, there being no title beside it on a
   rail; `test/widgets.test.js` fails if two are alike. A panel that wants a
   particular size as a widget asks for it in the registry (`widget: { w, h }`).

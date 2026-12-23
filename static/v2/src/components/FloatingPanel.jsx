@@ -23,6 +23,7 @@ import PanelZoom, { usePanelScale } from './PanelZoom.jsx';
 import { useHeaderFits } from '../lib/useHeaderFits.js';
 import { fitX, fitY } from '../lib/fitOnScreen.js';
 import { useViewport } from '../lib/useViewport.js';
+import { edgeName } from '../lib/widgets.js';
 
 // What the pair costs this bar: two 22px buttons and the gap in front of them.
 // Wider than the docked header's, because a window's controls are — see
@@ -32,12 +33,10 @@ const ZOOM_W = 50;
 // How far a window held to the room there is stays from its edges.
 const FIT_GAP = 12;
 
-const DOCK_LABEL = { left: 'left dock', right: 'right dock', bottom: 'bottom dock' };
-
 export default function FloatingPanel({ panel, geom, z, bounds, minimised }) {
     const {
         sections, setFloat, setFloatMin, raiseFloat, movePanel, movePanelNear,
-        setSectionHidden, toggleSectionMinimal,
+        setSectionHidden, toggleSectionMinimal, widgetSides,
     } = useLayout();
     // Same flag the docked section uses: a panel looks the same wherever it is.
     const minimal = !!panel.minimal && !!sections[panel.id]?.minimal;
@@ -213,7 +212,7 @@ export default function FloatingPanel({ panel, geom, z, bounds, minimised }) {
                 <Menu trigger={<span className="floatwin__btn floatwin__ctl" title="Panel options"><Icon.Drag size={14} /></span>}>
                     {DOCKS.map((d) => (
                         <MenuItem key={d} onClick={() => movePanel(panel.id, d, null)}>
-                            Dock to {DOCK_LABEL[d]}
+                            Dock to {edgeName(d, widgetSides)}
                         </MenuItem>
                     ))}
                     {/* Not offered for the Layout panel, which is the one that brings

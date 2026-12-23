@@ -47,16 +47,39 @@ const inside = (r, room) => r.x >= 0 && r.x + r.w <= room.w
 
 // --- which face the docks wear ----------------------------------------------
 
+const ALL = { left: true, bottom: true, right: true };
+const NONE = { left: false, bottom: false, right: false };
+
 t('panels unless widgets are asked for', () => {
-    assert.strictEqual(W.DEFAULTS.dockStyle, 'panels');
-    assert.strictEqual(W.widgetsInForce('panels', 'full'), false);
-    assert.strictEqual(W.widgetsInForce(undefined, 'full'), false);
-    assert.strictEqual(W.widgetsInForce('nonsense', 'full'), false);
-    assert.strictEqual(W.widgetsInForce('widgets', 'full'), true);
+    assert.deepStrictEqual(W.widgetsInForce(W.DEFAULTS.dockStyle, 'full'), NONE);
+    for (const junk of [undefined, null, 'nonsense', 7, [], {}, { left: 'nonsense' }]) {
+        assert.deepStrictEqual(W.widgetsInForce(junk, 'full'), NONE, JSON.stringify(junk));
+    }
+});
+
+t('each edge has its own answer', () => {
+    for (const edge of W.EDGES) {
+        assert.deepStrictEqual(W.widgetsInForce({ [edge]: 'widgets' }, 'full'), { ...NONE, [edge]: true });
+    }
+    assert.deepStrictEqual([...W.EDGES].sort(), [...W.DOCKS].sort());
+});
+
+t('one word for all three, as it was once stored, still means all three', () => {
+    assert.deepStrictEqual(W.widgetsInForce('widgets', 'full'), ALL);
+    assert.deepStrictEqual(W.widgetsInForce('panels', 'full'), NONE);
 });
 
 t('never in the phone layout, whatever is stored', () => {
-    assert.strictEqual(W.widgetsInForce('widgets', 'minimal'), false);
+    assert.deepStrictEqual(W.widgetsInForce('widgets', 'minimal'), NONE);
+    assert.deepStrictEqual(W.widgetsInForce({ left: 'widgets', bottom: 'widgets', right: 'widgets' }, 'minimal'), NONE);
+});
+
+t('some, all or none, and what an edge is called', () => {
+    assert.strictEqual(W.widgetMix(ALL), 'all');
+    assert.strictEqual(W.widgetMix(NONE), 'none');
+    assert.strictEqual(W.widgetMix({ ...NONE, bottom: true }), 'some');
+    assert.strictEqual(W.edgeName('left', { ...NONE, left: true }), 'left edge');
+    assert.strictEqual(W.edgeName('right', { ...NONE, left: true }), 'right dock');
 });
 
 // --- the rail ----------------------------------------------------------------
@@ -362,9 +385,9 @@ function context(over) {
     const l = W.defaultLayout();
     const nop = () => {};
     return {
-        ...W.DEFAULTS, ...l, dockStyle: 'widgets', floats: {}, widgetMode: true,
+        ...W.DEFAULTS, ...l, dockStyle: 'widgets', floats: {}, widgetSides: ALL,
         set: nop, movePanel: nop, movePanelNear: nop, setFloat: nop, setSectionHidden: nop, swapPanels: nop,
-        toggleSectionMinimal: nop, setWidgetOpen: nop, setWidgetSize: nop, settleWidget: nop, setSectionScale: nop,
+        toggleSectionMinimal: nop, setWidgetOpen: nop, setWidgetSize: nop, settleWidget: nop, setSectionScale: nop, setDockCollapsed: nop, toggleSection: nop,
         placementOf: () => 'right', serverInfo: {}, list: [], active: [], minimised: {}, actions: {}, tuning: {}, view: {}, config: {}, server: {},
         ...over,
     };
@@ -397,24 +420,71 @@ t('a hidden panel has no icon, and an open one is marked', () => {
     assert.deepStrictEqual(got.filter((b) => b.open).map((b) => b.panel.id), ['vfos']);
 });
 
+t('an edge that is panels gives the widgets nothing, open ones included', () => {
+    W.reset();
+    const sides = { left: false, bottom: true, right: true };
+    let got;
+    const Probe = () => { got = W.useWidgetDocks(); return null; };
+    W.render(Probe, {}, context({ widgetSides: sides }));
+    assert.deepStrictEqual(got.left, []);
+    assert(got.right.length, 'and the others are as they were');
+});
+
 const control = (ctx) => {
     W.reset();
     return W.walk(W.render(W.DisplayPanel, {}, ctx).tree)
-        .find((n) => n.props && n.props.label === 'Docks');
+        .find((n) => n.props && n.props.onPicked);
+};
+// The picker's rows, by name.
+const rows = (ctx, props = {}) => {
+    W.reset();
+    const out = {};
+    for (const n of W.walk(W.render(W.DockStylePicker, props, ctx).tree)) {
+        if (!n.props || !/ docks$/.test(n.props['aria-label'] || '')) continue;
+        out[n.props['aria-label'].replace(' docks', '')] = W.walk(n).find((m) => m.props && m.props.options).props;
+    }
+    return out;
 };
 
-t('the Display panel offers it, and leaves itself open on the way across', () => {
+t('a row for each edge and one for the lot', () => {
+    const r = rows(context({ dockStyle: { left: 'panels', bottom: 'widgets', right: 'panels' } }));
+    assert.deepStrictEqual(Object.keys(r), ['All', 'Left', 'Bottom', 'Right']);
+    for (const seg of Object.values(r)) assert.deepStrictEqual(seg.options.map((o) => o.value), W.DOCK_STYLES);
+    assert.deepStrictEqual([r.Left.value, r.Bottom.value, r.Right.value], ['panels', 'widgets', 'panels']);
+    assert.strictEqual(r.All.value, null, 'a mixture is neither');
+    assert.strictEqual(rows(context()).All.value, 'widgets');
+});
+
+t('picking one leaves the others, and says only what changed', () => {
     const calls = [];
-    const field = control(context({
-        dockStyle: 'panels', widgetMode: false,
-        set: (p) => calls.push(p), setWidgetOpen: (...a) => calls.push(a),
-    }));
-    assert(field, 'no Docks control');
-    const seg = W.walk(field).find((n) => n.props && n.props.options);
-    assert.deepStrictEqual(seg.props.options.map((o) => o.value), W.DOCK_STYLES);
-    assert.strictEqual(seg.props.value, 'panels');
-    seg.props.onChange('widgets');
-    assert.deepStrictEqual(calls, [{ dockStyle: 'widgets' }, ['display', true]]);
+    const ctx = (dockStyle) => context({ dockStyle, set: (p) => calls.push(p) });
+    const told = { onPicked: (...a) => calls.push(a) };
+    // From the old single word, which is how everybody's is stored to begin with.
+    rows(ctx('panels'), told).Left.onChange('widgets');
+    assert.deepStrictEqual(calls.splice(0), [
+        { dockStyle: { left: 'widgets', bottom: 'panels', right: 'panels' } }, [['left'], 'widgets'],
+    ]);
+    rows(ctx({ left: 'widgets' }), told).All.onChange('widgets');
+    assert.deepStrictEqual(calls.splice(0), [
+        { dockStyle: { left: 'widgets', bottom: 'widgets', right: 'widgets' } }, [['bottom', 'right'], 'widgets'],
+    ]);
+    rows(ctx('widgets'), told).Right.onChange('widgets');
+    assert.deepStrictEqual(calls, [], 'the one already chosen does nothing');
+});
+
+t('the Display panel stays in sight when its own edge changes, and only then', () => {
+    const calls = [];
+    const log = (name) => (...a) => calls.push([name, ...a]);
+    const at = (over) => control(context({
+        setWidgetOpen: log('open'), setDockCollapsed: log('collapsed'), toggleSection: log('section'), ...over,
+    })).props.onPicked;
+    at()(['right'], 'widgets');
+    assert.deepStrictEqual(calls.splice(0), [['open', 'display', true]]);
+    at({ sections: { display: { open: false } } })(['bottom', 'right'], 'panels');
+    assert.deepStrictEqual(calls.splice(0), [['collapsed', 'right', false], ['section', 'display']]);
+    at()(['left'], 'widgets');
+    at({ placementOf: () => 'float' })(['left', 'bottom', 'right'], 'widgets');
+    assert.deepStrictEqual(calls, [], 'another edge, or a floating window, is not disturbed');
 });
 
 t('and not on a phone', () => {

@@ -431,6 +431,7 @@ function context(over = {}) {
         actions: { centerOnTuned() {} },
         running: false,
         player: null,
+        widgetSides: { left: false, bottom: false, right: false },
         tuning: { mode: 'usb', frequency: 14200000 },
         ...over,
     };

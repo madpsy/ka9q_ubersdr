@@ -44,6 +44,7 @@ function context(over) {
         sections: {},
         floats: {},
         placementOf: () => 'left',
+        widgetSides: { left: false, bottom: false, right: false },
         movePanel() {},
         setSectionHidden() {},
         resetLayout() {},

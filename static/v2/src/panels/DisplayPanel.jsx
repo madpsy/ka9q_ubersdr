@@ -21,6 +21,8 @@ import { packetAvailable } from '../lib/packet.js';
 import { freqRefAvailable } from '../lib/freqRef.js';
 import { WHEEL_ACCELS, nearestWheelAccel, wheelAccelLabel } from '../lib/wheelStep.js';
 import WheelAccelReset from '../components/WheelAccelReset.jsx';
+import DockStylePicker from '../components/DockStylePicker.jsx';
+import { widgetMix } from '../lib/widgets.js';
 import { voiceSkimmerAvailable } from '../lib/voiceSkimmer.js';
 import { browserZone, receiverOffsetMin } from '../lib/ntpTime.js';
 import {
@@ -37,10 +39,29 @@ import { statusText as audioClassStatus } from '../lib/audioClass/verdict.js';
 // number is the same number.
 const FPS_CHOICES = [0, 60, 30, 20, 15, 10];
 
+// A dock that has just taken the place of a rail opens at the top of its stack, and this
+// panel may be well down it. After the paint that draws the dock: until then there is
+// nothing to scroll. The dock's own scroller and not scrollIntoView, which would move
+// every box around it as well.
+function showInDock(id) {
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+        const el = document.querySelector(`.dock__body [data-panel="${id}"]`);
+        const body = el && el.closest('.dock__body');
+        if (!body) return;
+        const a = el.getBoundingClientRect();
+        const b = body.getBoundingClientRect();
+        body.scrollTop += a.top - b.top;
+        body.scrollLeft += Math.min(0, a.left - b.left) || Math.max(0, a.right - b.right);
+    }));
+}
+
 export default function DisplayPanel() {
     const d = useDisplay();
     const { serverInfo, actions, tuning } = useRadio();
-    const { placementOf, setWidgetOpen, widgetMode } = useLayout();
+    const {
+        placementOf, setWidgetOpen, setDockCollapsed, toggleSection, sections, widgetSides,
+    } = useLayout();
+    const mix = widgetMix(widgetSides);
     const audioClass = useAudioClass();
     // Whether the receiver's clock can be offered for the waterfall stamps.
     const rxZoneKnown = receiverOffsetMin(serverInfo && serverInfo.receiver) != null;
@@ -123,34 +144,27 @@ export default function DisplayPanel() {
 
             {/* Where there are docks to draw either way — so never on a phone,
                 nor on a tablet showing the simple layout. Up here rather than
-                beside the hover switch because choosing Widgets takes the dock
-                this panel is in away with it: the panel is left open as a widget,
-                scrolled to its top, and the way back should be in sight there. */}
+                beside the hover switch because the edge this panel is on may be the
+                one that changes, and it is kept open across that either way: as a
+                widget scrolled to its top, or in a dock that would otherwise come
+                back shut. The way back should be in sight.
+
+                Not a Field, which is a <label>: a click beside any of these would
+                press the first of them. */}
             {!mobile && shellNow === 'full' && (
-                <Field label="Docks">
-                    <Segmented
-                        size="sm"
-                        value={d.dockStyle === 'widgets' ? 'widgets' : 'panels'}
-                        onChange={(v) => {
-                            d.set({ dockStyle: v });
-                            if (v === 'widgets' && placementOf('display') !== 'float') {
-                                setWidgetOpen('display', true);
-                            }
+                <div className="field">
+                    <span className="field__label">Docks</span>
+                    <DockStylePicker
+                        onPicked={(edges, style) => {
+                            const here = placementOf('display');
+                            if (!edges.includes(here)) return;
+                            if (style === 'widgets') { setWidgetOpen('display', true); return; }
+                            setDockCollapsed(here, false);
+                            if (sections.display && sections.display.open === false) toggleSection('display');
+                            showInDock('display');
                         }}
-                        options={[
-                            {
-                                value: 'panels',
-                                label: 'Panels',
-                                title: 'Panels stacked in docks either side of the spectrum and under it',
-                            },
-                            {
-                                value: 'widgets',
-                                label: 'Widgets',
-                                title: 'A slim row of icons along each edge. Rest on one to see its panel over the spectrum, click it to keep the panel open, click again to close it',
-                            },
-                        ]}
                     />
-                </Field>
+                </div>
             )}
 
             <Field label="View">
@@ -727,9 +741,11 @@ export default function DisplayPanel() {
                 <Switch
                     checked={d.hoverPanels !== false}
                     onChange={(v) => d.set({ hoverPanels: v })}
-                    title={widgetMode
-                        ? 'Resting the pointer on an icon opens its panel over the receiver, and moving away puts it back. Clicking the icon still opens or closes it for good'
-                        : "Resting the pointer on a collapsed dock's rail slides it out over the receiver, and moving away puts it back. Clicking the rail still opens or closes the dock for good"}
+                    title={{
+                        all: 'Resting the pointer on an icon opens its panel over the receiver, and moving away puts it back. Clicking the icon still opens or closes it for good',
+                        none: "Resting the pointer on a collapsed dock's rail slides it out over the receiver, and moving away puts it back. Clicking the rail still opens or closes the dock for good",
+                        some: "Resting the pointer on an icon, or on a collapsed dock's rail, brings it out over the receiver, and moving away puts it back. Clicking still opens or closes it for good",
+                    }[mix]}
                 />
             </Field>
 

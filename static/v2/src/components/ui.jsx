@@ -486,17 +486,20 @@ export function Menu({ trigger, children, align = 'end', openOnHover = false }) 
         };
         const onKey = (e) => { if (e.key === 'Escape') setOpen(false); };
         const close = () => setOpen(false);
+        // Only a scroll that takes the trigger with it. Chat running on in another
+        // dock, or this menu's own list being scrolled, leaves it where it was.
+        const onScroll = (e) => { if (e.target.contains && e.target.contains(ref.current)) close(); };
         document.addEventListener('pointerdown', onDown);
         document.addEventListener('keydown', onKey);
         // Fixed means it does not travel with the dock it was opened in, so a
         // scroll would leave it hanging over whatever is now underneath.
         // Capture, to hear scrolls on the dock rather than only on the page.
-        document.addEventListener('scroll', close, true);
+        document.addEventListener('scroll', onScroll, true);
         window.addEventListener('resize', close);
         return () => {
             document.removeEventListener('pointerdown', onDown);
             document.removeEventListener('keydown', onKey);
-            document.removeEventListener('scroll', close, true);
+            document.removeEventListener('scroll', onScroll, true);
             window.removeEventListener('resize', close);
         };
     }, [open]);

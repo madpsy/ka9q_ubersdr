@@ -1,9 +1,10 @@
 // The docks as widgets: how big a rail's icons are, how big an opened widget is,
 // and where the open ones go.
 //
-// Widgets are the other way of drawing the same three docks (the Display panel's
-// "Docks" setting). Each edge shrinks to a rail of icons and a panel opens *over*
-// the spectrum instead of beside it, so opening one never resizes the canvas.
+// Widgets are the other way of drawing the same three docks, chosen for each edge on
+// its own (the Display panel's "Docks" setting). The edge shrinks to a rail of icons
+// and a panel opens *over* the spectrum instead of beside it, so opening one never
+// resizes the canvas.
 //
 // Only the arithmetic lives here. It is the part with edges worth pinning, and
 // keeping the DOM out of it is what lets test/widgets.test.js ask whether two
@@ -12,16 +13,46 @@
 
 export const DOCK_STYLES = ['panels', 'widgets'];
 
+// In the order they are offered.
+export const EDGES = ['left', 'bottom', 'right'];
+
 /**
- * Are the docks being drawn as widgets?
+ * The stored setting as an answer for every edge: `{ left, bottom, right }`.
+ *
+ * It was one word for all three before each edge had its own, and that word still
+ * means all three. Anything else unrecognised is panels.
+ */
+export function dockStyles(stored) {
+    const out = {};
+    for (const edge of EDGES) {
+        const v = stored && typeof stored === 'object' ? stored[edge] : stored;
+        out[edge] = v === 'widgets' ? 'widgets' : 'panels';
+    }
+    return out;
+}
+
+/**
+ * Which edges are being drawn as widgets: `{ left, bottom, right }`, true or false.
  *
  * `shell` is what resolveShell answered. The setting is a desktop one and the
  * simple layout has no docks to draw either way, so a phone that shares its
  * settings with a desktop is untouched by it.
  */
 export function widgetsInForce(dockStyle, shell) {
-    return dockStyle === 'widgets' && shell === 'full';
+    const styles = dockStyles(dockStyle);
+    const out = {};
+    for (const edge of EDGES) out[edge] = shell === 'full' && styles[edge] === 'widgets';
+    return out;
 }
+
+/** Some, all or none of them: what to call the lot. */
+export function widgetMix(sides) {
+    const n = EDGES.filter((edge) => sides[edge]).length;
+    return n === 0 ? 'none' : n === EDGES.length ? 'all' : 'some';
+}
+
+/** What an edge is called in a menu that offers to move a panel there. */
+export const edgeName = (edge, sides) => `${edge} ${sides[edge] ? 'edge' : 'dock'}`;
 
 // ── The rail ────────────────────────────────────────────────────────────────
 

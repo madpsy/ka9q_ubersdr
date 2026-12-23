@@ -10,15 +10,13 @@ import { DOCKS, UNHIDEABLE, useLayout } from '../layout/LayoutContext.jsx';
 import { useWidgetDrag } from '../lib/useWidgetDrag.js';
 import { widgetPeek } from '../lib/widgetPeek.js';
 import { useHeaderFits } from '../lib/useHeaderFits.js';
-import { WIDGET_MIN } from '../lib/widgets.js';
+import { WIDGET_MIN, edgeName } from '../lib/widgets.js';
 import useWakeProps from '../radio/useWake.js';
 import PanelZoom, { usePanelScale } from './PanelZoom.jsx';
 import { Icon, Menu, MenuItem } from './ui.jsx';
 
 // The zoom pair's cost to the title bar — see FloatingPanel, whose bar this is.
 const ZOOM_W = 50;
-
-const EDGE_LABEL = { left: 'left edge', right: 'right edge', bottom: 'bottom edge' };
 
 // As fine as a docked panel's grip — see Section.
 const SNAP = 8;
@@ -40,7 +38,7 @@ export default function WidgetCard({
 }) {
     const {
         sections, movePanel, setFloat, setSectionHidden, swapPanels, toggleSectionMinimal,
-        setWidgetOpen, setWidgetSize, settleWidget,
+        setWidgetOpen, setWidgetSize, settleWidget, widgetSides,
     } = useLayout();
     const { id } = panel;
     const minimal = !!panel.minimal && !!sections[id]?.minimal;
@@ -190,7 +188,7 @@ export default function WidgetCard({
                     )}
                     {DOCKS.filter((d) => d !== side).map((d) => (
                         <MenuItem key={d} onClick={() => movePanel(id, d, null)}>
-                            Move to {EDGE_LABEL[d]}
+                            Move to {edgeName(d, widgetSides)}
                         </MenuItem>
                     ))}
                     <MenuItem onClick={float}>Float</MenuItem>

@@ -544,6 +544,7 @@ export default function Dock({ side }) {
             <div
                 className={`dock dock--${side} is-collapsed`}
                 ref={rootEl}
+                data-dock={side}
                 onPointerLeave={endPeek}
             >
                 <button

@@ -1331,7 +1331,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
    hit than its width suggests. */
 .widgetrail--left.is-empty, .widgetrail--right.is-empty { width: 12px; }
 .widgetrail--bottom.is-empty { height: 12px; }
-.widgetrail.is-dropping { background: var(--accent-soft); }
+.widgetrail.is-dropping, .dock__rail.is-dropping { background: var(--accent-soft); }
 
 .widgetrail__list {
     flex: 1;
@@ -6238,6 +6238,13 @@ a.btn { text-decoration: none; }
     text-transform: uppercase;
 }
 .menu__sep { height: 1px; margin: 4px 2px; background: var(--border); }
+
+/* Panels or widgets, edge by edge: the same rows in the Display panel and in the top
+   bar's menu. See DockStylePicker. */
+.dockpick { display: grid; gap: 5px; }
+.dockpick__row { display: grid; grid-template-columns: 3.9em minmax(0, 1fr); align-items: center; gap: 8px; font-size: calc(12px * var(--ui-scale)); }
+.dockpick__name { color: var(--text-dim); }
+.dockpick-menu { padding: 3px 9px 7px; width: calc(224px * var(--ui-scale)); }
 
 /* The top bar's colours button: the waterfall's colour map as a strip, with the
    interface accent as a dot on the corner of it. Two facts in the space of one

@@ -2,7 +2,9 @@ import React, { useCallback, useEffect, useRef, useState } from '../react.js';
 import { useRadio, useMeters } from '../radio/RadioContext.jsx';
 import { useDisplay, UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_STEP } from '../display/DisplayContext.jsx';
 import { DOCKS, useLayout } from '../layout/LayoutContext.jsx';
-import { Button, Icon, Slider } from './ui.jsx';
+import { Button, Icon, Menu, Slider } from './ui.jsx';
+import DockStylePicker from './DockStylePicker.jsx';
+import { EDGES, widgetMix } from '../lib/widgets.js';
 import { Svg } from './icons.jsx';
 import LinksMenu from './LinksMenu.jsx';
 import ShareMenu from './ShareMenu.jsx';
@@ -403,25 +405,41 @@ function TopMeter({ meters }) {
     );
 }
 
-// A window with a rail of icons down its edge. One edge: with both it is a strip
-// of film.
-const RailIcon = () => (
+// The window and its three edges as they are now: a row of dots where an edge is a rail
+// of icons, a solid block where it is a dock.
+const EDGE_DOTS = {
+    left: 'M6.6 8h.01M6.6 11.4h.01',
+    right: 'M17.4 8h.01M17.4 11.4h.01',
+    bottom: 'M7.6 16.6h.01M12 16.6h.01M16.4 16.6h.01',
+};
+const EDGE_BLOCK = { left: 'M6.6 7.8v3.8', right: 'M17.4 7.8v3.8', bottom: 'M7.4 16.6h9.2' };
+const DocksIcon = ({ sides }) => (
     <Svg>
-        <rect x="3" y="4" width="18" height="16" rx="2.5" />
-        <path d="M10 4v16" />
-        <path d="M6.5 8.5h.01M6.5 12h.01M6.5 15.5h.01" strokeWidth="2.4" />
+        <rect x="2.5" y="3.5" width="19" height="17" rx="2.5" />
+        {EDGES.map((e) => (
+            <path key={e} d={sides[e] ? EDGE_DOTS[e] : EDGE_BLOCK[e]} strokeWidth="2.6" />
+        ))}
     </Svg>
 );
+
+// "left and right widgets, bottom panels", for the button's tooltip.
+const list = (words) => (words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}` : words[0]);
+const docksNow = (sides) => {
+    const mix = widgetMix(sides);
+    if (mix !== 'some') return mix === 'all' ? 'all widgets' : 'all panels';
+    return `${list(EDGES.filter((e) => sides[e]))} widgets, ${list(EDGES.filter((e) => !sides[e]))} panels`;
+};
 
 export default function TopBar({ compact }) {
     const { tuning, running, actions, audioState, spectrumState, serverInfo } = useRadio();
     const display = useDisplay();
     // revealPanel for the callsign lookup below — the panel is the answer to it
     // inside an app, so it has to be brought out before the result arrives.
-    const { docks, toggleDock, revealPanel, widgetMode, widgets, closeWidgets } = useLayout();
+    const { docks, toggleDock, revealPanel, widgetSides, widgets, closeWidgets } = useLayout();
     const widgetDocks = useWidgetDocks();
-    const openWidgets = widgetMode
-        ? widgets.open.filter((id) => DOCKS.some((side) => widgetDocks[side].includes(id))) : [];
+    const openWidgets = widgets.open.filter((id) => DOCKS.some((side) => widgetDocks[side].includes(id)));
+    const mix = widgetMix(widgetSides);
+    const hoverable = { all: 'Widgets', none: 'Collapsed panels', some: 'Widgets and collapsed panels' }[mix];
     // Eight was already close to this; ten so the two live readings in this bar
     // tick together rather than beating against each other, which is visible as
     // the strip repainting at the sum of the two rates rather than at either.
@@ -1003,10 +1021,19 @@ export default function TopBar({ compact }) {
 
             {!compact && (
                 <div className="topbar__docks">
-                    {/* The docks as widgets have nothing to collapse: a rail is
-                        always there and its panels are each open or not. What
+                    {/* An edge drawn as widgets has nothing to collapse: its rail
+                        is always there and its panels are each open or not. What
                         there is to do from here is to put the open ones away. */}
-                    {widgetMode ? (
+                    {!widgetSides.left && (
+                        <Button size="sm" variant="ghost" active={!docks.left.collapsed} title="Left panels" icon={<Icon.ChevronLeft />} onClick={() => toggleDock('left')} />
+                    )}
+                    {!widgetSides.bottom && (
+                        <Button size="sm" variant="ghost" active={!docks.bottom.collapsed} title="Bottom panels" icon={<Icon.Chevron />} onClick={() => toggleDock('bottom')} />
+                    )}
+                    {!widgetSides.right && (
+                        <Button size="sm" variant="ghost" active={!docks.right.collapsed} title="Right panels" icon={<Icon.ChevronRight />} onClick={() => toggleDock('right')} />
+                    )}
+                    {mix !== 'none' && (
                         <Button
                             size="sm"
                             variant="ghost"
@@ -1016,12 +1043,6 @@ export default function TopBar({ compact }) {
                             disabled={!openWidgets.length}
                             onClick={() => closeWidgets(openWidgets)}
                         />
-                    ) : (
-                        <>
-                            <Button size="sm" variant="ghost" active={!docks.left.collapsed} title="Left panels" icon={<Icon.ChevronLeft />} onClick={() => toggleDock('left')} />
-                            <Button size="sm" variant="ghost" active={!docks.bottom.collapsed} title="Bottom panels" icon={<Icon.Chevron />} onClick={() => toggleDock('bottom')} />
-                            <Button size="sm" variant="ghost" active={!docks.right.collapsed} title="Right panels" icon={<Icon.ChevronRight />} onClick={() => toggleDock('right')} />
-                        </>
                     )}
                     {/* Beside the three dock buttons because it governs what
                         they leave behind: with the docks collapsed, this is
@@ -1041,29 +1062,36 @@ export default function TopBar({ compact }) {
                             variant="ghost"
                             active={display.hoverPanels !== false}
                             title={display.hoverPanels !== false
-                                ? `${widgetMode ? 'Widgets' : 'Collapsed panels'} open on hover — click to turn that off`
-                                : `${widgetMode ? 'Widgets' : 'Collapsed panels'} stay shut until clicked — click to open them on hover`}
+                                ? `${hoverable} open on hover — click to turn that off`
+                                : `${hoverable} stay shut until clicked — click to open them on hover`}
                             aria-label="Show panels on hover"
                             icon={<Icon.Eye />}
                             onClick={() => display.set({ hoverPanels: display.hoverPanels === false })}
                         />
                     )}
                     {/* The Display panel's Docks setting. Last of these, so that it
-                        stays where it is when pressed: the buttons before it are
-                        not the same ones in the two modes, and the bar is filled
-                        from the right. */}
-                    <Button
-                        size="sm"
-                        variant="ghost"
-                        active={widgetMode}
-                        title={widgetMode
-                            ? 'Docks are widgets — click for panels'
-                            : 'Docks are panels — click for widgets'}
-                        aria-label="Show docks as widgets"
-                        aria-pressed={widgetMode}
-                        icon={<RailIcon />}
-                        onClick={() => display.set({ dockStyle: widgetMode ? 'panels' : 'widgets' })}
-                    />
+                        and its menu stay where they are while it is used: which
+                        buttons come before it depends on the answer, and the bar is
+                        filled from the right. */}
+                    <Menu
+                        trigger={(
+                            <Button
+                                size="sm"
+                                variant="ghost"
+                                active={mix !== 'none'}
+                                title={`Panels or widgets — now ${docksNow(widgetSides)}`}
+                                aria-label="Panels or widgets"
+                                aria-haspopup="true"
+                                icon={<DocksIcon sides={widgetSides} />}
+                            />
+                        )}
+                    >
+                        <div className="menu__label">Docks</div>
+                        {/* Stays open: there are three of them to set. */}
+                        <div className="dockpick-menu" onClick={(e) => e.stopPropagation()}>
+                            <DockStylePicker />
+                        </div>
+                    </Menu>
                 </div>
             )}
 

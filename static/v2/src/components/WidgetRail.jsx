@@ -13,6 +13,8 @@ import { useWidgetDocks } from '../lib/useWidgetDocks.js';
 import { useWidgetDrag } from '../lib/useWidgetDrag.js';
 import { usePeek, widgetPeek } from '../lib/widgetPeek.js';
 import { fitRail } from '../lib/widgets.js';
+import { draggingPanel, nearestPanelGap } from '../lib/panelDrag.js';
+import { useDragEndReset } from '../lib/useDragEnd.js';
 import { Icon } from './ui.jsx';
 
 /** What the pointer resting on an icon does, if anything. */
@@ -25,7 +27,7 @@ export function useWidgetHover() {
     return display.hoverPanels !== false && canHover;
 }
 
-function WidgetButton({ panel, open, peeked, hover, focusable, onFocus }) {
+function WidgetButton({ panel, open, peeked, hover, focusable, onFocus, dropEdge }) {
     const { setWidgetOpen } = useLayout();
     const { handlers, wasDrag } = useWidgetDrag(panel);
     const label = panel.title;
@@ -49,7 +51,7 @@ function WidgetButton({ panel, open, peeked, hover, focusable, onFocus }) {
     return (
         <button
             type="button"
-            className={`widgetrail__btn${open ? ' is-open' : ''}${peeked ? ' is-peeked' : ''}`}
+            className={`widgetrail__btn${open ? ' is-open' : ''}${peeked ? ' is-peeked' : ''}${dropEdge ? ` is-drop-${dropEdge}` : ''}`}
             data-panel={panel.id}
             aria-label={label}
             aria-expanded={open || peeked}
@@ -78,7 +80,7 @@ function WidgetButton({ panel, open, peeked, hover, focusable, onFocus }) {
 }
 
 export default function WidgetRail({ side }) {
-    const { widgets } = useLayout();
+    const { widgets, movePanel, movePanelNear } = useLayout();
     const ids = useWidgetDocks()[side];
     const peeked = usePeek();
     const hover = useWidgetHover();
@@ -154,6 +156,36 @@ export default function WidgetRail({ side }) {
         el.scrollBy({ [row ? 'left' : 'top']: by, behavior: 'smooth' });
     };
 
+    // A panel dragged here from an edge that is still a dock. That is the browser's own
+    // drag, as between two docks, where an icon carried from another rail is not — see
+    // useWidgetDrag. The line it draws and the place it lands are the same either way.
+    // `{ id, edge }`, or `{}` over a rail with nothing on it; null when there is none.
+    const [drop, setDrop] = useState(null);
+    const clearDrop = useCallback(() => setDrop(null), []);
+    useDragEndReset(drop !== null, clearDrop);
+    const carrying = (e) => e.dataTransfer.types.includes('text/ubersdr-panel');
+    const dropProps = {
+        onDragOver: (e) => {
+            if (!carrying(e)) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'move';
+            const at = nearestPanelGap(e.currentTarget, e.clientX, e.clientY, side, draggingPanel()) || {};
+            setDrop((d) => (d && d.id === at.id && d.edge === at.edge ? d : at));
+        },
+        onDragLeave: (e) => { if (!e.currentTarget.contains(e.relatedTarget)) setDrop(null); },
+        onDrop: (e) => {
+            if (!carrying(e)) return;
+            e.preventDefault();
+            // Where the line was, as in a dock.
+            const at = drop;
+            setDrop(null);
+            const id = e.dataTransfer.getData('text/ubersdr-panel');
+            if (!id) return;
+            if (at && at.id) movePanelNear(id, side, at.id, at.edge);
+            else movePanel(id, side, null);
+        },
+    };
+
     const Before = row ? Icon.ChevronLeft : Icon.ChevronUp;
     const After = row ? Icon.ChevronRight : Icon.Chevron;
     const end = (dir, Glyph, live) => (
@@ -173,7 +205,8 @@ export default function WidgetRail({ side }) {
 
     return (
         <nav
-            className={`widgetrail widgetrail--${side}${count ? '' : ' is-empty'}`}
+            className={`widgetrail widgetrail--${side}${count ? '' : ' is-empty'}${drop ? ' is-dropping' : ''}`}
+            {...dropProps}
             style={{ '--rail-btn': `${fit.size}px` }}
             /* Read by the hit test a dragged panel uses to find a dock — see
                dockBodyAt in lib/panelDrag.js. */
@@ -203,6 +236,7 @@ export default function WidgetRail({ side }) {
                         hover={hover}
                         focusable={id === stop}
                         onFocus={() => setFocused(id)}
+                        dropEdge={drop && drop.id === id ? drop.edge : null}
                     />
                 ))}
             </div>

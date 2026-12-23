@@ -14,14 +14,13 @@ import useWakeProps from '../radio/useWake.js';
 import PanelZoom, { usePanelScale } from './PanelZoom.jsx';
 import { useHeaderFits } from '../lib/useHeaderFits.js';
 import { canPin } from '../lib/dockPin.js';
+import { edgeName } from '../lib/widgets.js';
 
 // What the zoom pair costs the header: two 17px buttons and the gap in front of
 // them. Compared against the slack actually left in the bar, so it is the only
 // figure needed — no threshold on the panel, which cannot know how long this
 // panel's title is or how many other controls this header is carrying.
 const ZOOM_W = 38;
-
-const DOCK_LABEL = { left: 'left dock', right: 'right dock', bottom: 'bottom dock' };
 
 // Snap step for in-dock resizing. Fine enough to feel free-form, coarse enough
 // that neighbouring panels line up instead of being a pixel out.
@@ -40,7 +39,7 @@ const dockRoom = (body) => {
 export default function Section({ panel, dock, index, weight, height, prev, next, dropEdge, pinned }) {
     const {
         sections, toggleSection, toggleSectionMinimal, setSectionHidden, movePanel, movePanelNear,
-        swapPanels, weights, setWeights, setPanelHeight, togglePin,
+        swapPanels, weights, setWeights, setPanelHeight, togglePin, widgetSides,
     } = useLayout();
     const grip = useRef(null);
     // The title button, not the header: the button is `flex: 1` and would have
@@ -371,7 +370,7 @@ export default function Section({ panel, dock, index, weight, height, prev, next
                 <Menu trigger={<span className="section__grip" title="Move panel"><Icon.Drag size={14} /></span>}>
                     {DOCKS.filter((d) => d !== dock).map((d) => (
                         <MenuItem key={d} onClick={() => movePanel(panel.id, d, null)}>
-                            Move to {DOCK_LABEL[d]}
+                            Move to {edgeName(d, widgetSides)}
                         </MenuItem>
                     ))}
                     <MenuItem onClick={() => movePanel(panel.id, 'float', null)}>Float</MenuItem>

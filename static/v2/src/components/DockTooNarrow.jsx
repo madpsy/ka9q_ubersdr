@@ -54,10 +54,10 @@ export function floatSize(want = FLOAT_FALLBACK) {
  * the edge its icon sits on says nothing about how much room it has.
  */
 export function useDockRoom(id, want = FLOAT_FALLBACK) {
-    const { placementOf, movePanel, setFloat, floats, widgetMode } = useLayout();
+    const { placementOf, movePanel, setFloat, floats, widgetSides } = useLayout();
     const mobile = useMediaQuery(MOBILE_QUERY);
     const where = placementOf(id);
-    const cramped = !mobile && !widgetMode && (where === 'left' || where === 'right');
+    const cramped = !mobile && (where === 'left' || where === 'right') && !widgetSides[where];
 
     const toBottom = () => movePanel(id, 'bottom', null);
 

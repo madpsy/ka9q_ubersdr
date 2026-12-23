@@ -6,6 +6,7 @@ import { PLACEMENTS, useLayout } from '../layout/LayoutContext.jsx';
 import { useDisplay } from '../display/DisplayContext.jsx';
 import { PANELS, usePanelApplies } from './registry.jsx';
 import { allGroupsFor } from './groups.jsx';
+import { widgetMix } from '../lib/widgets.js';
 import { Button, Field, Icon, Segmented, Slider, Switch } from '../components/ui.jsx';
 
 const PLACEMENT_LABEL = { left: 'Left', right: 'Right', bottom: 'Bottom', float: 'Float' };
@@ -57,7 +58,7 @@ function PanelRow({ panel, hidden, onShown, placement, onPlace, minimal }) {
 }
 
 export default function LayoutPanel({ minimal }) {
-    const { sections, movePanel, setSectionHidden, resetLayout, placementOf, widgetMode } = useLayout();
+    const { sections, movePanel, setSectionHidden, resetLayout, placementOf, widgetSides } = useLayout();
     const d = useDisplay();
     const applies = usePanelApplies();
 
@@ -132,9 +133,11 @@ export default function LayoutPanel({ minimal }) {
                     <div className="divider" />
 
                     <div className="note note--tight">
-                        {widgetMode
-                            ? 'Drag an icon to reorder it or move it to another edge, or set its place here. Drag a widget’s corner to resize it.'
-                            : 'Drag a panel by its header to move it between docks, or set its place here. Drag a dock edge to resize.'}{' '}
+                        {{
+                            all: 'Drag an icon to reorder it or move it to another edge, or set its place here. Drag a widget’s corner to resize it.',
+                            none: 'Drag a panel by its header to move it between docks, or set its place here. Drag a dock edge to resize.',
+                            some: 'Drag a panel by its header, or a widget by its icon, to move it to another edge, or set its place here. Drag a dock’s edge or a widget’s corner to resize it.',
+                        }[widgetMix(widgetSides)]}{' '}
                         <strong>Float</strong> detaches a panel into a window you
                         can move and resize; − parks it in the strip along the
                         bottom, and × drops it back into its dock.

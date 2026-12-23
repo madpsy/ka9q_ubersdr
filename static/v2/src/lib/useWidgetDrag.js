@@ -8,8 +8,8 @@
 // title bar is move it. Where it may land, and the line that says so, are the
 // docks' own — see lib/panelDrag.js.
 //
-// Let go over a rail and it takes the place shown by the line. Let go over the
-// spectrum and it becomes a floating window there. Escape puts it back.
+// Let go over a rail, or a dock on an edge that is still panels, and it takes the
+// place shown by the line. Let go over the spectrum and it becomes a floating window there. Escape puts it back.
 
 import { useCallback, useEffect, useRef } from '../react.js';
 import { useLayout } from '../layout/LayoutContext.jsx';
@@ -136,13 +136,16 @@ export function useWidgetDrag(panel, { body, touch = false } = {}) {
         else d.ghost.style.translate = `${e.clientX + 12}px ${e.clientY + 10}px`;
 
         unmark(d);
-        const rail = dockBodyAt(e.clientX, e.clientY);
+        const rail = dockBodyAt(e.clientX, e.clientY, { shut: true });
         if (rail) {
             d.over = rail.el;
+            d.side = rail.side;
             const at = nearestPanelGap(rail.el, e.clientX, e.clientY, rail.side, panel.id);
+            d.at = at;
             d.gap = at ? rail.el.querySelector(`[data-panel="${at.id}"]`) : null;
             if (d.gap) d.gap.classList.add(`is-drop-${at.edge}`);
         } else {
+            d.side = null;
             d.over = centreAt(e.clientX, e.clientY);
         }
         if (d.over) d.over.classList.add('is-dropping');
@@ -151,15 +154,14 @@ export function useWidgetDrag(panel, { body, touch = false } = {}) {
     const onPointerUp = (e) => {
         const d = drag.current;
         if (!d) return;
-        const { active, rect } = d;
+        const { active, rect, side, at } = d;
         finish();
         if (!active) return;
-        const rail = dockBodyAt(e.clientX, e.clientY);
-        if (rail) {
-            // Where the line was, by the rule that drew it.
-            const at = nearestPanelGap(rail.el, e.clientX, e.clientY, rail.side, panel.id);
-            if (at) movePanelNear(panel.id, rail.side, at.id, at.edge);
-            else movePanel(panel.id, rail.side, null);
+        if (side) {
+            // Where the line was, and not where it would be drawn now: a panel in a
+            // dock can change height, and move the rest, under a pointer that has not.
+            if (at) movePanelNear(panel.id, side, at.id, at.edge);
+            else movePanel(panel.id, side, null);
             return;
         }
         const centre = centreAt(e.clientX, e.clientY);

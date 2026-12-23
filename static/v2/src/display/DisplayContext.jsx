@@ -240,14 +240,15 @@ export const DEFAULTS = {
     // A peek never becomes the stored state — see Dock — so this changes what
     // hovering does and nothing about what a click means.
     hoverPanels: true,
-    // How the three docks are drawn on a desktop: 'panels', the columns either
-    // side of the spectrum and the row under it, or 'widgets', a slim rail of
-    // icons along each edge whose panels open over the spectrum — see
-    // lib/widgets.js. The same docks either way: which panel is on which edge,
+    // How each of the three docks is drawn on a desktop: 'panels', a column beside
+    // the spectrum or the row under it, or 'widgets', a slim rail of icons whose
+    // panels open over the spectrum — see lib/widgets.js. One word is all three,
+    // which is how it was stored before each had its own; read through dockStyles
+    // there. The same docks either way: which panel is on which edge,
     // and in what order, is the layout's and is shared by both.
     //
     // Nothing on a phone reads it, for the reason in widgetsInForce.
-    dockStyle: 'panels',
+    dockStyle: { left: 'panels', bottom: 'panels', right: 'panels' },
     // Minutes of nothing happening before the spectrum drops to half rate, one
     // of THROTTLE_CHOICES in radio/idle.js. 0 is never.
     //

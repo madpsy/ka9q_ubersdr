@@ -10,7 +10,7 @@ client library), `BridgeHost.jsx` (the wiring). Tests: `test/bridge.test.js`,
 specification — if one has to change, the change is a breaking one.
 
 - Protocol (envelope) version: **1**
-- API version: **1.9**
+- API version: **1.10**
 
 ---
 
@@ -121,7 +121,7 @@ neither of them has.
   "page": { "url": "…", "title": "…" },
   "capabilities": ["tune","mode",…,"functions","rotator","antenna"],
   "topics": ["tuning","audio","signal","spectrum","session","page","vfos","modes","bands","functions"],
-  "commands": ["tune","mode","passband","volume","mute","duck","squelch","vfo","spectrum","power","lock"]
+  "commands": ["tune","mode","passband","volume","mute","duck","squelch","vfo","spectrum","power","lock","vfotune"]
 }
 ```
 
@@ -350,6 +350,7 @@ One rule governs bad input:
 | `spectrum` | `{center}`, `{span}`, `{center,span}`, `{zoom:±n, about?}`, `{centerOnTuned:true}`, `{reset:true}` | spectrum |
 | `power` | `{on:false}` | `{running:false}` |
 | `lock` *(1.7)* | `{locked}` (absolute) \| `{toggle:true}` | `{locked}` |
+| `vfotune` *(1.10)* | `{vfos: [{id, frequency?, mode?}, …]}` | `{applied, refused}` |
 
 Notes that matter:
 
@@ -375,6 +376,16 @@ Notes that matter:
   "the other one". Either way the operator is told on screen — a receiver that
   stopped tuning because something out of sight locked it is indistinguishable
   from a broken one. Read the current state from `tuning.locked`.
+- **`vfotune` moves VFOs without switching to them** — for a client with a
+  frequency for each, such as a radio with several slices open. `tune` is the
+  VFO in use and `vfo` changes which that is; this does neither. The VFO in use
+  retunes the receiver, one being listened to retunes its own audio, and a
+  parked one is stored. A new mode brings its default passband. Anything
+  malformed refuses the whole list with `bad_args`; a VFO that could not go
+  where it was asked is not an error and comes back as `refused: [{id, reason}]`,
+  the reason being `range` (outside the receiver's coverage), `locked` (the
+  tuning lock, which holds only the VFO in use) or `empty` (a mode alone, for a
+  VFO never used). Read where they all are from the `vfos` topic.
 
 ### `run` — the rest of the receiver
 

@@ -368,6 +368,29 @@ one where no receiver window ever appears.
   to refuse one. Tested against a real SunSDR2DX (ExpertSDR3 2.0), which sends
   `dds:0,14254500` and `if:0,0,91500` alongside `vfo:0,0,14346000` — the first
   two summing to the third, which is why the `vfo` is the one to follow.
+
+  **Follow** chooses what is followed. *First slice* is the radio's first
+  receiver, on whichever VFO is in use, as it always was. *Slices → VFOs A–D* puts each of the radio's first four receivers
+  on a VFO of its own: the first on A, the second on B, and so on. It is for a
+  radio with several receivers open — a SunSDR with RX2 on, or a Flex behind
+  AetherSDR, whose TCI server (port 50001) presents each slice as a receiver.
+  The VFO in use retunes the receiver, one being listened to retunes its own
+  audio, and a parked one is stored and moves its mark on the spectrum, so four
+  slices are worth having even where a receiver lets only two VFOs be heard. A
+  slice that closes leaves its VFO where it was. Lines under the readout say
+  which slice is where, and which is out of the receiver's range.
+
+  It needs Direction at Radio → SDR: with the receiver leading, only the first
+  slice is tuned, as before. It also needs a page with the `vfotune` command
+  (page API 1.10); a receiver serving an older one is not offered the choice.
+  Not yet tried against a real AetherSDR — the test's handshake is taken from
+  its source.
+
+  The data modes are read as the sideband they are carried on (DIGU as USB,
+  DIGL as LSB), and AetherSDR's `cwr` and `fm` as CW-L and NFM. Muting on
+  transmit goes by any of the radio's receivers, not only the first.
+  Tests: `test/tci.test.js` (the protocol, and which VFO each slice is for) and
+  `test/slices.test.js` (the preload, between a radio and a page).
 - **rigctld**: the Radio Control panel gains a **rigctld** connection beside
   Serial, with a host and port (4532 by default). Hamlib's own daemon, so it
   drives every rig Hamlib supports — without the page's 14 MB of WebAssembly,

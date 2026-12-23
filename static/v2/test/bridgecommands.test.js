@@ -100,7 +100,8 @@ t('the command set is the published one', () => {
             'spectrumdata',  // 1.6 — its frames, the same way; the `spectrum`
                              //       command is the view, this is the data
             'notice',        // 1.6 — say something where the operator will see it
-            'lock']);        // 1.7 — the padlock above the waterfall
+            'lock',          // 1.7 — the padlock above the waterfall
+            'vfotune']);     // 1.10 — put VFOs somewhere without switching to them
 });
 
 // Commands are only ever added, and only at the end. A client tests for one by
@@ -338,6 +339,54 @@ t('vfo selects a slot and reports where that left the receiver', () => {
     assert.strictEqual(out.vfo, 'B');
     refuses(ERR.BAD_ARGS, () => runCommand('vfo', { id: 'E' }, h.ctx));
     refuses(ERR.BAD_ARGS, () => runCommand('vfo', { step: 3 }, h.ctx));
+});
+
+// --- vfotune ----------------------------------------------------------------
+
+const { getVfos: storedVfos } = require('./.build/bridgecommands.cjs');
+
+t('vfotune puts each VFO where it was asked, and switches to none of them', () => {
+    const h = ctxFor();
+    runCommand('vfo', { id: 'A' }, h.ctx);
+    h.calls.length = 0;
+    const out = runCommand('vfotune', {
+        vfos: [
+            { id: 'A', frequency: 14074000, mode: 'usb' },
+            { id: 'C', frequency: 3700000, mode: 'lsb' },
+            { id: 'D', frequency: 7030000, mode: 'cwu' },
+        ],
+    }, h.ctx);
+    assert.deepStrictEqual(out, { applied: ['A', 'C', 'D'], refused: [] });
+    // A is the receiver, and only what changed is asked of it.
+    assert.deepStrictEqual(h.calls, [['tuneTo', { frequency: 14074000 }]]);
+    const s = storedVfos();
+    assert.strictEqual(s.active, 'A');
+    assert.strictEqual(s.slots.C.frequency, 3700000);
+    assert.strictEqual(s.slots.C.mode, 'lsb');
+    assert.strictEqual(s.slots.D.mode, 'cwu');
+});
+
+t('vfotune reports a VFO it could not move, and moves the rest', () => {
+    const h = ctxFor();
+    const out = runCommand('vfotune', {
+        vfos: [{ id: 'C', frequency: 144300000 }, { id: 'D', frequency: 10136000 }],
+    }, h.ctx);
+    assert.deepStrictEqual(out, { applied: ['D'], refused: [{ id: 'C', reason: 'range' }] });
+    assert.strictEqual(storedVfos().slots.C.frequency, 3700000, 'left where it was');
+    assert.strictEqual(storedVfos().slots.D.frequency, 10136000);
+});
+
+t('vfotune refuses a malformed list whole, before anything moves', () => {
+    const h = ctxFor();
+    const was = JSON.stringify(storedVfos());
+    const good = { id: 'D', frequency: 21074000 };
+    for (const vfos of [undefined, [], 'D', [good, { id: 'E', frequency: 1e6 }], [good, good],
+        [good, { id: 'C' }], [good, null], [good, { id: 'C', mode: 'digu' }],
+        [good, { id: 'C', frequency: 0 }], [good, { id: 'C', frequency: 'x' }]]) {
+        refuses(ERR.BAD_ARGS, () => runCommand('vfotune', { vfos }, h.ctx));
+    }
+    assert.strictEqual(JSON.stringify(storedVfos()), was);
+    assert.deepStrictEqual(h.calls, []);
 });
 
 t('vfo steps along the slots', () => {

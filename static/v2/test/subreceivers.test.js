@@ -12,7 +12,7 @@ global.window = global;
 global.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
 
 const {
-    SubReceivers, STAGGER_MS, getVfos, listenOf, selectVfo, setListen, setVfoListen, setVfos,
+    SubReceivers, STAGGER_MS, getVfos, listenOf, moveVfo, selectVfo, setListen, setVfoListen, setVfos,
     tuneListening,
 } = require('./.build/subreceivers.cjs');
 
@@ -323,6 +323,35 @@ t('retuning a listening VFO tunes its stream, in the mode it plays in', () => {
     const tune = r.byVfo(1).sent.find((m) => m.type === 'tune');
     assert.deepStrictEqual(tune, { type: 'tune', frequency: 14075000, mode: 'usb', bandwidthLow: 50, bandwidthHigh: 2700 });
     assert.strictEqual(getVfos().slots.B.mode, 'usb');
+});
+
+t('a listening VFO moved from outside the page retunes its own stream and no other', () => {
+    // What a radio's slice does to the VFO following it (moveVfo, by way of the
+    // page API's vfotune): frequency and mode together, in one tune.
+    const r = track(rig());
+    up(r);
+    r.conns.forEach((c) => { c.sent = []; });
+    const tuned = [];
+    const radio = { tuning: LSB, view: null, actions: { tuneTo: (p) => tuned.push(p) } };
+    assert.strictEqual(moveVfo(radio, 'B', { frequency: 7030000, mode: 'cwu' }), null);
+    const tunes = r.byVfo(1).sent.filter((m) => m.type === 'tune');
+    assert.strictEqual(tunes.length, 1);
+    assert.deepStrictEqual([tunes[0].frequency, tunes[0].mode], [7030000, 'cwu']);
+    for (const i of [2, 3]) assert.ok(!r.byVfo(i).sent.some((m) => m.type === 'tune'), `vfo ${i} untouched`);
+    assert.deepStrictEqual(tuned, [], 'nor the receiver');
+    assert.ok(on('B'), 'and it is still being listened to');
+});
+
+t('one moved into a mode at another rate is stored in it, and heard in main\'s', () => {
+    // A slice in AM beside a receiver on sideband: the rate lock, as for any
+    // VFO. It keeps AM for when it can have it.
+    const r = track(rig({ listening: ['B'] }));
+    up(r);
+    r.conns.forEach((c) => { c.sent = []; });
+    moveVfo({ tuning: LSB, view: null, actions: {} }, 'B', { frequency: 6070000, mode: 'am' });
+    const tune = r.byVfo(1).sent.find((m) => m.type === 'tune');
+    assert.deepStrictEqual([tune.frequency, tune.mode], [6070000, 'lsb']);
+    assert.strictEqual(getVfos().slots.B.mode, 'am');
 });
 
 // The tune throttle runs on the real clock, so each step waits out its window.

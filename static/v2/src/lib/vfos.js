@@ -906,6 +906,63 @@ export function tuneListening(id, hz, limit = getVfoLimit()) {
 }
 
 /**
+ * Put VFO `id` on a frequency, in a mode, without switching to it. For
+ * something outside the page that has a VFO of its own to keep each of these in
+ * step with — a radio's slices, over the page API's `vfotune`.
+ *
+ * What that does is whatever the VFO is: the one in use *is* the receiver, so
+ * the receiver retunes; one being listened to retunes its own stream, which
+ * follows this store (radio/subReceivers.js); a parked one is a memory, and is
+ * written. So the caller never has to know which is which, or notice the
+ * operator switching between them.
+ *
+ * Either of `frequency` and `mode` may be left out. A new mode brings its
+ * default passband, as it does on the receiver; the same one leaves the filter
+ * alone. An unused VFO is started from what is given, and is refused with
+ * nothing but a mode, there being nowhere to put it.
+ *
+ * Returns null when the VFO is there now, or why it is not: 'range' for a
+ * frequency the receiver does not cover — refused rather than clamped, for the
+ * reason selectVfo gives — 'locked' for the tuning lock, which holds the
+ * receiver and not the other VFOs, and 'empty'.
+ */
+export function moveVfo(radio, id, { frequency = null, mode = null } = {}) {
+    const f = num(frequency) > 0 ? Math.round(num(frequency)) : null;
+    if (f != null && !freqInRange(f)) return 'range';
+    const def = MODE_BY_ID[mode] || null;
+    const before = getVfos();
+    const live = radio.tuning || {};
+
+    if (id === before.active) {
+        const patch = {};
+        if (f != null && f !== live.frequency) patch.frequency = f;
+        if (def && mode !== live.mode) patch.mode = mode;
+        if (!Object.keys(patch).length) return null;
+        // Asks and tells: a refusal is shown to the operator, as it is for
+        // every other way of tuning.
+        if (radio.actions.tuneRefused && radio.actions.tuneRefused()) return 'locked';
+        radio.actions.tuneTo(patch);
+        return null;
+    }
+
+    const was = cleanSlot(before.slots && before.slots[id]);
+    if (!was && f == null) return 'empty';
+    // Started without a mode: the receiver's own, unless that is IQ, which is
+    // not something to leave a VFO in unasked.
+    const start = was || { mode: isIQ(live.mode) || !MODE_BY_ID[live.mode] ? 'usb' : live.mode, binBandwidth: null };
+    const next = { ...start, frequency: f != null ? f : was.frequency };
+    if (def) next.mode = mode;
+    if (!was || next.mode !== was.mode) {
+        next.bandwidthLow = MODE_BY_ID[next.mode].low;
+        next.bandwidthHigh = MODE_BY_ID[next.mode].high;
+    }
+    if (was && next.frequency === was.frequency && next.mode === was.mode) return null;
+    // Lazy on disk: a radio's dial being turned is a stream of these.
+    setVfos({ ...before, slots: { ...before.slots, [id]: cleanSlot(next) } }, { lazy: true });
+    return null;
+}
+
+/**
  * Put the receiver as it stands into another VFO, and stay where you are.
  *
  * The counterpart to selectVfo: that one *goes* somewhere, this one *sends* the

@@ -41,10 +41,11 @@ export const PROTOCOL = 1;
 // topic and the `radio` command; 1.7 the `lock` command and `tuning.locked`;
 // 1.8 `rig` and `details` in a radio provider's status, and `choice` fields;
 // 1.9 the `surface` command's `iq` action (capability `surfaceiq`), `toggle`
-// fields on a surface, `sdrcontrol.iq` and `session.allowedIQModes`.
+// fields on a surface, `sdrcontrol.iq` and `session.allowedIQModes`; 1.10 the
+// `vfotune` command.
 // All additive, so a 1.0 client is unaffected. Capabilities remain the way to
 // test for them.
-export const API_VERSION = { major: 1, minor: 9 };
+export const API_VERSION = { major: 1, minor: 10 };
 
 export const EVENT_TO_PAGE = 'ubersdr.to-page';
 export const EVENT_FROM_PAGE = 'ubersdr.from-page';

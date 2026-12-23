@@ -41,11 +41,12 @@ t('the two event names are the published ones', () => {
     // setting with two values is two buttons rather than a text box; 1.9 the
     // `surface` command's `iq` action, so a TCI client can ask for IQ and the
     // page decide, `toggle` fields on a surface, `sdrcontrol.iq` and
-    // `session.allowedIQModes`.
+    // `session.allowedIQModes`; 1.10 the `vfotune` command, so a radio's slices
+    // can each be followed by a VFO without switching between them.
     // The envelope never changed, so PROTOCOL stays 1 and a 1.0 client keeps
     // working — which is what the major number is for, and why only the minor
     // has ever moved.
-    assert.deepStrictEqual(API_VERSION, { major: 1, minor: 9 });
+    assert.deepStrictEqual(API_VERSION, { major: 1, minor: 10 });
 });
 
 t('the topic lists are what a client is promised', () => {

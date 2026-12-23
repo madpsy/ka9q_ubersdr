@@ -16,7 +16,7 @@
 
 const { contextBridge, ipcRenderer } = require('electron');
 // Bundled in by build.sh, so this is inlined rather than required at run time.
-const { TciLink } = require('./tci.js');
+const { TciLink, SLICE_VFOS, slicePatches } = require('./tci.js');
 const { createSttBridge } = require('./sttbridge.js');
 
 const PREFIX = 'ubersdr.v2.';
@@ -123,6 +123,14 @@ const PROVIDERS = [
         fields: [
             { key: 'host', label: 'Host', type: 'text', default: '127.0.0.1', placeholder: '127.0.0.1' },
             { key: 'port', label: 'Port', type: 'number', default: 40001 },
+            // Offered only by a page that can do it — see descriptorFor.
+            {
+                key: 'follow', label: 'Follow', type: 'choice', default: 'first',
+                options: [
+                    { value: 'first', label: 'First slice' },
+                    { value: 'all', label: 'Slices → VFOs A–D' },
+                ],
+            },
         ],
         capabilities: ['frequency', 'mode', 'ptt'],
     },
@@ -213,6 +221,10 @@ let lastPushedToSdr = { frequency: null, mode: null };
 let ducked = false;
 // Transports found to have no PTT — plenty of Hamlib backends cannot read it.
 const droppedPtt = new Set();
+// What each slice's VFO was last sent (tci.js slicePatches), and the VFOs the
+// page would not put where their slice is, as id -> why.
+const lastSlices = new Map();
+const refusedVfos = new Map();
 
 /**
  * A transport as it should be offered *now*.
@@ -224,8 +236,24 @@ const droppedPtt = new Set();
  * so the switch it was meant to remove reappeared a second later.
  */
 function descriptorFor(spec) {
-    if (!droppedPtt.has(spec.id)) return spec;
-    return { ...spec, capabilities: spec.capabilities.filter((c) => c !== 'ptt') };
+    let out = spec;
+    if (droppedPtt.has(out.id)) out = { ...out, capabilities: out.capabilities.filter((c) => c !== 'ptt') };
+    // Slices onto VFOs needs the page's `vfotune`, and a page served by a
+    // receiver can be older than that. There the setting is not offered, and
+    // the first slice is followed as it always was.
+    if (!pageHas('vfotune')) out = { ...out, fields: out.fields.filter((f) => f.key !== 'follow') };
+    return out;
+}
+
+/** Whether the page there now has a capability. */
+function pageHas(capability) {
+    const info = bridge && bridge.describe();
+    return !!(info && Array.isArray(info.capabilities) && info.capabilities.includes(capability));
+}
+
+/** Whether every slice is to be followed, each on its own VFO. */
+function followingSlices() {
+    return selected === 'tci' && !!target && JSON.parse(target).follow === 'all' && pageHas('vfotune');
 }
 
 // Rounded before comparing: flrig reports whole hertz and the receiver tunes in
@@ -273,6 +301,8 @@ function onRadioControl(next) {
         rig = { frequency: null, mode: null, sdrMode: null, tx: false, connected: false };
         lastSentToRig = { frequency: null, mode: null };
         lastPushedToSdr = { frequency: null, mode: null };
+        lastSlices.clear();
+        refusedVfos.clear();
         if (ducked) { ducked = false; command('duck', { ducked: false }); }
         report({
             connected: false, busy: false, frequency: null, mode: null, tx: false, error: null,
@@ -280,6 +310,9 @@ function onRadioControl(next) {
         });
         return;
     }
+    // Another radio's slices, or the same one asked for afresh.
+    lastSlices.clear();
+    refusedVfos.clear();
     // The last radio's name goes with it: moving from Rig 1 to Rig 2 would
     // otherwise show Rig 1's model until Rig 2 first answered.
     report({ busy: true, error: null, rig: null, details: null });
@@ -319,6 +352,55 @@ function setOnRig(patch) {
 /** Settings changed without the link needing to move — a direction flip, say. */
 function onSettingsOnly() {
     syncToRig();
+    if (!followingSlices() || !rig.connected) return;
+    pushSlices();
+    report({ details: sliceDetails() });
+}
+
+/**
+ * Every slice onto its VFO, where the radio leads.
+ *
+ * Through `vfotune` rather than `tune`: that is the receiver, and three of the
+ * four are not it. The page knows which VFO is which — the one in use retunes
+ * the receiver, one being listened to retunes its own stream, and a parked one
+ * is simply stored — so nothing here has to follow the operator switching
+ * between them.
+ */
+function pushSlices() {
+    if (!rc || rc.direction !== 'radio-to-sdr') {
+        // The receiver leads. Whatever was sent before is out of date by the
+        // time the radio leads again, and should be sent afresh then.
+        lastSlices.clear();
+        refusedVfos.clear();
+        return;
+    }
+    const vfos = slicePatches(rig.slices || [], lastSlices, rc);
+    if (!vfos.length) return;
+    command('vfotune', { vfos }).then((r) => {
+        if (!r) return;
+        const before = JSON.stringify([...refusedVfos]);
+        for (const id of r.applied || []) refusedVfos.delete(id);
+        for (const { id, reason } of r.refused || []) refusedVfos.set(id, reason);
+        if (JSON.stringify([...refusedVfos]) !== before && rig.connected) report({ details: sliceDetails() });
+    });
+}
+
+// Why the page left a VFO where it was, in words.
+const NOT_MOVED = { range: 'outside this receiver’s range', locked: 'tuning is locked' };
+
+/** The lines under the readout: which slice is on which VFO, and where. */
+function sliceDetails() {
+    if (!rc || rc.direction !== 'radio-to-sdr') {
+        return [{ label: 'Slices', value: 'Set Direction to Radio → SDR to follow them' }];
+    }
+    return (rig.slices || []).map((s) => {
+        const id = SLICE_VFOS[s.rx];
+        const why = NOT_MOVED[refusedVfos.get(id)];
+        return {
+            label: `Slice ${s.rx + 1} → VFO ${id}`,
+            value: [`${(s.frequency / 1e6).toFixed(6)} MHz`, s.mode, why].filter(Boolean).join(' · '),
+        };
+    });
 }
 
 function command(name, args) {
@@ -397,7 +479,7 @@ function onRigState(state) {
         // The model and the lines of detail (page API 1.8). Only OmniRig knows
         // them so far; null from the others clears whatever it last said.
         rig: state.rig || null,
-        details: state.details || null,
+        details: state.connected && followingSlices() ? sliceDetails() : (state.details || null),
     });
     if (!state.connected) return;
 
@@ -411,6 +493,10 @@ function onRigState(state) {
     // The link has just come up, and the receiver leads: bring the rig to
     // it rather than waiting for the next time somebody turns the dial.
     if (!wasConnected && state.connected) syncToRig();
+
+    // All of them, each to its own VFO — and not the first one to the receiver
+    // as well, which may be on another VFO.
+    if (followingSlices()) { pushSlices(); return; }
 
     if (!rc || rc.direction !== 'radio-to-sdr') return;
 

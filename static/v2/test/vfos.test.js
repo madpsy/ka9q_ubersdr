@@ -7,7 +7,7 @@
 const assert = require('assert');
 const {
     VFO_IDS, cleanSlot, copyVfo, getVfos, markableVfos, nextScanVfo, scannableVfos, selectVfo,
-    setVfos, storeInto, switchTo, vfoSnapshot,
+    setVfos, storeInto, switchTo, moveVfo, vfoSnapshot,
 } = require('./.build/vfos.cjs');
 
 let pass = 0;
@@ -65,6 +65,73 @@ t('coming back to a VFO hands back everything it held', () => {
     // ...and B kept where it was left, rather than being overwritten by A.
     assert.strictEqual(back.state.slots.B.frequency, 3.7e6);
     assert.strictEqual(back.state.slots.B.binBandwidth, 200);
+});
+
+// --- moving a VFO without switching to it -------------------------------------
+
+function tunable(over = {}) {
+    const calls = [];
+    return {
+        calls,
+        radio: {
+            tuning: tuning(14.2e6),
+            view: view(10),
+            actions: { tuneTo: (p) => calls.push(p), tuneRefused: () => !!over.locked },
+            ...over,
+        },
+    };
+}
+const heldAt = (frequency, mode = 'usb', low = 50, high = 2700) => ({
+    frequency, mode, bandwidthLow: low, bandwidthHigh: high, binBandwidth: 20,
+});
+
+t('tuning the VFO in use tunes the receiver, by what differs', () => {
+    setVfos(empty());
+    const h = tunable();
+    assert.strictEqual(moveVfo(h.radio, 'A', { frequency: 14.2e6, mode: 'usb' }), null);
+    assert.deepStrictEqual(h.calls, [], 'already there');
+    moveVfo(h.radio, 'A', { frequency: 7.1e6, mode: 'lsb' });
+    moveVfo(h.radio, 'A', { frequency: 7.1e6, mode: 'usb' });
+    assert.deepStrictEqual(h.calls, [{ frequency: 7.1e6, mode: 'lsb' }, { frequency: 7.1e6 }]);
+    assert.strictEqual(getVfos().slots.A, null, 'its slot is written on leaving it, as ever');
+});
+
+t('tuning another VFO moves its slot and not the receiver', () => {
+    setVfos({ ...empty(), slots: { ...empty().slots, B: heldAt(3.7e6, 'usb', 200, 2000) } });
+    const h = tunable();
+    assert.strictEqual(moveVfo(h.radio, 'B', { frequency: 3.75e6, mode: 'usb' }), null);
+    assert.deepStrictEqual(getVfos().slots.B, heldAt(3.75e6, 'usb', 200, 2000), 'filter and zoom kept');
+    moveVfo(h.radio, 'B', { mode: 'lsb' });
+    assert.deepStrictEqual(getVfos().slots.B, heldAt(3.75e6, 'lsb', -2700, -50), 'a new mode brings its own');
+    assert.deepStrictEqual(h.calls, []);
+    assert.strictEqual(getVfos().active, 'A');
+});
+
+t('an unused VFO is started from what it is given', () => {
+    setVfos(empty());
+    const h = tunable({ tuning: tuning(14.2e6, 'iq48') });
+    assert.strictEqual(moveVfo(h.radio, 'C', { mode: 'usb' }), 'empty');
+    moveVfo(h.radio, 'C', { frequency: 10.136e6 });
+    assert.strictEqual(getVfos().slots.C.mode, 'usb', 'never left in IQ unasked');
+    assert.strictEqual(getVfos().slots.C.binBandwidth, null);
+});
+
+t('the tuning lock holds the receiver, and not the other VFOs', () => {
+    setVfos(empty());
+    const h = tunable({ locked: true });
+    assert.strictEqual(moveVfo(h.radio, 'A', { frequency: 7.1e6 }), 'locked');
+    assert.strictEqual(moveVfo(h.radio, 'B', { frequency: 7.1e6 }), null);
+    assert.deepStrictEqual(h.calls, []);
+    assert.strictEqual(getVfos().slots.B.frequency, 7.1e6);
+});
+
+t('a VFO is not moved outside the range', () => {
+    setVfos({ ...empty(), slots: { ...empty().slots, B: heldAt(3.7e6) } });
+    const h = tunable();
+    assert.strictEqual(moveVfo(h.radio, 'A', { frequency: 144.3e6 }), 'range');
+    assert.strictEqual(moveVfo(h.radio, 'B', { frequency: 144.3e6 }), 'range');
+    assert.deepStrictEqual(h.calls, []);
+    assert.strictEqual(getVfos().slots.B.frequency, 3.7e6);
 });
 
 t('storing into a VFO fills it without going there', () => {

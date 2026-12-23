@@ -415,8 +415,12 @@ esbuild ../src/bridge/host.js --bundle --format=cjs --platform=node \
     --outfile=.build/bridgehost.cjs --log-level=warning
 esbuild ../src/bridge/client.js --bundle --format=cjs --platform=node \
     --outfile=.build/bridgeclient.cjs --log-level=warning
-esbuild ../src/bridge/commands.js --bundle --format=cjs --platform=node \
-    --outfile=.build/bridgecommands.cjs --log-level=warning
+# With the VFO store the commands write to, so a test can see where they put it.
+esbuild --bundle --format=cjs --platform=node --log-level=warning \
+    --outfile=.build/bridgecommands.cjs <<'JS'
+export * from '../src/bridge/commands.js';
+export { getVfos } from '../src/lib/vfos.js';
+JS
 # Snapshots, bundled with the constants they read the receiver's tuning range out of.
 # constants.js holds MIN_FREQ/MAX_FREQ as *live* bindings that applyTuningRange rewrites
 # when /api/description lands; bundling it separately would give the tests a second copy

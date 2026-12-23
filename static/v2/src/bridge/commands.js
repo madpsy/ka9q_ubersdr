@@ -37,7 +37,7 @@ import {
     MAX_FREQ, MIN_FREQ, MODES, MODE_BY_ID, SQUELCH_MAX, SQUELCH_MIN,
     bandwidthLimits, squelchEnabled,
 } from '../radio/constants.js';
-import { VFO_IDS, getVfos, selectVfo, stepVfo } from '../lib/vfos.js';
+import { VFO_IDS, getVfos, selectVfo, stepVfo, moveVfo } from '../lib/vfos.js';
 
 // --- argument checking ------------------------------------------------------
 
@@ -649,6 +649,60 @@ export const COMMANDS = {
         }
         ctx.actions.setTuneLock(wanted);
         return { locked: wanted };
+    },
+
+    /**
+     * vfotune — put VFOs somewhere without switching to them.
+     *
+     *   { vfos: [{ id: 'B', frequency?, mode? }, …] }
+     *
+     * `tune` is the receiver, which is one VFO; `vfo` switches, which retunes
+     * it. This is for a client with a frequency for each: a radio with several
+     * slices open, each followed by a VFO of its own. The one in use retunes
+     * the receiver, one being listened to retunes its own audio, and a parked
+     * one is stored and moves its mark on the spectrum. See lib/vfos.js moveVfo.
+     *
+     * A list, so four slices found at once are one message. Something malformed
+     * refuses the whole of it, before anything moves. A VFO that could not be
+     * put where it was asked is not an error, though — a slice on 2 m must not
+     * stop the other three — so it comes back in `refused` with the reason:
+     * `range`, `locked` or `empty`.
+     */
+    vfotune(args, ctx) {
+        if (!Array.isArray(args.vfos) || !args.vfos.length || args.vfos.length > VFO_IDS.length) {
+            throw new BridgeError(ERR.BAD_ARGS, `vfos must be a list of 1 to ${VFO_IDS.length}`);
+        }
+        const seen = new Set();
+        const wanted = args.vfos.map((v) => {
+            const { id, mode } = v || {};
+            if (!VFO_IDS.includes(id)) {
+                throw new BridgeError(ERR.BAD_ARGS, `no VFO "${id}" — one of ${VFO_IDS.join(', ')}`);
+            }
+            if (seen.has(id)) throw new BridgeError(ERR.BAD_ARGS, `VFO ${id} is there twice`);
+            seen.add(id);
+            const frequency = number(v, 'frequency');
+            if (frequency !== null && !(frequency > 0)) {
+                throw new BridgeError(ERR.BAD_ARGS, 'frequency must be above zero');
+            }
+            const hasMode = mode !== undefined && mode !== null;
+            if (hasMode && !MODE_BY_ID[mode]) {
+                throw new BridgeError(ERR.BAD_ARGS,
+                    `no mode "${mode}" — one of ${MODES.map((m) => m.id).join(', ')}`);
+            }
+            if (frequency === null && !hasMode) {
+                throw new BridgeError(ERR.BAD_ARGS, `nothing to tune VFO ${id} to`);
+            }
+            return { id, frequency, mode: hasMode ? mode : null };
+        });
+
+        const applied = [];
+        const refused = [];
+        for (const { id, frequency, mode } of wanted) {
+            const reason = moveVfo(asRadio(ctx), id, { frequency, mode });
+            if (reason) refused.push({ id, reason });
+            else applied.push(id);
+        }
+        return { applied, refused };
     },
 };
 

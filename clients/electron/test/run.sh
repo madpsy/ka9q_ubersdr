@@ -13,6 +13,7 @@ node monitorserver.test.js
 node proxy.test.js
 node cacheversion.test.js
 node tci.test.js
+node slices.test.js
 node tciserver.test.js
 node wsserver.test.js
 node tuningrange.test.js

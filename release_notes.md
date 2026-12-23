@@ -1,4 +1,20 @@
-# Latest Stable - 0.1.70
+# Latest Stable - 0.1.71
+
+## Version 0.1.71 - 23rd December 2026
+
+### New Features
+- Added **Spectrum Tiles** which give each VFO its own spectrum and waterfall, side by side in a grid - turn them on per VFO in the VFOs panel (v2 UI, off by default)
+- Added **Delete Chat History** for the last hour, day, week, month or all of it - in Admin -> Chat -> Messages
+- Added **Lower CPU Use Per Listener** from a newer, faster Opus encoder and fewer packets, which also makes SSB and CW audio cleaner
+- Added **FreeDV RADE V2** which is decoded alongside V1, with the version picked automatically - in the FreeDV panel
+
+### Bug Fixes
+- Fixed **Multicast Flooding** where every addon container was sent a copy of all radiod audio and status traffic, wasting CPU
+- Fixed **Rotator Health Alerts** which were set off when another program used the same rotctld
+- Fixed **CW Tuning Step** which started at 100 Hz, too coarse to tune in a CW signal - now 10 Hz (v2 UI)
+
+### Security Fixes
+- Updated **Go Libraries and Ubuntu Packages** to clear all high and critical findings in the container scan
 
 ## Version 0.1.70 - 13th December 2026
 

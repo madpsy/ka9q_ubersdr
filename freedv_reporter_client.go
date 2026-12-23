@@ -54,8 +54,9 @@ type FreeDVReporterCallbacks struct {
 	// OnRemoveConnection is called when a user disconnects.
 	OnRemoveConnection func(sid string)
 
-	// OnFrequencyChange is called when a user changes frequency.
-	OnFrequencyChange func(sid string, freqHz uint64)
+	// OnFrequencyChange is called when a user changes frequency. sideband is
+	// "USB" or "LSB", or "" when the station did not say (FreeDV before 3).
+	OnFrequencyChange func(sid string, freqHz uint64, sideband string)
 
 	// OnTxReport is called when a user's transmit state changes.
 	OnTxReport func(sid string, mode string, transmitting bool, lastTx string)
@@ -410,15 +411,26 @@ func (c *FreeDVReporterClient) handleRemoveConnection(data []byte) {
 
 func (c *FreeDVReporterClient) handleFreqChange(data []byte) {
 	var msg struct {
-		SID    string `json:"sid"`
-		FreqHz uint64 `json:"freq"`
+		SID      string `json:"sid"`
+		FreqHz   uint64 `json:"freq"`
+		Sideband string `json:"sideband"`
 	}
 	if err := json.Unmarshal(data, &msg); err != nil || msg.SID == "" {
 		return
 	}
 	if c.callbacks.OnFrequencyChange != nil {
-		c.callbacks.OnFrequencyChange(msg.SID, msg.FreqHz)
+		c.callbacks.OnFrequencyChange(msg.SID, msg.FreqHz, freeDVSideband(msg.Sideband))
 	}
+}
+
+// freeDVSideband is a station's sideband as it is stored: "USB", "LSB", or ""
+// for anything else, so a client only ever sees a value it can tune to.
+func freeDVSideband(s string) string {
+	switch s = strings.ToUpper(strings.TrimSpace(s)); s {
+	case "USB", "LSB":
+		return s
+	}
+	return ""
 }
 
 func (c *FreeDVReporterClient) handleTxReport(data []byte) {

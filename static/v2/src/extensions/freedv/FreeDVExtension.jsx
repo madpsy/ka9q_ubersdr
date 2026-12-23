@@ -35,7 +35,7 @@ import { MAX_FREQ, MIN_FREQ } from '../../radio/constants.js';
 import { useAudioExtension } from '../useAudioExtension.js';
 import {
     SIGNAL_TIMEOUT_MS, applyUpdate, decodeFrame, isOnFrequency, isTunable,
-    snapshotToMap, visibleUsers,
+    sidebandFor, snapshotToMap, visibleUsers,
 } from './reporter.js';
 
 // One Opus frame is 20 ms. Starting a burst that far ahead of the clock is
@@ -225,8 +225,7 @@ export default function FreeDVExtension({ minimal }) {
         if (!isTunable(user, MIN_FREQ, MAX_FREQ)) return;
         actions.tuneTo({
             frequency: user.freqHz,
-            // FreeDV is USB above 10 MHz and LSB below, as SSB voice is.
-            mode: user.freqHz >= 10000000 ? 'usb' : 'lsb',
+            mode: sidebandFor(user),
         });
         actions.ensureVisible(user.freqHz);
     };
@@ -282,7 +281,7 @@ export default function FreeDVExtension({ minimal }) {
             {!minimal && running && !live && <div className="note note--tight">Waiting for the audio connection…</div>}
             {!minimal && live && !decoding && (
                 <div className="note note--tight">
-                    Pick a station below, or tune to a FreeDV signal in USB, then press Start. The receiver is silenced while the decoder plays.
+                    Pick a station below, or tune to a FreeDV signal, then press Start. FreeDV 3 is USB on every band; older versions are LSB below 10 MHz. The receiver is silenced while the decoder plays.
                 </div>
             )}
             {decoding && !MODES.includes(tuning.mode) && (
@@ -334,7 +333,7 @@ export default function FreeDVExtension({ minimal }) {
                             disabled={!tunable}
                             onClick={() => tuneToStation(u)}
                             title={tunable
-                                ? `Tune to ${formatHz(u.freqHz)}`
+                                ? `Tune to ${formatHz(u.freqHz)} ${sidebandFor(u).toUpperCase()}`
                                 : 'Outside this receiver’s range'}
                         >
                             <span className="fdv__c-call">

@@ -12,7 +12,7 @@ const assert = require('assert');
 const {
     FRAME_OPUS, FREEDV_RATE, SIGNAL_TIMEOUT_MS,
     decodeFrame, normaliseUser, applyUpdate, snapshotToMap, visibleUsers,
-    isTunable, isOnFrequency,
+    isTunable, isOnFrequency, sidebandFor,
 } = require('./.build/freedv.cjs');
 
 let pass = 0;
@@ -199,6 +199,24 @@ t('a station within half a kilohertz of the dial is the one being heard', () => 
     assert.strictEqual(isOnFrequency(u, 14237000), false);
     assert.strictEqual(isOnFrequency(u, 0), false);
     assert.strictEqual(isOnFrequency(normaliseUser(raw({ freq_hz: 0 })), 14236000), false);
+});
+
+t('a station is heard on the sideband it says it is on', () => {
+    // FreeDV 3 sends V1 on USB as well, so what it says beats the V1 rule.
+    const on = (over) => sidebandFor(normaliseUser(raw(over)));
+    assert.strictEqual(on({ freq_hz: 7177000, mode: 'RADEV1', sideband: 'USB' }), 'usb');
+    assert.strictEqual(on({ freq_hz: 14236000, mode: 'RADEV2', sideband: 'LSB' }), 'lsb');
+});
+
+t('without one, V2 is USB everywhere and V1 follows SSB voice', () => {
+    const on = (freq_hz, mode) => sidebandFor(normaliseUser(raw({ freq_hz, mode })));
+    assert.strictEqual(on(3625000, 'RADEV2'), 'usb');
+    assert.strictEqual(on(7177000, 'RADEV2'), 'usb');
+    assert.strictEqual(on(7177000, 'RADEV1'), 'lsb');
+    assert.strictEqual(on(5403500, 'RADEV1'), 'usb', '60 m is USB');
+    assert.strictEqual(on(14236000, 'RADEV1'), 'usb');
+    // Nothing transmitted yet, so no waveform to go by.
+    assert.strictEqual(on(7177000, ''), 'lsb');
 });
 
 console.log(`\n${pass} FreeDV checks passed`);

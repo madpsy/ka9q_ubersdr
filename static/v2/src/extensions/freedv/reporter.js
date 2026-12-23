@@ -75,6 +75,7 @@ export function normaliseUser(raw) {
         grid: raw.grid_square || '',
         freqHz: num(raw.freq_hz) ?? 0,
         mode: raw.mode || '',
+        sideband: raw.sideband || '',
         transmitting: !!raw.transmitting,
         message: raw.message || '',
         country: raw.country || '',
@@ -151,6 +152,23 @@ export function visibleUsers(map, band) {
  */
 export function isTunable(user, minHz = 10000, maxHz = 30000000) {
     return !!user.freqHz && user.freqHz >= minHz && user.freqHz <= maxHz;
+}
+
+/**
+ * The sideband to hear this station on: 'usb' or 'lsb'.
+ *
+ * What the station says it is on, when it says: FreeDV 3 does. Otherwise it goes
+ * by the waveform. RADE V2 is USB on every band. V1 follows SSB voice, LSB below
+ * 10 MHz, except on 60 m where that is USB too; so does a station that has not
+ * transmitted, whose waveform is not known. The wrong side decodes nothing at
+ * all, and nothing on screen would say why.
+ */
+export function sidebandFor(user) {
+    if (user.sideband === 'USB') return 'usb';
+    if (user.sideband === 'LSB') return 'lsb';
+    if (user.mode === 'RADEV2') return 'usb';
+    const on60m = user.freqHz >= 5250000 && user.freqHz <= 5450000;
+    return user.freqHz >= 10000000 || on60m ? 'usb' : 'lsb';
 }
 
 // How close the dial has to be for a station to read as the one being heard.

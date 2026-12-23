@@ -1618,8 +1618,8 @@ func main() {
 				store.Remove(sid)
 				dxClusterWsHandler.BroadcastFreeDVActivity("remove_connection", nil, sid)
 			},
-			OnFrequencyChange: func(sid string, freqHz uint64) {
-				store.UpdateFrequency(sid, freqHz)
+			OnFrequencyChange: func(sid string, freqHz uint64, sideband string) {
+				store.UpdateFrequency(sid, freqHz, sideband)
 				if u, ok := store.Get(sid); ok {
 					dxClusterWsHandler.BroadcastFreeDVActivity("freq_change", &u, "")
 				}

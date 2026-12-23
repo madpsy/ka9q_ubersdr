@@ -14,6 +14,7 @@ type FreeDVReporterUser struct {
 	Version      string  `json:"version"`
 	RxOnly       bool    `json:"rx_only"`
 	FreqHz       uint64  `json:"freq_hz"`
+	Sideband     string  `json:"sideband,omitempty"` // USB or LSB; empty when the station did not say
 	Mode         string  `json:"mode"`
 	Transmitting bool    `json:"transmitting"`
 	LastTx       string  `json:"last_tx,omitempty"`
@@ -82,6 +83,7 @@ func (s *FreeDVReporterStore) AddOrUpdate(user FreeDVReporterUser) {
 	// Preserve mutable fields that arrive via separate events if the user already exists.
 	if existing, ok := s.users[user.SID]; ok {
 		user.FreqHz = existing.FreqHz
+		user.Sideband = existing.Sideband
 		user.Mode = existing.Mode
 		user.Transmitting = existing.Transmitting
 		user.LastTx = existing.LastTx
@@ -100,12 +102,13 @@ func (s *FreeDVReporterStore) Remove(sid string) {
 	delete(s.users, sid)
 }
 
-// UpdateFrequency updates the frequency for a user.
-func (s *FreeDVReporterStore) UpdateFrequency(sid string, freqHz uint64) {
+// UpdateFrequency updates the frequency, and the sideband there, for a user.
+func (s *FreeDVReporterStore) UpdateFrequency(sid string, freqHz uint64, sideband string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if u, ok := s.users[sid]; ok {
 		u.FreqHz = freqHz
+		u.Sideband = sideband
 	}
 }
 

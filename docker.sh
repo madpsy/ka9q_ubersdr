@@ -315,6 +315,7 @@ fi
 echo "Building UberSDR Docker image (platform: $PLATFORM)..."
 if ! docker buildx build $NO_CACHE \
     --platform "$PLATFORM" \
+    --build-arg APT_UPGRADE_DATE="$(date -u +%F)" \
     $UBERSDR_TAGS \
     $PUSH_OR_LOAD \
     -f docker/Dockerfile .; then

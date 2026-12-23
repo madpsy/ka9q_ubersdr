@@ -136,6 +136,16 @@ RUN apt-get update && apt-get install -y \
     && chmod +x /opt/ubersdr-hdradio/ubersdr-hdradio_${TARGETARCH} \
     && rm -rf /var/lib/apt/lists/*
 
+# Ubuntu's security updates. A step of its own because the one above is cached
+# for as long as its text is unchanged, which left packages at whatever was
+# current when it was last edited. docker.sh passes today's date, so this runs
+# once a day and the decoders above are not downloaded again for it.
+ARG APT_UPGRADE_DATE=unset
+RUN echo "Security updates as of ${APT_UPGRADE_DATE}" \
+    && apt-get update \
+    && apt-get upgrade -y \
+    && rm -rf /var/lib/apt/lists/*
+
 # Set working directory
 WORKDIR /app
 

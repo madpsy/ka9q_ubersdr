@@ -672,7 +672,7 @@ t('decoded audio is scheduled through a voice into the player\'s sub bus', async
     const gain = [...src.out][0];
     const panner = [...gain.out][0];
     assert.strictEqual(panner.kind, 'panner');
-    assert.ok(panner.out.has(r.player.subOutput));
+    assert.ok([...panner.out][0].out.has(r.player.subOutput));
     assert.strictEqual(panner.pan.value, 1);
     r.subs.setMuted('B', true);
     assert.strictEqual(gain.gain.value, 0, 'its own mute');
@@ -698,7 +698,7 @@ t('lossless frames are scheduled as they arrive, with no decoder', async () => {
     assert.ok(Math.abs(a.when - (5 + 0.12)) < 1e-9);
     assert.ok(Math.abs(b.when - (a.when + 480 / 12000)) < 1e-9, 'back to back');
     const panner = [...[...a.src.out][0].out][0];
-    assert.ok(panner.out.has(r.player.subOutput));
+    assert.ok([...panner.out][0].out.has(r.player.subOutput));
 });
 
 t('a rebuilt context gets new voices', async () => {

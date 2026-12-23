@@ -11,6 +11,7 @@
 //
 //     AudioConnection(vfo=i, primary:false) ─► Opus decoder, or PCM as is ─► voice
 //     voice: gain (its volume / mute) ─► StereoPanner ─► player.subOutput
+//            or, placed in 3D, ─► placement.js in the panner's stead
 //
 // in the *main* player's AudioContext, so every stream shares one clock and
 // one output device. `subOutput` is routed wherever the main audio goes and is
@@ -64,10 +65,13 @@ import { squelchState } from './squelchState.js';
 import { getVfoLimit, onVfoLimit } from './session.js';
 import {
     clearListening, getVfos, listenBlockedReason, listenEdges, listenOf, listenThreshold, listenTuning,
-    listenVfo, listeningVfos, onVfosChanged, seedListen, setVfoFilter, setVfoListen, setVfoSquelch, setVfos,
+    listenVfo, listeningVfos, onVfosChanged, placedIn3d, seedListen, setVfoFilter, setVfoListen, setVfoSquelch, setVfos,
     tuneListening,
 } from '../lib/vfos.js';
 import { vfoPans } from '../lib/vfoPan.js';
+import { getHead, loadHead, onHead } from './headData.js';
+import { Placement, samePlace } from './placement.js';
+import { placeFor } from '../lib/vfoPlace.js';
 import { throttle } from '../lib/throttle.js';
 
 /** Gap between one secondary's connect and the next. */
@@ -102,6 +106,7 @@ export class SubReceivers extends Emitter {
         limit = { get: getVfoLimit, on: onVfoLimit },
         now = () => Date.now(),
         timers = { set: (fn, ms) => setTimeout(fn, ms), clear: (id) => clearTimeout(id) },
+        head = { get: getHead, load: loadHead, on: onHead },
     } = {}) {
         super();
         this.player = player;
@@ -111,6 +116,7 @@ export class SubReceivers extends Emitter {
         this.limitSource = limit;
         this.now = now;
         this.timers = timers;
+        this.head = head;
         // What the main receiver is doing, as last pushed by update().
         this.main = { running: false, open: false, tuning: null, threshold: null, held: false, format: 'opus' };
         // Anything carrying `tuning`, `view` and `actions`, for seeding an
@@ -127,10 +133,15 @@ export class SubReceivers extends Emitter {
         this.lastConnectAt = -Infinity;
         this.panState = null;
         this.mainPan = null;
+        this.mainPlace = null;
+        // Asked for the head data since 3D was switched on, so a receiver that
+        // cannot supply it is asked once a switch and not once a retune.
+        this.headAsked = false;
         this.overLimit = [];
         this._offs = [
             store.on(() => this._sync()),
             limit.on(() => this._sync()),
+            head.on(() => { this._applyPans(); this.emit('change'); }),
         ];
         if (player && typeof player.on === 'function') {
             // A rebuilt context has closed every voice built in the old one.
@@ -275,7 +286,15 @@ export class SubReceivers extends Emitter {
 
     /** 'auto' | 'left' | 'right' | 'both'. */
     setOutput(id, out) {
-        return setVfoListen(id, { out });
+        return setVfoListen(id, { out, place: null });
+    }
+
+    /**
+     * Stand VFO `id` at `{x, y}` in 3D, or with null where the spread puts it.
+     * `lazy` while it is being dragged, which is many times a second.
+     */
+    setPlace(id, place, { lazy = false } = {}) {
+        return setVfoListen(id, { place }, { lazy });
     }
 
     /** 0..1. */
@@ -497,6 +516,7 @@ export class SubReceivers extends Emitter {
             chain: Promise.resolve(),
             voice: null,
             pan: null,
+            place: null,
             meters: freshMeters(),
             error: null,
             refused: null,
@@ -832,14 +852,18 @@ export class SubReceivers extends Emitter {
         // A browser without a panner gets the audio in both ears rather than
         // none, which is the right way for a placement to degrade.
         const panner = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+        const flat = ctx.createGain();
         if (panner) {
             panner.pan.value = lane.pan != null ? lane.pan : 0;
             gain.connect(panner);
-            panner.connect(bus);
+            panner.connect(flat);
         } else {
-            gain.connect(bus);
+            gain.connect(flat);
         }
-        lane.voice = { ctx, gain, panner, nextPlayTime: 0 };
+        flat.connect(bus);
+        const placement = new Placement(ctx, { input: gain, flat, out: bus });
+        placement.set(lane.place, { now: true });
+        lane.voice = { ctx, gain, panner, flat, placement, nextPlayTime: 0 };
         return lane.voice;
     }
 
@@ -847,6 +871,8 @@ export class SubReceivers extends Emitter {
         const v = lane.voice;
         lane.voice = null;
         if (!v) return;
+        v.placement.release();
+        try { v.flat.disconnect(); } catch (e) { /* context already gone */ }
         try { v.gain.disconnect(); } catch (e) { /* context already gone */ }
         if (v.panner) { try { v.panner.disconnect(); } catch (e) { /* ditto */ } }
     }
@@ -893,6 +919,7 @@ export class SubReceivers extends Emitter {
         if (!this.main.running || !t || this._wide(this.main) || !lanes.length || heard < 2) {
             if (this.mainPan != null && p && p.setPan) p.setPan(null);
             this.mainPan = null;
+            this.mainPlace = null;
             this.panState = null;
             for (const lane of lanes) this._setLanePan(lane, null);
             return;
@@ -908,15 +935,33 @@ export class SubReceivers extends Emitter {
         }
         this.panState = vfoPans(list, this.panState);
         const main = mainIQ ? null : this.panState.pans[state.active];
-        if (main !== this.mainPan && p && p.setPan) p.setPan(main);
+        const place = main == null ? null : this._place(state, state.active, main, t.mode);
+        if ((main !== this.mainPan || !samePlace(place, this.mainPlace)) && p && p.setPan) p.setPan(main, { place });
         this.mainPan = main;
-        for (const lane of lanes) this._setLanePan(lane, this.panState.pans[lane.slotId]);
+        this.mainPlace = place;
+        for (const lane of lanes) {
+            const pan = this.panState.pans[lane.slotId];
+            this._setLanePan(lane, pan, this._place(state, lane.slotId, pan, listenTuning(state, lane.slotId, t).mode));
+        }
     }
 
-    _setLanePan(lane, pan) {
+    _setLanePan(lane, pan, place = null) {
         lane.pan = pan == null ? null : pan;
+        lane.place = place;
         const v = lane.voice;
         if (v && v.panner) v.panner.pan.setTargetAtTime(lane.pan || 0, v.ctx.currentTime, 0.015);
+        if (v) v.placement.set(place);
+    }
+
+    // Where VFO `id` is heard from in 3D, or null while it is only panned: 3D is
+    // off, or what it needs has not arrived.
+    _place(state, id, pan, mode) {
+        if (!placedIn3d(state)) { this.headAsked = false; return null; }
+        if (!this.head.get()) {
+            if (!this.headAsked) { this.headAsked = true; this.head.load(); }
+            return null;
+        }
+        return placeFor({ pan, place: listenOf(state, id).place, mode });
     }
 }
 

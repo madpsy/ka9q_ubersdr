@@ -20,7 +20,7 @@ import { connectionCheck, startSessionId } from './session.js';
 import { dxcluster } from './dxcluster-connection.js';
 import { reviveReason } from './socket-health.js';
 import { localBookmarks as localBookmarkStore, onLocalBookmarksChanged } from '../lib/localBookmarks.js';
-import { FILTER_DEFAULTS } from './audio-filters.js';
+import { FILTER_DEFAULTS, binauralSign } from './audio-filters.js';
 import { NB_DEFAULTS } from '../lib/noiseBlanker.js';
 import { NR_DEFAULTS } from '../lib/nr.js';
 import { OTHR_DEFAULTS } from '../lib/othr/processor.js';
@@ -1006,6 +1006,9 @@ export function RadioProvider({ children }) {
     useEffect(() => {
         const iq = isIQ(tuning.mode);
         iqRef.current = iq;
+        // Ahead of setIQ, so that coming out of IQ builds the chain once, for
+        // the mode it is coming out to.
+        player.setBinauralSign(binauralSign(tuning.mode));
         player.setIQ(iq);
         // The rate and channel count belong to the mode, so the old mode's are
         // wrong the instant it changes — and they are only refreshed when a

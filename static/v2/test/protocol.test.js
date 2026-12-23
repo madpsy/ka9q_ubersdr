@@ -1845,7 +1845,7 @@ t('every filter section has defaults and ships disabled', () => {
     }
     assert.deepStrictEqual(
         Object.keys(af.FILTER_DEFAULTS).sort(),
-        ['bandpass', 'compressor', 'eq', 'gate', 'notch', 'stereo'],
+        ['bandpass', 'binaural', 'compressor', 'eq', 'gate', 'notch', 'stereo'],
     );
 });
 

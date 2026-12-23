@@ -5,7 +5,7 @@
 // arrival. When the schedule falls behind the cushion is re-primed, which is
 // audible as a single gap instead of continuous stuttering.
 
-import { applyParams, buildChain, frameLevelDb, gateOpen, nextMakeupDb, shapeKey } from './audio-filters.js';
+import { applyParams, buildChain, frameLevelDb, gateOpen, nextMakeupDb, shapeKey, withImage } from './audio-filters.js';
 import { NRProcessor } from '../lib/nr.js';
 import { NR2Processor } from '../lib/nr2.js';
 import { getHamNoise } from '../lib/hamnoise/client.js';
@@ -14,11 +14,18 @@ import { OthrProcessor } from '../lib/othr/processor.js';
 
 import { Emitter } from './emitter.js';
 import { MIN_BLOCK_SEC } from './constants.js';
+import { Placement, samePlace } from './placement.js';
 
 // How often the gate looks at the level. 20 ms is well inside its own attack
 // time, and a timer is the right tool: this must keep working with no panel
 // open, which rules out hanging it off a view's animation frame.
 const GATE_TICK_MS = 20;
+
+// Binaural in and out — see setFilters. The new path runs for the lead before
+// any of it is heard, so its filters have settled, and then the two are
+// crossfaded over the same 30 ms the IQ demodulator's B takes.
+const IMAGE_LEAD_SEC = 0.03;
+const IMAGE_FADE_SEC = 0.03;
 
 // Clip watch. The only place audio really clips is the destination, after the
 // volume control, so that is where this measures — the stages before it are
@@ -112,6 +119,10 @@ export class AudioPlayer extends Emitter {
         // the stereo field, this one included); null hands the two sides back
         // to channelMode. See setPan.
         this.pan = null;
+        // Where it is heard from while the VFOs are placed in 3D, {x, y, echo};
+        // null when it is only panned. And what puts it there.
+        this.place = null;
+        this.placement = null;
         this.channels = 0;          // planes in the buffer last scheduled
         // What the stream declares itself to be, from the packet header — see
         // _noteStream. The rate is not always the rate the context runs at:
@@ -128,6 +139,11 @@ export class AudioPlayer extends Emitter {
         this.iq = false;
         this.chain = null;          // active EQ/notch/bandpass nodes
         this.filterSpec = null;
+        // Which way round the mode's binaural pair goes, or 0 where it has
+        // none — see setBinauralSign.
+        this.binauralSign = 0;
+        this.pathEnd = null;        // the filter path's last node: its fader, when paths change over
+        this._fading = null;        // the path being faded out, until it is dropped
         // The client noise stage — blanker and NR — between `head` and the
         // filter chain, in v1's order: impulses are cut before anything else
         // measures the signal, and NR cleans what the EQ and the squelch then
@@ -463,6 +479,8 @@ export class AudioPlayer extends Emitter {
         // until each was switched off and on again, which changes the shape key
         // and forces the rebuild this should have done.
         this.chain = null;
+        this.pathEnd = null;
+        this._dropFading();
         // As with the chain: nodes belong to the context that made them, and
         // _applyNoise below must build fresh ones rather than reconnect these.
         this.filterHead = null;
@@ -519,7 +537,9 @@ export class AudioPlayer extends Emitter {
         // chain's last node changes every time a filter is switched, and
         // setFilters disconnects every output filterHead has.
         this.filterHead = this.ctx.createGain();
-        this.filterHead.connect(this.preFader);
+        this.pathEnd = this.ctx.createGain();
+        this.filterHead.connect(this.pathEnd);
+        this.pathEnd.connect(this.preFader);
         this._applyNoise();
         this.gain.connect(this.splitter);
         this.splitter.connect(this.leftGain, 0);
@@ -528,7 +548,14 @@ export class AudioPlayer extends Emitter {
         this.rightGain.connect(this.merger, 0, 1);
         // The analyser sits after the routing, so the audio scope shows what is
         // actually being played.
-        this.merger.connect(this.analyser);
+        this.sides = this.ctx.createGain();
+        this.merger.connect(this.sides);
+        this.sides.connect(this.analyser);
+        // Beside the two side gains rather than after them, since a placed
+        // stream is not a panned one — see placement.js.
+        if (this.placement) this.placement.release();   // the last context's
+        this.placement = new Placement(this.ctx, { input: this.gain, flat: this.sides, out: this.analyser });
+        this.placement.set(this.place, { now: true });
         // The duck sits between the analyser and the speakers, and nowhere
         // else. A decoder that produces its own audio — FreeDV — has to silence
         // the receiver while it plays, and doing that with the user's mute
@@ -775,7 +802,7 @@ export class AudioPlayer extends Emitter {
         // Stored above, ignored here while the stream is I/Q — see setIQ. The
         // spec is kept so leaving IQ puts the operator's filters back exactly
         // as they were rather than silently resetting them.
-        const active = this.iq ? null : spec;
+        const active = this.iq || !spec ? null : withImage(spec, this._imageSign(), this.place != null);
 
         // Same graph, different numbers: retune it. Rebuilding on every slider
         // move tore the audio, because tearing the chain down drops whatever
@@ -789,26 +816,104 @@ export class AudioPlayer extends Emitter {
         this.gateTimer = null;
         clearInterval(this.makeupTimer);
         this.makeupTimer = null;
+        const makeupWas = this.makeupDb;
         this.makeupDb = 0;
 
-        try { this.filterHead.disconnect(); } catch (e) { /* not connected yet */ }
-        if (this.chain) {
-            for (const n of this.chain.nodes) {
-                try { n.disconnect(); } catch (e) { /* ignore */ }
-            }
-            this.chain = null;
-        }
+        // Binaural coming or going is crossfaded: the path that was playing is
+        // left running, and dropped once the new one has taken over. It is a
+        // switch thrown to compare the two by ear, and one that a mode change
+        // throws by itself, so a gap or a click in it would be heard every
+        // time. Not in IQ, where the chain has to be out at once — see setIQ.
+        const was = this.chain;
+        const isBinaural = (c) => !!(c && c.parts.binaural);
+        const fade = !!active && isBinaural(was) !== active.binaural.enabled;
 
+        this._dropFading();
+        const old = { nodes: [...(was ? was.nodes : []), this.pathEnd], input: was ? was.input : this.pathEnd };
+        if (!fade) {
+            try { this.filterHead.disconnect(); } catch (e) { /* not connected yet */ }
+            this._dropPath(old);
+        }
+        const oldEnd = this.pathEnd;
+        this.chain = null;
+
+        const end = this.ctx.createGain();
+        this.pathEnd = end;
         const chain = active ? buildChain(this.ctx, active) : null;
         if (chain) {
-            this.filterHead.connect(chain.input);
-            chain.output.connect(this.preFader);
+            if (fade && was) {
+                // The gate and the makeup carry on from where they were, or
+                // the change would come with a burst of noise or a dip.
+                if (chain.gate && was.gate) {
+                    chain.gate.open = was.gate.open;
+                    chain.gate.duck.gain.value = was.gate.duck.gain.value;
+                }
+                if (chain.compressor && was.compressor) {
+                    this.makeupDb = makeupWas;
+                    chain.compressor.makeup.gain.value = Math.pow(10, makeupWas / 20);
+                }
+            }
+            chain.output.connect(end);
             this.chain = chain;
             if (chain.gate) this._runGate(chain.gate);
             if (chain.compressor) this._runMakeup(chain.compressor);
-        } else {
-            this.filterHead.connect(this.preFader);
         }
+        if (fade) {
+            const from = this.ctx.currentTime + IMAGE_LEAD_SEC;
+            const ramp = (param, a, b) => {
+                param.value = a;
+                param.setValueAtTime(a, from);
+                param.linearRampToValueAtTime(b, from + IMAGE_FADE_SEC);
+            };
+            ramp(end.gain, 0, 1);
+            ramp(oldEnd.gain, 1, 0);
+            // Twice as long as it takes, since a timer and the audio clock do
+            // not agree to the millisecond.
+            const timer = setTimeout(() => this._dropFading(), 2000 * (IMAGE_LEAD_SEC + IMAGE_FADE_SEC));
+            this._fading = { ...old, timer };
+        }
+        end.connect(this.preFader);
+        this.filterHead.connect(chain ? chain.input : end);
+    }
+
+    // Lets go of the path a crossfade was leaving, if there is one.
+    _dropFading() {
+        const f = this._fading;
+        if (!f) return;
+        this._fading = null;
+        clearTimeout(f.timer);
+        // This one connection and not the rest: the new path hangs off the
+        // same node.
+        try { this.filterHead.disconnect(f.input); } catch (e) { /* context gone */ }
+        this._dropPath(f);
+    }
+
+    _dropPath(path) {
+        for (const n of path.nodes) {
+            try { n.disconnect(); } catch (e) { /* ignore */ }
+        }
+    }
+
+    /**
+     * Which way round binaural goes in the mode now playing: +1, −1, or 0 where
+     * the mode has none (audio-filters.js, binauralSign). The setting itself is
+     * in the filter spec, and this is what decides whether it acts, so a mode
+     * it means nothing in plays as it always did and the setting is still there
+     * afterwards.
+     */
+    setBinauralSign(sign) {
+        const next = Math.sign(sign) || 0;
+        if (next === this.binauralSign) return;
+        this.binauralSign = next;
+        // Nothing to do in IQ, where the whole chain is out: leaving it applies
+        // the spec again.
+        if (this.filterSpec && !this.iq) this.setFilters(this.filterSpec);
+    }
+
+    // 0 as well in a browser without the filter node the pair is made of:
+    // unprocessed audio rather than none.
+    _imageSign() {
+        return typeof this.ctx.createIIRFilter === 'function' ? this.binauralSign : 0;
     }
 
     // ---- client noise stage ------------------------------------------------
@@ -831,8 +936,8 @@ export class AudioPlayer extends Emitter {
      * Whether the stream carries I/Q rather than demodulated audio.
      *
      * When it does, every stage between `head` and `gain` is wired out: the
-     * blanker, NR, the gate, the bandpass, the notches, the EQ, the compressor
-     * and the stereo widener. Not because they would crash — most of them are
+     * blanker, NR, the gate, the bandpass, the notches, the EQ, the compressor,
+     * binaural and the stereo widener. Not because they would crash — most of them are
      * already per-channel — but because they are all *signal-dependent gain*,
      * and applying it to I and Q independently is no longer the same complex
      * signal. The widener is the plainest case: it synthesises a stereo pair
@@ -1286,11 +1391,21 @@ export class AudioPlayer extends Emitter {
      * Audio panel shows — its picker says the sides are set per VFO while more
      * than one is listening. In IQ the caller sets none, since left and right
      * are I and Q there and the picker is choosing a signal, not a seat.
+     *
+     * With a `place` (lib/vfoPlace.js) it is heard from there instead, on
+     * headphones, and the pan is only what it goes back to — see placement.js.
      */
-    setPan(p) {
+    setPan(p, { place = null } = {}) {
         const n = Number(p);
         this.pan = p == null || !Number.isFinite(n) ? null : Math.max(-1, Math.min(1, n));
         this._applyChannelMode();
+        const was = this.place;
+        const next = this.pan != null ? place : null;
+        if (samePlace(was, next)) return;
+        this.place = next;
+        if (this.placement) this.placement.set(next);
+        // Binaural and the widener stand aside while it is placed (withImage).
+        if (!was !== !next && this.filterSpec && !this.iq) this.setFilters(this.filterSpec);
     }
 
     _applyChannelMode() {

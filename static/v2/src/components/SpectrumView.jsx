@@ -21,6 +21,8 @@ import {
     FILTER_WIDTH_STEP, MAX_FREQ, MIN_FREQ, MODE_BY_ID, SQUELCH_MIN,
     edgesForEdgeDrag, edgesForWidth, isIQ, stepLabel,
 } from '../radio/constants.js';
+import { binauralSign, withImage } from '../radio/audio-filters.js';
+import { usePlacedIn3d } from '../radio/useSubReceivers.js';
 import { DEFAULTS as DISPLAY_DEFAULTS, resolveMaxFps, resolveZoomAnchor, useDisplay } from '../display/DisplayContext.jsx';
 import { markColors } from '../display/uiConfig.js';
 import { Button, Icon, RangeSlider, Slider } from './ui.jsx';
@@ -581,7 +583,11 @@ function AudioFormatTag() {
 }
 
 function FilterTags() {
-    const { filters, actions } = useRadio();
+    const { filters, actions, tuning } = useRadio();
+    // Binaural and the widener as they are being heard in this mode, not as
+    // they are set: only one of them can be, and binaural only on a sideband.
+    // Nor either while the VFOs are placed in 3D.
+    const image = withImage(filters, binauralSign(tuning.mode), usePlacedIn3d());
     // [label, the key in the filter state]. The key is what the click turns
     // off, so a tag can never name one filter and disable another.
     const on = [
@@ -590,7 +596,8 @@ function FilterTags() {
         filters.notch.enabled && filters.notch.items.length > 0 && ['NOTCH', 'notch'],
         filters.bandpass.enabled && ['BPF', 'bandpass'],
         filters.compressor.enabled && ['COMP', 'compressor'],
-        filters.stereo.enabled && ['WIDE', 'stereo'],
+        image.stereo.enabled && ['WIDE', 'stereo'],
+        image.binaural.enabled && ['BIN', 'binaural'],
     ].filter(Boolean);
     if (!on.length) return null;
     return (

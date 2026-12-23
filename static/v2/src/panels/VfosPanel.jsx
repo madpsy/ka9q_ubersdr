@@ -41,8 +41,11 @@ import React, { useEffect, useRef, useState } from '../react.js';
 import { useRadio } from '../radio/RadioContext.jsx';
 import {
     LISTEN_IQ_REASON, VFO_IDS, copyVfo, getVfos, isListening, listenEdges, listenOf, listenThreshold,
-    listenTuning, listeningVfos, nextScanVfo, onVfosChanged, scannableVfos, selectVfo, setVfoSpectrum,
+    listenTuning, listeningVfos, nextScanVfo, onVfosChanged, placedIn3d, scannableVfos, selectVfo, setPlaced3d,
+    setVfoSpectrum, setVfos, withoutPlaces,
 } from '../lib/vfos.js';
+import { placeFor } from '../lib/vfoPlace.js';
+import { headStatus, onHead } from '../radio/headData.js';
 import { spectrumToggle } from '../lib/spectrumTiles.js';
 import { getSpectrumTiles } from '../radio/spectrumTiles.js';
 import {
@@ -58,6 +61,7 @@ import { useSpectrumVfoLimit, useSubReceivers } from '../radio/useSubReceivers.j
 import { vfoColour } from '../lib/vfoColours.js';
 import { touchVfo } from '../lib/vfoMarks.js';
 import { Icon, Slider } from '../components/ui.jsx';
+import PlaceView from '../components/PlaceView.jsx';
 
 /**
  * Whether there is a tile grid on screen for a spectrum toggle to act on: the
@@ -172,17 +176,17 @@ function MiniMeter({ live, title }) {
 // Left to right as the ears are, with Auto and Both between: the two pins are
 // at the ends they send the VFO to.
 const OUT_OPTIONS = [
-    { value: 'left', label: 'L', title: 'Left ear only', aria: 'left ear only' },
+    { value: 'left', label: 'L', title: 'Left ear only', title3d: 'From your left', aria: 'left ear only' },
     { value: 'auto', label: 'Auto', short: 'Au', title: 'Placed by frequency among the VFOs being heard', aria: 'placed automatically' },
-    { value: 'both', label: 'Both', title: 'Both ears, in the middle', aria: 'both ears' },
-    { value: 'right', label: 'R', title: 'Right ear only', aria: 'right ear only' },
+    { value: 'both', label: 'Both', title: 'Both ears, in the middle', title3d: 'From straight ahead', aria: 'both ears' },
+    { value: 'right', label: 'R', title: 'Right ear only', title3d: 'From your right', aria: 'right ear only' },
 ];
 
 // Where one VFO is heard: four small buttons rather than a chip that opens a
 // menu, because the answer is worth seeing without asking for it — and the lit
 // Auto says which side it landed on, which is the thing Auto leaves you
 // wondering. The same buttons in both views; the compact one only shortens Auto.
-function OutButtons({ id, out, pan, short, onChange }) {
+function OutButtons({ id, out, pan, in3d, short, onChange }) {
     return (
         <span className="vfos__seg" role="group" aria-label={`Where VFO ${id} is heard`}>
             {OUT_OPTIONS.map((o) => {
@@ -196,7 +200,7 @@ function OutButtons({ id, out, pan, short, onChange }) {
                         className={`vfos__seg-btn${on ? ' is-on' : ''}`}
                         aria-pressed={on}
                         aria-label={`VFO ${id}: ${o.aria}`}
-                        title={o.title}
+                        title={(in3d && o.title3d) || o.title}
                         onClick={(e) => { e.stopPropagation(); onChange(o.value); }}
                     >
                         {label}
@@ -359,6 +363,8 @@ export default function VfosPanel({ minimal }) {
     const [vfos, setLocal] = useState(getVfos);
 
     useEffect(() => onVfosChanged(setLocal), []);
+    const [head, setHead] = useState(headStatus);
+    useEffect(() => onHead(setHead), []);
 
     const scan = useScan(radio, vfos);
 
@@ -375,6 +381,7 @@ export default function VfosPanel({ minimal }) {
     const extras = canListen ? listeningVfos(vfos).length : 0;
     const spare = limit - 1;
     const full = extras >= spare;
+    const in3d = placedIn3d(vfos);
     const rows = rowsFor(vfos, tuning, canListen);
     const anyListening = rows.some((v) => v.listening);
     // The spectrum toggles, where there is a grid for them to fill and a
@@ -401,6 +408,7 @@ export default function VfosPanel({ minimal }) {
         if (v.active) {
             return {
                 out: listenOf(vfos, v.id).out,
+                place: listenOf(vfos, v.id).place,
                 pan: snap.mainPan,
                 vol: audio.volume,
                 muted: audio.muted,
@@ -418,6 +426,7 @@ export default function VfosPanel({ minimal }) {
         const live = snap.vfos[v.id] || null;
         return {
             out: l.out,
+            place: l.place,
             pan: live ? live.pan : null,
             vol: l.vol,
             muted: l.muted,
@@ -441,6 +450,24 @@ export default function VfosPanel({ minimal }) {
     };
     const mainWidth = Math.abs((tuning.bandwidthHigh || 0) - (tuning.bandwidthLow || 0));
     const setOut = (id, out) => { touchVfo(id); subs.setOutput(id, out); };
+
+    // The VFOs with a place to stand: heard, not refused, and not IQ, whose left
+    // and right are I and Q. None until the spread has been worked out.
+    const placed = !(in3d && head === 'ready' && anyListening) ? [] : rows
+        .filter((v) => (v.active || v.listening) && !isIQ(v.rawMode))
+        .map((v) => {
+            const { pan, place, live } = sound(v);
+            if (pan == null || (live && live.refused)) return null;
+            return {
+                id: v.id,
+                colour: v.active ? 'var(--accent)' : vfoColour(v.id),
+                ink: v.active ? 'var(--accent-ink)' : undefined,
+                mode: v.rawMode,
+                place: placeFor({ pan, place, mode: v.rawMode }),
+                moved: !!place,
+            };
+        })
+        .filter(Boolean);
 
     const rowButton = (v) => (
         <button
@@ -574,7 +601,7 @@ export default function VfosPanel({ minimal }) {
         return (
             <div className="vfos__ctl">
                 <div className="vfos__ctl-row">
-                    <OutButtons id={v.id} out={s.out} pan={s.pan} onChange={(o) => setOut(v.id, o)} />
+                    <OutButtons id={v.id} out={in3d && s.place ? null : s.out} pan={s.pan} in3d={in3d} onChange={(o) => setOut(v.id, o)} />
                     <button
                         type="button"
                         className={`vfos__mute${s.muted ? ' is-on' : ''}`}
@@ -698,7 +725,7 @@ export default function VfosPanel({ minimal }) {
                         a VFO beside the main one, and where each is heard. */}
                     {minimal && v.listening && <MiniMeter live={live} title={refused ? note : null} />}
                     {minimal && heard && (
-                        <OutButtons id={v.id} out={s.out} pan={s.pan} short onChange={(o) => setOut(v.id, o)} />
+                        <OutButtons id={v.id} out={in3d && s.place ? null : s.out} pan={s.pan} in3d={in3d} short onChange={(o) => setOut(v.id, o)} />
                     )}
                 </div>
                 {!minimal && heard && soundLine(v, s, note, refused)}
@@ -716,10 +743,33 @@ export default function VfosPanel({ minimal }) {
                         Click a VFO to switch · <Icon.Volume size={12} /> to listen at the same time
                         {tileGrid && <> · <Icon.ViewSpectrum size={12} /> to see its spectrum</>}
                     </span>
+                    <button
+                        type="button"
+                        className={`vfos__3d${in3d ? ' is-on' : ''}`}
+                        aria-pressed={in3d}
+                        title={in3d
+                            ? 'Each VFO playing is placed around you. Headphones only. Click for plain left and right'
+                            : 'Place each VFO playing somewhere around you, instead of panning it left or right. Headphones only'}
+                        onClick={() => setPlaced3d(!in3d)}
+                    >
+                        3D
+                    </button>
                     <span className="vfos__hint-count" title={`Up to ${spare} VFO${spare === 1 ? '' : 's'} can play beside the main one on this receiver`}>
                         {extras} of {spare} extra
                     </span>
                 </div>
+            )}
+            {canListen && in3d && head === 'failed' && (
+                <div className="vfos__note is-refused">
+                    {'The 3D sound data did not load, so VFOs are playing left and right. Switch 3D off and on to try again.'}
+                </div>
+            )}
+            {!minimal && placed.length > 0 && (
+                <PlaceView
+                    vfos={placed}
+                    onMove={(id, place, how) => { touchVfo(id); subs.setPlace(id, place, how); }}
+                    onReset={() => setVfos(withoutPlaces(getVfos()))}
+                />
             )}
             <div className={`vfos${scan.scanning ? ' is-scanning' : ''}${multi && minimal ? ' is-compact' : ''}`}>
                 {multi ? rows.map(item) : rows.map(rowButton)}

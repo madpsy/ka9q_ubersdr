@@ -10,13 +10,17 @@
 //
 // Chain order is the one that makes musical sense, and matches v1's intent:
 //
-//   in -> gate -> [bandpass] -> [notch] -> [EQ] -> makeup -> compressor -> stereo -> out
+//   in -> gate -> [bandpass] -> [notch] -> [EQ] -> makeup -> compressor
+//      -> binaural or stereo widener -> out
 //
 // The gate goes first so nothing downstream has to work on noise it will only
 // throw away, and the compressor goes after the EQ so it levels what you have
-// actually shaped rather than fighting it. The stereo widener is last, because
-// it is the only stage that stops being mono and everything before it assumes
-// one signal.
+// actually shaped rather than fighting it. Binaural and the stereo widener are
+// last, because they are the only stages that stop being mono and everything
+// before them assumes one signal — and for the same reason only one of the two
+// can run: see withImage.
+
+import { quadratureSections } from '../lib/dsp/quadrature.js';
 
 // EQ band centres, and the presets, exactly as v1 defines them.
 export const EQ_FREQUENCIES = [60, 170, 310, 600, 1000, 1500, 2000, 2500, 3000, 4000, 6000, 8000];
@@ -84,7 +88,55 @@ export const FILTER_DEFAULTS = {
         width: 50,          // % of the delayed copy mixed in, +/- per side
         delay: 16,          // ms
     },
+    binaural: { enabled: false },
 };
+
+/**
+ * Which ear leads when a mode is heard binaurally: +1 the right, for a signal
+ * above the dial, −1 the left, for one below it, and 0 where binaural means
+ * nothing. The same rule as the IQ panel's B (lib/iqDemod.js), so a sideband
+ * sits on the same side whichever of the two is demodulating it.
+ *
+ * Only the single-sideband modes. Their audio is one sideband moved to zero, so
+ * the pair made from it is a phasing receiver's I and Q — see
+ * lib/dsp/quadrature.js. AM's envelope and FM's audio are not a sideband's, and
+ * SAM's binaural is its two sidebands apart, which the server has already
+ * added together by the time the audio gets here.
+ */
+export function binauralSign(mode) {
+    switch (mode) {
+        case 'usb':
+        case 'cwu':
+            return 1;
+        case 'lsb':
+        case 'cwl':
+            return -1;
+        default:
+            return 0;
+    }
+}
+
+/**
+ * A spec with its stereo image settled for the mode it is playing in.
+ *
+ * Binaural and the widener each make a stereo pair out of one signal, and
+ * neither survives being fed the other's. So where binaural acts the widener
+ * stands aside, and where it cannot — `sign` 0 — binaural does, and the widener
+ * is heard. Both settings are only read here, never written, so each comes back
+ * with the mode that suits it.
+ *
+ * With `placed`, the receiver is one of several VFOs placed in 3D
+ * (radio/placement.js) and neither acts: a direction is made of the same
+ * differences between the ears that they are, and would scramble theirs.
+ */
+export function withImage(spec, sign, placed = false) {
+    const on = !!(spec.binaural && spec.binaural.enabled && sign && !placed);
+    return {
+        ...spec,
+        binaural: { ...spec.binaural, enabled: on, sign },
+        stereo: { ...spec.stereo, enabled: !on && !placed && !!(spec.stereo && spec.stereo.enabled) },
+    };
+}
 
 // Auto makeup, from the reduction the compressor is *actually* applying.
 //
@@ -224,6 +276,7 @@ export function shapeKey(spec) {
         spec.eq.enabled ? 'e' : '',
         spec.compressor && spec.compressor.enabled ? (spec.compressor.autoMakeup ? 'ca' : 'cm') : '',
         spec.stereo && spec.stereo.enabled ? 's' : '',
+        spec.binaural && spec.binaural.enabled ? 'q' : '',
     ].join('|');
 }
 
@@ -291,6 +344,9 @@ export function applyParams(chain, spec, ctx) {
         set(parts.stereo.wetInv.gain, -w * norm);
     }
 
+    // USB to LSB and back: the image crosses over rather than jumping.
+    if (parts.binaural) set(parts.binaural.gain, -spec.binaural.sign);
+
     // The gate's thresholds are read by the player's timer, not by a node.
     if (chain.gate && spec.gate) chain.gate.spec = spec.gate;
 }
@@ -303,7 +359,7 @@ export function buildChain(ctx, spec) {
     let gate = null;
     // Node references by section, so a slider move can retune what is already
     // playing instead of rebuilding the graph underneath it — see applyParams.
-    const parts = { bandpass: [], notches: [], eq: [], eqMakeup: null, comp: null, compMakeup: null, stereo: null };
+    const parts = { bandpass: [], notches: [], eq: [], eqMakeup: null, comp: null, compMakeup: null, stereo: null, binaural: null };
 
     // Gate first: an analyser to watch the level, and a gain the player drives.
     if (spec.gate && spec.gate.enabled) {
@@ -419,7 +475,51 @@ export function buildChain(ctx, spec) {
         parts.stereo = { delay, dry, wet, wetInv };
     }
 
+    // Binaural, in the widener's place and never beside it (withImage): the two
+    // all-pass paths of lib/dsp/quadrature.js, one to each ear. Native filter
+    // nodes rather than a ScriptProcessor running QuadraturePair: the same
+    // arithmetic with no buffer of its own, so it adds no delay and costs no
+    // JavaScript.
+    //
+    // Neither path changes the level of any tone, so there is nothing to
+    // normalise. A transient can still come out a different shape, and so a
+    // little taller, which is what the limiter after it is for.
+    const binaural = !!(spec.binaural && spec.binaural.enabled);
+    if (binaural) {
+        const input = ctx.createGain();
+        // One signal in. The stream arrives as a duplicated pair, and without
+        // this every section would be run twice on the same samples.
+        input.channelCount = 1;
+        input.channelCountMode = 'explicit';
+        const run = (sections) => {
+            const made = sections.map(({ b, a }) => ctx.createIIRFilter(b, a));
+            made.reduce((from, to) => { from.connect(to); return to; }, input);
+            return made;
+        };
+        const paths = quadratureSections();
+        const i = run(paths.i);
+        const q = run(paths.q);
+        const side = ctx.createGain();
+        side.gain.value = -spec.binaural.sign;
+        const merger = ctx.createChannelMerger(2);
+        i[i.length - 1].connect(merger, 0, 0);
+        q[q.length - 1].connect(side);
+        side.connect(merger, 0, 1);
+
+        stereoTail = { input, output: merger, extra: [...i, ...q, side] };
+        parts.binaural = side;
+    }
+
     if (!nodes.length && !stereoTail) return null;
+
+    // What auto makeup measures: the output peak. An analyser reads the two
+    // sides averaged, which for the widener is the signal it was given; for a
+    // pair 90° apart it is 3 dB short of either ear, and makeup would hand
+    // those 3 dB out. So with binaural it goes ahead of the pair, where the
+    // level is each ear's.
+    const meter = ctx.createAnalyser();
+    meter.fftSize = 1024;
+    if (binaural) nodes.push(meter);
 
     for (let i = 0; i < nodes.length - 1; i++) nodes[i].connect(nodes[i + 1]);
 
@@ -432,15 +532,12 @@ export function buildChain(ctx, spec) {
         nodes.push(stereoTail.input, stereoTail.output, ...stereoTail.extra);
     }
 
-    // Both of these belong at the very end, after every stage that can add
-    // gain — including the widener, which used to sit downstream of the
-    // limiter and could therefore undo it.
+    // The limiter belongs at the very end, after every stage that can add
+    // gain — including the widener, which used to sit downstream of it and
+    // could therefore undo it. A brickwall just under full scale, so nothing
+    // here can buzz, whatever the sliders are set to. It takes both sides down
+    // together, so it cannot pull an image off centre.
     //
-    //   meter    what auto makeup measures: the real output peak
-    //   limiter  a brickwall just under full scale, so nothing here can buzz,
-    //            whatever the sliders are set to
-    const meter = ctx.createAnalyser();
-    meter.fftSize = 1024;
     // Deliberately not a hard brickwall: a soft knee and a gentler ratio are
     // far less audible on the occasions it does engage, and auto makeup is
     // aiming 5 dB below it anyway so it should rarely have to.
@@ -451,9 +548,13 @@ export function buildChain(ctx, spec) {
     limiter.attack.value = 0.005;
     limiter.release.value = 0.2;
 
-    output.connect(meter);
-    meter.connect(limiter);
-    nodes.push(meter, limiter);
+    if (!binaural) {
+        output.connect(meter);
+        nodes.push(meter);
+        output = meter;
+    }
+    output.connect(limiter);
+    nodes.push(limiter);
     output = limiter;
 
     if (compressor) compressor.meter = meter;

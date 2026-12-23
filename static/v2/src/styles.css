@@ -14499,6 +14499,76 @@ svg.ecoder { flex: 0 1 400px; width: 400px; max-width: 100%; height: auto; user-
 }
 .vfos__hint-text { min-width: 0; }
 .vfos__hint-text svg { vertical-align: -2px; }
+.vfos__3d {
+    flex-shrink: 0;
+    margin-left: auto;
+    height: 20px;
+    padding: 0 7px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+    color: var(--text-dim);
+    font-size: 0.92em;
+    cursor: pointer;
+}
+.vfos__3d:hover { border-color: var(--accent); color: var(--text); }
+.vfos__3d:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.vfos__3d.is-on,
+.vfos__3d.is-on:hover {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-ink);
+    font-weight: 600;
+}
+
+/* The VFOs in 3D from above (components/PlaceView.jsx). Units inside the
+   drawing are metres, so strokes are kept to the screen's pixels. */
+.place { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.place__view {
+    display: block;
+    width: 100%;
+    max-width: 220px;
+    aspect-ratio: 1;
+    overflow: visible;
+}
+.place__view * { vector-effect: non-scaling-stroke; }
+.place__floor { fill: var(--surface-2); stroke: var(--border); }
+.place__ring { fill: none; stroke: var(--border); stroke-dasharray: 2 4; }
+.place__limit { fill: none; stroke: var(--text-faint); stroke-dasharray: 4 3; }
+.place__head { fill: var(--surface-hover); stroke: var(--text-dim); }
+.place__view text { text-anchor: middle; dominant-baseline: central; user-select: none; pointer-events: none; }
+.place__front { font-size: 0.2px; fill: var(--text-faint); }
+/* touch-action on the dots alone, so a finger anywhere else still scrolls. */
+.place__vfo { cursor: grab; touch-action: none; outline: none; }
+.place__vfo.is-held { cursor: grabbing; }
+.place__grab { fill: transparent; }
+.place__dot { fill: var(--vfo-colour); stroke: transparent; stroke-width: 2; }
+.place__vfo:hover .place__dot,
+.place__vfo.is-held .place__dot,
+.place__vfo:focus-visible .place__dot { stroke: var(--text); }
+.place__id { font-size: 0.26px; font-weight: 700; fill: var(--vfo-ink); }
+.place__foot {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 20px;
+    font-size: 0.78em;
+    color: var(--text-dim);
+}
+.place__reset {
+    flex-shrink: 0;
+    height: 20px;
+    padding: 0 7px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+    color: var(--text-dim);
+    font-size: inherit;
+    cursor: pointer;
+}
+.place__reset:hover { border-color: var(--accent); color: var(--text); }
+.place__reset:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .vfos__hint-count {
     flex-shrink: 0;
     color: var(--text-faint);

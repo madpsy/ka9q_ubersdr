@@ -43,6 +43,23 @@
 const PATH_I = [0.4021921162426, 0.8561710882420, 0.9722909545651, 0.9952884791278].map((a) => a * a);
 const PATH_Q = [0.6923878, 0.9360654322959, 0.9882295226860, 0.9987488452737].map((a) => a * a);
 
+/**
+ * The same two paths as filter coefficients, for a graph that wants the pair
+ * from native nodes rather than from process() below: each entry is one
+ * section's `{ b, a }`, feedforward and feedback as an IIRFilterNode takes them,
+ * to be run in series. The Q path's extra sample is in its last section.
+ *
+ * `i` is the left ear as it stands; `q` lags it by 90°, so the right ear is `q`
+ * times minus the sign — the same convention as process().
+ */
+export function quadratureSections() {
+    const section = (c) => ({ b: [c, 0, -1], a: [1, 0, -c] });
+    const i = PATH_I.map(section);
+    const q = PATH_Q.map(section);
+    q[q.length - 1].b.unshift(0);
+    return { i, q };
+}
+
 // Below this a state is zero. A silent stream decays geometrically and would
 // otherwise spend a while in subnormal numbers, which are slow on some CPUs.
 const FLUSH = 1e-30;

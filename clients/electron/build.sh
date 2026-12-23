@@ -452,6 +452,7 @@ if [[ "$SKIP_UI" -eq 0 ]]; then
     # audioclass/README.md): fetched by the page, so it has to be beside it.
     # hamnoise/ is the same for the HamNoise engine's models (static/v2/hamnoise/
     # README.md): without it, choosing the engine in an app is a 404.
+    # hrtf/ is what 3D placement of the VFOs works from (static/v2/hrtf/README.md).
     # cwnn/ is the CW neural network (static/v2/cwnn/README.md): the CW graph's
     # decoder loads its module and model from /v2/cwnn/ (dist/cwnn-worker.js).
     # whisper/ is the in-page speech recogniser's WebAssembly module, which
@@ -462,7 +463,7 @@ if [[ "$SKIP_UI" -eq 0 ]]; then
     #
     # Anything the bundle loads from /v2/ has to be in this list: a file missing
     # here is not a 404 but a quiet fetch from the receiver (proxy.js handle()).
-    cp -r "$V2/dist" "$V2/fonts" "$V2/vendor" "$V2/audioclass" "$V2/hamnoise" "$V2/cwnn" "$V2/whisper" ui/v2/
+    cp -r "$V2/dist" "$V2/fonts" "$V2/vendor" "$V2/audioclass" "$V2/hamnoise" "$V2/hrtf" "$V2/cwnn" "$V2/whisper" ui/v2/
 
     # Shown in the chooser footer, so a stale bundle is visible at a glance.
     {

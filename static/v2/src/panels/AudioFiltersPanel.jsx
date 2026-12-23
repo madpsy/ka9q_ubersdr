@@ -7,6 +7,7 @@
 
 import React, { useEffect, useRef, useState } from '../react.js';
 import { useMeters, useRadio } from '../radio/RadioContext.jsx';
+import { useMultiVfoRouting, usePlacedIn3d } from '../radio/useSubReceivers.js';
 import { useDisplay } from '../display/DisplayContext.jsx';
 import { Button, Empty, Field, Icon, Segmented, Slider, Switch } from '../components/ui.jsx';
 import { isIQ } from '../radio/constants.js';
@@ -16,7 +17,7 @@ import { cssVar, drawAudioRuler, drawAudioWaterfall, newRing } from '../lib/audi
 import { bandLevels, bandWeights, meterFractions } from '../lib/eqLevels.js';
 import {
     BP_WIDTH_MAX, BP_WIDTH_MIN, COMP_LIMITS, EQ_FREQUENCIES, EQ_GAIN_MAX, EQ_GAIN_MIN,
-    FILTER_DEFAULTS, MAX_NOTCHES, bandpassRange, detectPreset, presetGains,
+    FILTER_DEFAULTS, MAX_NOTCHES, bandpassRange, binauralSign, detectPreset, presetGains,
 } from '../radio/audio-filters.js';
 
 const PRESETS = [
@@ -351,6 +352,38 @@ function Section({ title, enabled, onToggle, children, extra }) {
     );
 }
 
+// The two ears of binaural go through the same side controls as everything else,
+// so with one side switched off, or this VFO placed to one side beside others,
+// there is half of it or less to hear. Says which control that is.
+function BinauralSides() {
+    const { audio } = useRadio();
+    const routed = useMultiVfoRouting();
+    const placed = usePlacedIn3d();
+    if (placed) {
+        return (
+            <div className="note note--tight">
+                Not heard while the VFOs are placed in 3D, which uses the same
+                differences between your ears. Switch 3D off in the VFOs panel to hear it.
+            </div>
+        );
+    }
+    if (routed) {
+        return (
+            <div className="note note--tight">
+                More than one VFO is playing, and each has its own place between your
+                ears. It is only heard in full with this one centred in the VFOs panel.
+            </div>
+        );
+    }
+    if (audio.channel !== 'left' && audio.channel !== 'right') return null;
+    return (
+        <div className="note note--tight">
+            Only the {audio.channel} side is playing. Set Channel to both sides in the
+            Audio panel to hear it.
+        </div>
+    );
+}
+
 export default function AudioFiltersPanel() {
     const { filters, actions, tuning } = useRadio();
     const [tab, setTab] = useState('eq');
@@ -362,6 +395,12 @@ export default function AudioFiltersPanel() {
     const gate = filters.gate;
     const comp = filters.compressor;
     const stereo = filters.stereo;
+    const binaural = filters.binaural;
+    // Whether this mode has a binaural form, and so whether it is binaural or
+    // the widener that is heard — see withImage.
+    const hasBinaural = binauralSign(tuning.mode) !== 0;
+    const placed = usePlacedIn3d();
+    const binauralActs = binaural.enabled && hasBinaural && !placed;
     // Flat is a preset like any other; anything else that matches no preset is
     // the user's own curve, so no button is lit and the label says so.
     const flat = eq.gains.every((g) => !g) && !eq.makeup;
@@ -375,7 +414,7 @@ export default function AudioFiltersPanel() {
         return (
             <Empty>
                 Not available in IQ mode — the EQ, notches, bandpass, gate,
-                compressor and widener are all bypassed so the quadrature pair
+                compressor, binaural and widener are all bypassed so the quadrature pair
                 passes through untouched. Your settings are kept.
             </Empty>
         );
@@ -392,6 +431,7 @@ export default function AudioFiltersPanel() {
     const setGate = (patch) => actions.setFilters({ gate: { ...gate, ...patch } });
     const setComp = (patch) => actions.setFilters({ compressor: { ...comp, ...patch } });
     const setStereo = (patch) => actions.setFilters({ stereo: { ...stereo, ...patch } });
+    const setBinaural = (v) => actions.setFilters({ binaural: { enabled: v } });
 
     const setBand = (i, value) => {
         const gains = eq.gains.slice();
@@ -444,7 +484,7 @@ export default function AudioFiltersPanel() {
                     { value: 'bandpass', label: 'BPF' },
                     { value: 'gate', label: 'Gate' },
                     { value: 'comp', label: 'Comp' },
-                    { value: 'stereo', label: 'Wide' },
+                    { value: 'stereo', label: 'Stereo' },
                 ]}
                 value={tab}
                 onChange={setTab}
@@ -737,7 +777,33 @@ export default function AudioFiltersPanel() {
             )}
 
             {tab === 'stereo' && (
-                <Section title="Stereo widener" enabled={stereo.enabled} onToggle={(v) => setStereo({ enabled: v })}>
+                <Section
+                    title="Binaural"
+                    enabled={binaural.enabled}
+                    onToggle={setBinaural}
+                    extra={binaural.enabled && !hasBinaural
+                        && <span className="section-label__note">not in this mode</span>}
+                >
+                    <div className="note note--tight">
+                        {hasBinaural
+                            ? 'Places each tone between your ears by its pitch and spreads the '
+                                + 'noise round it, so signals close together are easier to tell '
+                                + 'apart. Headphones only.'
+                            : 'Works on USB, LSB, CW-U and CW-L, where the audio is a single '
+                                + 'sideband. This mode plays as normal; the setting is kept.'}
+                    </div>
+                    {hasBinaural && <BinauralSides />}
+                </Section>
+            )}
+
+            {tab === 'stereo' && (
+                <Section
+                    title="Stereo widener"
+                    enabled={stereo.enabled}
+                    onToggle={(v) => setStereo({ enabled: v })}
+                    extra={stereo.enabled && (binauralActs || placed)
+                        && <span className="section-label__note">{placed ? 'off while VFOs are in 3D' : 'off while binaural is on'}</span>}
+                >
                     <Field label="Width" hint={`${stereo.width} %`}>
                         <Slider
                             value={stereo.width}

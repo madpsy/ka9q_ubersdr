@@ -16,6 +16,7 @@ import {
     FILTER_WIDTH_MIN, MODE_BY_ID, SQUELCH_MAX, SQUELCH_MIN, bandwidthLimits, isIQ, isWideIQ, modeStreamRate,
 } from '../radio/constants.js';
 import { getSpectrumVfoLimit, getVfoLimit } from '../radio/session.js';
+import { cleanPlace } from './vfoPlace.js';
 
 export const VFO_IDS = ['A', 'B', 'C', 'D'];
 
@@ -75,6 +76,9 @@ export function cleanSlot(s) {
 //           receiver takes part in that spread.
 //   vol     0..1, its own fader.
 //   muted   its own mute, so one VFO can be silenced without being dropped.
+//   place   where it has been dragged to in 3D, {x, y} — see lib/vfoPlace.js.
+//           Absent while it stands where Auto or `out` puts it, and choosing
+//           any of those takes it away again.
 //   bw      its filter, per mode family — see listenEdges.
 //   sq      its squelch, a threshold in dB or 'off' — see listenThreshold.
 //
@@ -124,11 +128,13 @@ const DEFAULT_LISTEN = Object.freeze({ on: false, out: 'auto', vol: 1, muted: fa
 export function cleanListen(l) {
     if (!l || typeof l !== 'object') return { ...DEFAULT_LISTEN };
     const vol = num(l.vol);
+    const place = cleanPlace(l.place);
     return {
         on: l.on === true,
         out: LISTEN_OUTS.includes(l.out) ? l.out : 'auto',
         vol: vol == null ? 1 : Math.max(0, Math.min(1, vol)),
         muted: l.muted === true,
+        ...(place ? { place } : {}),
         ...cleanBw(l.bw),
         ...cleanSq(l.sq),
     };
@@ -394,7 +400,7 @@ export function setListen(state, id, on, { limit = 1, live = null, mainMode = li
     };
 }
 
-/** Change how `id` is heard: any of `out`, `vol`, `muted`. */
+/** Change how `id` is heard: any of `out`, `vol`, `muted`, `place` (null for none). */
 export function patchListen(state, id, patch) {
     if (!VFO_IDS.includes(id) || !patch) return state;
     const next = cleanListen({ ...listenOf(state, id), ...patch, on: listenOf(state, id).on });
@@ -407,6 +413,42 @@ export function retuneListening(state, id, hz) {
     const f = num(hz);
     if (!slot || !f || f <= 0 || slot.frequency === f) return state;
     return { ...state, slots: { ...state.slots, [id]: { ...slot, frequency: f } } };
+}
+
+// --- 3D ------------------------------------------------------------------------
+//
+// Whether the VFOs being heard are panned between the ears or placed round the
+// listener, for headphones (radio/placement.js). One switch for all of them,
+// since it is a way of listening rather than a property of any one VFO. `out`
+// and the spread mean the same either way, and in 3D a VFO can also be dragged
+// somewhere of its own (`place` above, lib/vfoPlace.js). Kept here because the engine follows this store. Absent
+// unless on.
+
+/** Whether the VFOs being heard are placed in 3D. */
+export function placedIn3d(state) {
+    return !!state && state.place3d === true;
+}
+
+/** `state` with 3D placement on or off. */
+export function withPlaced3d(state, on) {
+    if (placedIn3d(state) === !!on) return state;
+    const next = { ...state };
+    delete next.place3d;
+    return on ? { ...next, place3d: true } : next;
+}
+
+/** `state` with every VFO back where Auto or its own `out` puts it. */
+export function withoutPlaces(state) {
+    if (!state || !VFO_IDS.some((id) => listenOf(state, id).place)) return state;
+    const listen = Object.fromEntries(VFO_IDS.map((id) => [id, cleanListen({ ...listenOf(state, id), place: null })]));
+    return { ...state, listen };
+}
+
+/** Switch 3D placement on or off. */
+export function setPlaced3d(on) {
+    const before = getVfos();
+    const state = withPlaced3d(before, on);
+    if (state !== before) setVfos(state);
 }
 
 // --- spectrum tiles ------------------------------------------------------------
@@ -538,7 +580,7 @@ export function loadVfos() {
         }
         // Saved before tiles existed, `spectra` is absent and every switch is
         // off — the single spectrum this browser had.
-        return { active, slots, listen, spectra: cleanSpectra(raw.spectra) };
+        return withPlaced3d({ active, slots, listen, spectra: cleanSpectra(raw.spectra) }, raw.place3d === true);
     } catch (e) {
         return empty;
     }
@@ -798,11 +840,11 @@ export function listenVfo(radio, id, on, limit = getVfoLimit()) {
     return true;
 }
 
-/** `out`, `vol` and/or `muted` for a VFO's listening. */
-export function setVfoListen(id, patch) {
+/** `out`, `vol`, `muted` and/or `place` for a VFO's listening. */
+export function setVfoListen(id, patch, { lazy = false } = {}) {
     const before = getVfos();
     const state = patchListen(before, id, patch);
-    setVfos(state);
+    setVfos(state, { lazy });
     return state !== before;
 }
 

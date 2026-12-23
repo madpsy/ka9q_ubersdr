@@ -13,6 +13,7 @@
 import { useEffect, useState } from '../react.js';
 import { useRadio } from './RadioContext.jsx';
 import { getSubReceivers } from './subReceivers.js';
+import { getVfos, onVfosChanged, placedIn3d } from '../lib/vfos.js';
 import { getSpectrumVfoLimit, getVfoLimit, onSpectrumVfoLimit, onVfoLimit } from './session.js';
 
 // What a panel sees before there is a player to hang the engine on — a test, or
@@ -53,6 +54,17 @@ export function useMultiVfoRouting() {
         return subs.on('change', read);
     }, [subs]);
     return on;
+}
+
+/**
+ * Whether the main receiver is being placed in 3D just now: it is switched on,
+ * and there is more than one VFO to place.
+ */
+export function usePlacedIn3d() {
+    const routed = useMultiVfoRouting();
+    const [on, setOn] = useState(() => placedIn3d(getVfos()));
+    useEffect(() => onVfosChanged((state) => setOn(placedIn3d(state))), []);
+    return routed && on;
 }
 
 /**

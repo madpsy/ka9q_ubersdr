@@ -31,6 +31,8 @@ import { hasMobileApp, isAndroid, isIOS, vibesdrUri } from '../lib/appLinks.js';
 // and handing this receiver to it is still something to want.
 import { insideApp } from '../lib/hostPanels.js';
 import StartMap from './StartMap.jsx';
+import { SantaHat, StartSnow } from './StartSnow.jsx';
+import { isSnowDay } from '../lib/snow.js';
 
 // The pages v1 links from this overlay. Both open in a new tab, as v1's do.
 //
@@ -62,6 +64,8 @@ export default function StartOverlay() {
     const [started, setStarted] = useState(false);
     const [dialog, setDialog] = useState(null);   // 'vibesdr' | 'app' | 'ios' | 'android' | 'password' | null
     const buttonRef = useRef(null);
+    const cardRef = useRef(null);
+    const [snowing] = useState(() => isSnowDay());
     const mobile = useMediaQuery(MOBILE_QUERY);
     // What to call the gesture. `any-pointer`, like every other touch decision
     // here, and not `pointer`: an iPad with a keyboard case attached reports a
@@ -230,8 +234,10 @@ export default function StartOverlay() {
     };
 
     return (
-        <div className="start" role="dialog" aria-label="Start listening">
-            <div className="start__card">
+        <>
+        <div className={`start${snowing ? ' start--snow' : ''}`} role="dialog" aria-label="Start listening">
+            <div className="start__card" ref={cardRef}>
+                {snowing && <SantaHat />}
                 <div className="start__who">
                     {rx.callsign && <div className="start__call">{rx.callsign}</div>}
                     {rx.name && <div className="start__name">{rx.name}</div>}
@@ -393,5 +399,9 @@ export default function StartOverlay() {
                 />
             )}
         </div>
+        {/* Beside the overlay rather than in it: inside, it would scroll with the
+            card. The dialogs are drawn into <body>, so they are above it. */}
+        {snowing && <StartSnow cardRef={cardRef} />}
+        </>
     );
 }

@@ -500,6 +500,8 @@ esbuild layout.entry.js --bundle --format=cjs --platform=node \
     --outfile=.build/layout.cjs --log-level=warning
 esbuild custompanels.entry.js --bundle --format=cjs --platform=node \
     --outfile=.build/custompanels.cjs --log-level=warning
+esbuild snow.entry.js --bundle --format=cjs --platform=node \
+    --outfile=.build/snow.cjs --log-level=warning
 esbuild controlbar.entry.js --bundle --format=cjs --platform=node \
     --outfile=.build/controlbar.cjs --log-level=warning
 esbuild widgets.entry.js --bundle --format=cjs --platform=node \
@@ -753,6 +755,7 @@ node custompanels.test.js
 node layoutpanel.test.js
 node widgets.test.js
 node controlbar.test.js
+node snow.test.js
 node dockpin.test.js
 node filterreset.test.js
 node tunestep.test.js

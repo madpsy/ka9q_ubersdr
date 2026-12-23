@@ -2122,6 +2122,25 @@ button.lsn-dot::after {
 }
 .start__version { font-family: var(--mono); font-size: calc(10.5px * var(--ui-scale)); color: var(--text-faint); }
 
+/* Christmas: components/StartSnow.jsx. Over the overlay and never in the way of it. */
+.startsnow { position: fixed; inset: 0; z-index: 200; width: 100%; height: 100%; pointer-events: none; }
+.starthat {
+    position: absolute;
+    right: -30px;
+    top: -57px;
+    width: 104px;
+    transform: rotate(19deg);
+    filter: drop-shadow(0 3px 5px rgba(0, 0, 0, 0.35));
+    pointer-events: none;
+}
+/* Room above a card as tall as the window, which cannot be scrolled up past. */
+.start--snow { padding-top: calc(66px + env(safe-area-inset-top)); }
+.start--snow .start__card { position: relative; }
+/* No room beside the card to hang it over. */
+@media (max-width: 620px) {
+    .starthat { right: -14px; top: -50px; width: 88px; transform: rotate(14deg); }
+}
+
 /* The receiver/listener map on the start overlay. */
 .startmap { width: 100%; display: flex; flex-direction: column; gap: 6px; }
 .startmap__canvas {

@@ -377,9 +377,18 @@ fi
 
 # Install dependencies
 echo "Installing dependencies..."
+# Nothing below may stop to ask a question. "-y" only answers apt itself:
+# needrestart (the full-screen "Pending kernel upgrade" box) and packages' own
+# debconf questions need DEBIAN_FRONTEND, and dpkg's "keep your modified config
+# file?" needs the --force-conf options (keep the local file). The variable is set
+# through env because sudo drops it from the caller's environment.
+apt_quiet() {
+    sudo env DEBIAN_FRONTEND=noninteractive apt \
+        -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$@"
+}
 sudo apt update
-sudo apt upgrade -y
-sudo apt install -y sudo nano cron chrony libfftw3-bin libwebsockets19t64 ssh tmux btop htop jq
+apt_quiet upgrade -y
+apt_quiet install -y sudo nano cron chrony libfftw3-bin libwebsockets19t64 ssh tmux btop htop jq
 
 # Configure chrony. The first line marks a config we have already installed, so
 # re-runs leave it (and any local edits below that line) alone.
@@ -1491,4 +1500,17 @@ if [ -z "$FINAL_PORT" ]; then
 fi
 
 echo "Access the web interface at: http://ubersdr.local:${FINAL_PORT}/admin.html"
+
+# needrestart no longer stops at its "newer kernel" box, only prints it far up in
+# the apt output, so repeat it here where it will be seen.
+# KSTA 2 and 3 both mean a newer kernel is installed than the one running.
+if command -v needrestart >/dev/null 2>&1; then
+    KERNEL_STATUS=$(sudo needrestart -b -k 2>/dev/null) || KERNEL_STATUS=""
+    if grep -Eq '^NEEDRESTART-KSTA: [23]$' <<<"$KERNEL_STATUS"; then
+        KERNEL_NEW=$(sed -n 's/^NEEDRESTART-KEXP: //p' <<<"$KERNEL_STATUS")
+        echo
+        echo "Note: a newer kernel (${KERNEL_NEW:-unknown version}) is installed but $(uname -r) is still running."
+        echo "Reboot when convenient to start using it: sudo reboot"
+    fi
+fi
 echo

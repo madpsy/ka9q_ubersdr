@@ -22,7 +22,7 @@ if [ -f "$SERVICE_FILE" ]; then
   echo "  If you want to reconfigure, delete the file and re-run this script."
 else
   echo "=== Installing Avahi (mDNS/Bonjour) support ==="
-  apt update && apt install -y avahi-daemon avahi-utils
+  apt update && DEBIAN_FRONTEND=noninteractive apt install -y avahi-daemon avahi-utils
 
   echo "=== Configuring Avahi daemon ==="
   # Configure hostname and domain in avahi-daemon.conf

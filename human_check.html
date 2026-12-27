@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Human check</title>
+<style>
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #10151c; color: #e6edf3; font: 16px/1.5 system-ui, sans-serif; }
+main { width: min(92vw, 420px); padding: 24px; box-sizing: border-box; background: #1a222c; border-radius: 12px; text-align: center; }
+h1 { margin: 0 0 8px; font-size: 1.3em; }
+iframe { width: 100%; height: 75px; border: 0; }
+button, input { font: inherit; padding: 10px 16px; border-radius: 8px; box-sizing: border-box; }
+button { border: 0; background: #2f81f7; color: #fff; cursor: pointer; }
+input { border: 1px solid #3d4a59; background: #10151c; color: inherit; width: 100%; margin: 8px 0; }
+#status { font-weight: 600; min-height: 1.5em; }
+details { margin-top: 16px; }
+summary { cursor: pointer; }
+small { color: #9aa7b4; }
+[hidden] { display: none; }
+</style>
+</head>
+<body>
+<main>
+<h1>{{.Name}}</h1>
+<p id="intro">{{if .Handoff}}The UberSDR app is asking to use this receiver. Only continue if you have just been using the app.{{else}}This receiver is only open to people, so there is a quick check first.{{end}}</p>
+<p id="status" role="status"></p>
+<div id="frame"></div>
+<button id="start" type="button" hidden>Continue</button>
+<button id="again" type="button" hidden>Try again</button>
+{{if not .Handoff}}<details>
+<summary>I have a password</summary>
+<form id="form">
+<input id="password" type="password" autocomplete="current-password" aria-label="Password">
+<button>Use password</button>
+<p id="wrong" role="alert"></p>
+</form>
+</details>{{end}}
+<p><small>The check is run by Cloudflare. Your IP address is kept for 30 days, to see where automated connections come from.</small></p>
+</main>
+<noscript>This check needs JavaScript.</noscript>
+<script nonce="{{.Nonce}}">
+(() => {
+    const handoff = {{.Handoff}}, secret = {{.Secret}}, challenge = {{.Challenge}};
+    const embed = {{.Embed}}, origin = {{.Origin}}, next = {{.Next}};
+    const $ = (id) => document.getElementById(id);
+    const say = (text) => { $('status').textContent = text; };
+    const post = (url, body) => fetch(url, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    let finished = false;
+
+    function failed(text) {
+        if (finished) return;
+        say(text);
+        $('again').hidden = false;
+    }
+
+    async function done(statement) {
+        try {
+            const r = handoff
+                ? await post('/api/human/approve', statement)
+                : await post('/api/human/verify', { secret, statement });
+            if (!r.ok) return failed(r.status === 410 ? 'That took too long.' : 'The receiver did not accept the check.');
+        } catch (e) {
+            return failed('Could not reach the receiver.');
+        }
+        finished = true;
+        $('again').hidden = true;
+        $('frame').hidden = true;
+        if (handoff) {
+            $('intro').hidden = true;
+            return say('Done. You can go back to the UberSDR app.');
+        }
+        say('Thank you.');
+        location.replace(next);
+    }
+
+    function start() {
+        $('start').hidden = true;
+        say('Checking…');
+        const frame = document.createElement('iframe');
+        frame.title = 'Human check';
+        frame.src = embed + '&theme=dark';
+        let ready = false;
+        addEventListener('message', (e) => {
+            const m = e.data;
+            if (e.source !== frame.contentWindow || e.origin !== origin) return;
+            if (!m || m.type !== 'ubersdr-human' || m.challenge !== challenge) return;
+            if (m.event === 'ready') ready = true;
+            else if (m.event === 'interactive') say('Please tick the box');
+            else if (m.event === 'interactive-done') say('Checking…');
+            else if (m.event === 'done') done(m.statement);
+            else if (m.event === 'error') failed('The check did not work. An ad blocker or VPN can cause this.');
+        });
+        setTimeout(() => { if (!ready) failed('The check did not load. An ad blocker or VPN can cause this.'); }, 10000);
+        $('frame').append(frame);
+    }
+
+    $('again').onclick = () => location.reload();
+    $('start').onclick = start;
+
+    if (handoff) {
+        $('start').hidden = false;
+        return;
+    }
+
+    $('form').onsubmit = async (e) => {
+        e.preventDefault();
+        const password = $('password').value.trim();
+        if (!password) return;
+        $('wrong').textContent = '';
+        try {
+            // Not randomUUID, which plain http pages do not have.
+            const b = crypto.getRandomValues(new Uint8Array(16));
+            b[6] = b[6] & 15 | 64;
+            b[8] = b[8] & 63 | 128;
+            const id = [...b].map((x) => x.toString(16).padStart(2, '0')).join('')
+                .replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-');
+            const r = await post('/connection', { user_session_id: id, password });
+            const answer = await r.json();
+            if (!answer.allowed) {
+                $('wrong').textContent = answer.reason;
+                return;
+            }
+            localStorage.setItem('ubersdr_bypass_password', password); // where the older pages look for it
+            finished = true;
+            location.replace(next);
+        } catch (err) {
+            $('wrong').textContent = 'Could not check the password.';
+        }
+    };
+
+    // Without cookies the pass is lost, and the page would only send them back here.
+    if (!navigator.cookieEnabled) return failed('Please allow cookies for this receiver.');
+    start();
+})();
+</script>
+</body>
+</html>

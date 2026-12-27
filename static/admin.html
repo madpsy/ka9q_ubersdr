@@ -716,6 +716,7 @@
     <script src="radiod_config_analyzer.js"></script>
     <script src="admin-logs.js"></script>
     <script src="admin-chat.js"></script>
+    <script src="admin-human.js"></script>
     <script src="gpsdo-receiver.js"></script>
     <script src="d3.v7.min.js"></script>
     <script src="d3-geo.v3.min.js"></script>
@@ -969,6 +970,7 @@
                 <div class="editor-tabs">
                     <button class="tab active" onclick="switchTab('sessions')">Active Sessions</button>
                     <button class="tab" onclick="switchTab('banned')">Banned</button>
+                    <button class="tab" onclick="switchTab('human')">Human Check</button>
                     <button class="tab" onclick="switchTab('logs')">Logs</button>
                     <button class="tab" onclick="switchTab('visual')">Config</button>
                     <button class="tab" onclick="switchTab('ui')">UI</button>
@@ -1166,6 +1168,9 @@
                         </div>
                     </div>
                 </div>
+
+                <!-- Human Check Tab (all of it in admin-human.js) -->
+                <div id="humanTab" class="tab-content"><div id="humanCheckRoot"></div></div>
 
                 <!-- Visual Editor Tab -->
                 <div id="visualTab" class="tab-content">
@@ -3474,6 +3479,9 @@
                 <div class="button-group" id="chatButtons" style="display: none;">
                     <button class="btn btn-secondary" onclick="chatRefreshActive()">Refresh</button>
                 </div>
+                <div class="button-group" id="humanButtons" style="display: none;">
+                    <button class="btn btn-secondary" onclick="loadHumanCheck()">Refresh</button>
+                </div>
                 <div class="button-group" id="systemButtons" style="display: none;">
                     <button class="btn btn-secondary" onclick="loadSystemStats()">Refresh</button>
                     <button class="btn btn-danger" onclick="showRestartModal()" style="background: #c62828; border-color: #c62828;">🔄 Restart Server</button>
@@ -5219,6 +5227,7 @@ frame.contentWindow.postMessage({ command: 'getState', params: {} }, SDR_ORIGIN)
             document.getElementById('cwskimmerButtons').style.display = 'none';
             document.getElementById('sessionButtons').style.display = 'none';
             document.getElementById('chatButtons').style.display = 'none';
+            document.getElementById('humanButtons').style.display = 'none';
             document.getElementById('monitorButtons').style.display = 'none';
             document.getElementById('systemButtons').style.display = 'none';
             document.getElementById('uiButtons').style.display = 'none';
@@ -5278,6 +5287,11 @@ frame.contentWindow.postMessage({ command: 'getState', params: {} }, SDR_ORIGIN)
                 activateTabBtn('banned');
                 document.getElementById('bannedTab').classList.add('active');
                 loadBannedIPs();
+            } else if (tab === 'human') {
+                activateTabBtn('human');
+                document.getElementById('humanTab').classList.add('active');
+                document.getElementById('humanButtons').style.display = 'flex';
+                loadHumanCheck();
             } else if (tab === 'logs') {
                 activateTabBtn('logs');
                 document.getElementById('logsTab').classList.add('active');
@@ -6695,6 +6709,13 @@ frame.contentWindow.postMessage({ command: 'getState', params: {} }, SDR_ORIGIN)
                         hint.style.marginTop = '5px';
                         hint.style.color = '#666';
                         hint.style.fontStyle = 'italic';
+                        field.appendChild(hint);
+                    }
+
+                    if (fullPath.startsWith('server.human_check.')) {
+                        const hint = document.createElement('small');
+                        hint.textContent = 'Click Save at the bottom - no restart required. The Human Check tab shows whether it works.';
+                        hint.style.cssText = 'display: block; margin-top: 5px; color: #666; font-style: italic;';
                         field.appendChild(hint);
                     }
 

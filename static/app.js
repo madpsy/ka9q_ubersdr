@@ -3034,6 +3034,12 @@ async function checkConnectionOnLoad(audioStartButton, audioStartOverlay, origin
 
         const checkData = await checkResponse.json();
 
+        // The receiver wants a human check: do it, then come back here
+        if (checkData.code === 'human_check_required') {
+            window.location.href = '/human?next=' + encodeURIComponent(window.location.pathname + window.location.search + window.location.hash);
+            return;
+        }
+
         // 403 means the password was explicitly wrong — treat as invalid password
         if (checkResponse.status === 403 && password) {
             // Don't show the generic error UI for a bad password attempt from the modal

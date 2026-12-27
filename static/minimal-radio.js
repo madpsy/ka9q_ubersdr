@@ -394,6 +394,12 @@ class MinimalRadio {
                     } catch (e) {
                         errorData = { reason: 'Server rejected connection' };
                     }
+
+                    // The receiver wants a human check: do it, then come back here
+                    if (errorData.code === 'human_check_required') {
+                        window.location.href = '/human?next=' + encodeURIComponent(window.location.pathname + window.location.search + window.location.hash);
+                        throw new Error('Human check needed');
+                    }
                     
                     console.error('Connection not allowed:', response.status, errorData);
                     
@@ -934,6 +940,12 @@ class MinimalRadio {
                         errorData = await response.json();
                     } catch (e) {
                         errorData = { reason: 'Server rejected connection' };
+                    }
+
+                    // The receiver wants a human check: do it, then come back here
+                    if (errorData.code === 'human_check_required') {
+                        window.location.href = '/human?next=' + encodeURIComponent(window.location.pathname + window.location.search + window.location.hash);
+                        throw new Error('Human check needed');
                     }
 
                     console.error('Spectrum connection not allowed:', response.status, errorData);

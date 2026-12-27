@@ -56,6 +56,11 @@ export class WebSocketManager {
 
             const data = await response.json();
 
+            // The receiver wants a human check: do it, then come back here
+            if (data.code === 'human_check_required') {
+                window.location.href = '/human?next=' + encodeURIComponent(window.location.pathname + window.location.search + window.location.hash);
+            }
+
             return {
                 allowed: data.allowed,
                 reason: data.reason,

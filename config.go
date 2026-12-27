@@ -68,6 +68,9 @@ type Config struct {
 	// skimmer_feed.enabled and changes without a restart (applySkimmerFeed);
 	// nil until InitLiveState, when SkimmerFeed.Enabled is used as it is.
 	skimmerFeedOn *atomic.Bool
+
+	// humanCheckOn is the same for server.human_check.enabled.
+	humanCheckOn *atomic.Bool
 }
 
 // InitLiveState readies the settings that change without a restart. Called
@@ -75,6 +78,16 @@ type Config struct {
 func (c *Config) InitLiveState() {
 	c.skimmerFeedOn = &atomic.Bool{}
 	c.skimmerFeedOn.Store(c.SkimmerFeed.Enabled)
+	c.humanCheckOn = &atomic.Bool{}
+	c.humanCheckOn.Store(c.Server.HumanCheck.Enabled)
+}
+
+// HumanCheckEnabled reports whether listeners have to pass the human check now.
+func (c *Config) HumanCheckEnabled() bool {
+	if c.humanCheckOn != nil {
+		return c.humanCheckOn.Load()
+	}
+	return c.Server.HumanCheck.Enabled
 }
 
 // SkimmerFeedEnabled reports whether the skimmer feed is on now: the live
@@ -429,6 +442,7 @@ type ServerConfig struct {
 	TrustedContainers               []string          `yaml:"trusted_containers"`        // Docker container names to resolve and trust as proxies
 	BypassPassword                  string            `yaml:"bypass_password"`           // Password that grants bypass privileges (empty = disabled)
 	BypassedUsersOnly               bool              `yaml:"bypassed_users_only"`       // Only allow bypassed users (IP or password) to connect (default: false)
+	HumanCheck                      HumanCheckConfig  `yaml:"human_check"`               // Only let people who pass a human check listen (default: off); see human_check.go
 	PublicIQModes                   map[string]bool   `yaml:"public_iq_modes"`           // IQ modes accessible without bypass authentication
 	EnableCORS                      bool              `yaml:"enable_cors"`
 	EnableKiwiSDR                   bool              `yaml:"enable_kiwisdr"`                      // Enable KiwiSDR protocol compatibility server (default: false)
@@ -1419,6 +1433,8 @@ func LoadConfig(filename string) (*Config, error) {
 
 	// Normalise default_mode to lowercase so config values like "USB" work correctly
 	config.Admin.DefaultMode = strings.ToLower(config.Admin.DefaultMode)
+
+	config.Server.HumanCheck.normalise()
 
 	// TEMPORARY: Force enforce_session_ip_match to false regardless of config setting
 	// This overrides any value set in config.yaml

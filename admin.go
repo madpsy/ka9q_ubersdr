@@ -1477,7 +1477,7 @@ func (ah *AdminHandler) patchConfigFile(updates map[string]interface{}) ([]byte,
 
 // liveConfigSections are the config.yaml sections a save applies to the
 // running server at once, with no restart (applyLiveFromYAML).
-var liveConfigSections = []string{"skimmer_feed"}
+var liveConfigSections = []string{"skimmer_feed", "server.human_check"}
 
 // allLiveConfigKeys reports whether every dotted key of a patch is in a
 // section applied live, so the patch needs no restart.
@@ -1501,8 +1501,8 @@ func allLiveConfigKeys(updates map[string]interface{}) bool {
 }
 
 // applyLiveFromYAML applies to the running server the settings that need no
-// restart, from config.yaml as just written: the skimmer feed. Read back from
-// what was written, so the values are the coerced ones.
+// restart, from config.yaml as just written: the skimmer feed and the human
+// check. Read back from what was written, so the values are the coerced ones.
 func (ah *AdminHandler) applyLiveFromYAML(yamlData []byte) {
 	var configMap map[string]interface{}
 	if err := yaml.Unmarshal(yamlData, &configMap); err != nil {
@@ -1510,6 +1510,20 @@ func (ah *AdminHandler) applyLiveFromYAML(yamlData []byte) {
 		return
 	}
 	ah.applySkimmerFeedLive(skimmerFeedSettingsFrom(configMap))
+
+	var c struct {
+		Server struct {
+			HumanCheck HumanCheckConfig `yaml:"human_check"`
+		} `yaml:"server"`
+	}
+	if err := yaml.Unmarshal(yamlData, &c); err != nil {
+		log.Printf("Config: could not apply the human check: %v", err)
+	} else if ah.sessions != nil && ah.sessions.humanCheck != nil {
+		ah.sessions.humanCheck.Configure(c.Server.HumanCheck)
+		if ah.config != nil && ah.config.humanCheckOn != nil {
+			ah.config.humanCheckOn.Store(c.Server.HumanCheck.Enabled)
+		}
+	}
 }
 
 // applySkimmerFeedLive switches the skimmer feed as config.yaml now says (see

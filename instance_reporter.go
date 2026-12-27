@@ -90,6 +90,7 @@ type InstanceReport struct {
 	MaxClients                 int                      `json:"max_clients"`                  // Maximum number of clients allowed
 	AvailableClients           int                      `json:"available_clients"`            // Current number of available client slots
 	BypassedUsersOnly          bool                     `json:"bypassed_users_only"`          // Whether only bypassed users (IP or password) can connect
+	HumanCheck                 bool                     `json:"human_check"`                  // Whether listeners must pass a human check first (bypassed users are exempt)
 	MaxSessionTime             int                      `json:"max_session_time"`             // Maximum session time in seconds (0 = unlimited)
 	PublicIQModes              []string                 `json:"public_iq_modes"`              // List of IQ modes accessible without authentication
 	CPUModel                   string                   `json:"cpu_model"`                    // CPU model name
@@ -765,6 +766,7 @@ func (ir *InstanceReporter) sendReport() error {
 		MaxClients:                 ir.config.Server.MaxSessions,
 		AvailableClients:           availableClients,
 		BypassedUsersOnly:          ir.config.Server.BypassedUsersOnly,
+		HumanCheck:                 ir.config.HumanCheckEnabled(),
 		MaxSessionTime:             ir.config.Server.MaxSessionTime,
 		PublicIQModes:              publicIQModes,
 		CPUModel:                   cpuModel,
@@ -1168,6 +1170,7 @@ func (ir *InstanceReporter) sendReportWithParams(testParams map[string]interface
 		MaxClients:                 ir.config.Server.MaxSessions,
 		AvailableClients:           availableClients,
 		BypassedUsersOnly:          ir.config.Server.BypassedUsersOnly,
+		HumanCheck:                 ir.config.HumanCheckEnabled(),
 		MaxSessionTime:             ir.config.Server.MaxSessionTime,
 		PublicIQModes:              publicIQModes,
 		CPUModel:                   cpuModel,
@@ -1584,6 +1587,7 @@ func SendStartupReport(config *Config, cwskimmerConfig *CWSkimmerConfig, session
 			MaxClients:                 config.Server.MaxSessions,
 			AvailableClients:           availableClients,
 			BypassedUsersOnly:          config.Server.BypassedUsersOnly,
+			HumanCheck:                 config.HumanCheckEnabled(),
 			MaxSessionTime:             config.Server.MaxSessionTime,
 			PublicIQModes:              publicIQModes,
 			CPUModel:                   cpuModel,

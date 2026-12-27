@@ -49,6 +49,9 @@ const CASES = [
     ['Session IP mismatch. Please refresh the page and try again.', 403, 'identity'],
     ['no active audio session found', 0, 'identity'],
 
+    // Not a ban, although it is a 403: the Start overlay comes back for it.
+    ['This receiver needs a human check. Please use a web browser.', 403, 'human'],
+
     // Not welcome. Neither waiting nor restarting helps.
     ['Your IP address has been banned', 403, 'blocked'],
     ['Your browser or client has been banned', 403, 'blocked'],

@@ -250,6 +250,7 @@ export class AudioPlayer extends Emitter {
     // Must be called from a user gesture — browsers refuse to start audio otherwise.
     async start() {
         this.started = true;
+        this._resumeOnTouch();
         if (this.ctx) {
             await this.ctx.resume().catch(() => {});
             return this.running;
@@ -259,6 +260,20 @@ export class AudioPlayer extends Emitter {
         this._createContext(this.sampleRate || 48000);
         await this.ctx.resume().catch(() => {});
         return this.running;
+    }
+
+    // The context is made again when the stream's rate is known, which is some
+    // time after the press: a human check can come in between. Safari may then
+    // hold the new one back until something is touched, so any touch will do.
+    _resumeOnTouch() {
+        if (this._touchable || typeof document === 'undefined' || !document.addEventListener) return;
+        this._touchable = true;
+        const resume = () => {
+            if (this.started && this.ctx && this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
+        };
+        for (const type of ['pointerup', 'touchend', 'keydown']) {
+            document.addEventListener(type, resume, { capture: true, passive: true });
+        }
     }
 
     async suspend() {

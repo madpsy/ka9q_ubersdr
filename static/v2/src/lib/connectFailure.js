@@ -39,6 +39,10 @@
 //               did not accept. Neither waiting nor restarting changes it, so
 //               say so and stop.
 //
+//   'human'     the operator lets only people listen, and this one has not done
+//               the check, or did it too long ago. The Start overlay is where
+//               it is done, so that has to come back.
+//
 // Matched on the server's words because that is what reaches the client. The
 // status code is checked first where there is one — 410 for a kicked UUID and
 // 403 for a ban are unambiguous — with the text as the fallback for the paths
@@ -46,7 +50,7 @@
 // status at all. Anything unrecognised is 'retry': guessing "fatal" strands a
 // working receiver for ever, guessing "retry" costs a reconnect that fails.
 
-/** @typedef {'retry'|'reregister'|'identity'|'blocked'} FailureKind */
+/** @typedef {'retry'|'reregister'|'identity'|'blocked'|'human'} FailureKind */
 
 // The server's phrasings, from main.go's handleConnectionCheck and the three
 // websocket handlers. Substrings rather than whole strings: several of them
@@ -106,6 +110,8 @@ export function failureKind(reason, status) {
     if (status === 429 || status === 503) return 'retry';
 
     const text = String(reason || '').toLowerCase();
+
+    if (text.includes('needs a human check')) return 'human';
 
     // Before IDENTITY, which it reads as a special case of: the id is unknown
     // to the server rather than finished with, and asking again under the same

@@ -1715,6 +1715,12 @@ class SpectrumDisplay {
 
             const checkData = await checkResponse.json();
 
+            // The receiver wants a human check: do it, then come back here
+            if (checkData.code === 'human_check_required') {
+                window.location.href = '/human?next=' + encodeURIComponent(window.location.pathname + window.location.search + window.location.hash);
+                return;
+            }
+
             if (!checkData.allowed) {
                 // Connection not allowed - don't attempt WebSocket connection
                 console.log(`Spectrum connection rejected: ${checkData.reason}`);

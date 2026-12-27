@@ -446,6 +446,30 @@ server:
   #   - A warning is logged at startup if this is enabled with no bypass method set.
   #   - Default: false (open access)
   bypassed_users_only: false
+  # Human check: only let people listen who pass a check that they are human.
+  # It keeps out scripts and automated clients. Most people see it for a few
+  # seconds without having to do anything, some have to tick a box.
+  # Not asked: IPs in timeout_bypass_ips and users with a valid bypass_password.
+  # Apps other than a web browser and the official UberSDR apps cannot pass it, so
+  # they need the bypass password. The KiwiSDR and WebSDR ports are not covered.
+  # If the verify service cannot be reached, everybody is let in until it is back.
+  # Changes apply at once, with no restart. Who is listening already is asked the
+  # next time they connect.
+  # See the Human Check tab of the admin page for whether it works, and statistics.
+  human_check:
+    # Turn the check on
+    # Default: false
+    enabled: false
+    # Address of the verify service, which shows the check. Listeners' browsers and
+    # this server must both be able to reach it, and it must be https://. This server
+    # identifies itself there with its private instance UUID, and reports the IP
+    # addresses that were asked, which are kept for 30 days.
+    # Only change this if you run a verify service of your own.
+    # Default: https://verify.ubersdr.org
+    verify_url: "https://verify.ubersdr.org"
+    # Hours before somebody who passed is asked again (1-720)
+    # Default: 24
+    pass_hours: 24
 
   # Public IQ modes configuration
   # Controls which wide IQ modes can be accessed without bypass authentication

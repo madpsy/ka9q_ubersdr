@@ -1794,6 +1794,10 @@ class CWSkimmerMap {
                     return;
                 }
                 console.error('[CW Skimmer Map] Failed to register connection:', response.status);
+                // The receiver wants a human check: do it, then come back here
+                if ((await response.json()).code === 'human_check_required') {
+                    window.location.href = '/human?next=' + encodeURIComponent(window.location.pathname + window.location.search + window.location.hash);
+                }
             } else {
                 console.log('[CW Skimmer Map] Connection registered successfully');
             }

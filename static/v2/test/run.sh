@@ -142,6 +142,9 @@ esbuild ../src/lib/connectFailure.js --bundle --format=cjs --platform=node \
     --outfile=.build/connectfailure.cjs --log-level=warning
 esbuild ../src/radio/session.js --bundle --format=cjs --platform=node \
     --outfile=.build/sessionid.cjs --log-level=warning
+esbuild humancheck.entry.js --bundle --format=cjs --platform=node \
+    --jsx=transform --jsx-factory=React.createElement --jsx-fragment=React.Fragment \
+    --outfile=.build/humancheck.cjs --log-level=warning
 esbuild ../src/lib/eventLog.js --bundle --format=cjs --platform=node \
     --outfile=.build/eventlog.cjs --log-level=warning
 esbuild ../src/lib/lightning.js --bundle --format=cjs --platform=node \
@@ -711,6 +714,7 @@ node clientnoise.test.js
 node noisegraph.test.js
 node eventlog.test.js
 node sessionid.test.js
+node humancheck.test.js
 node connectfailure.test.js
 node reconnect.test.js
 node sockethealth.test.js

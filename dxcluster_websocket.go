@@ -216,6 +216,11 @@ func (h *DXClusterWebSocketHandler) HandleWebSocket(w http.ResponseWriter, r *ht
 		return
 	}
 
+	if !h.sessions.HumanAdmitted(clientIP, userSessionID) {
+		http.Error(w, errHumanNotAdmitted.Error(), http.StatusBadRequest)
+		return
+	}
+
 	// Check if IP matches the bound IP (ensures UUID is used from same IP as /connection)
 	// Only enforce if configured to do so
 	if h.sessions.config.Server.EnforceSessionIPMatch {

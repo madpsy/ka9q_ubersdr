@@ -12,13 +12,16 @@
 // offers the box, and a password that works is remembered for the session.
 //
 // Dismissed for the session once you start. It is not a tour and not a notice:
-// there is nothing to acknowledge, so it never reappears while the tab is open.
+// there is nothing to acknowledge, so it does not reappear while the tab is open.
+// The one exception is a receiver that asks for its human check again.
 
 import React, { useEffect, useRef, useState } from '../react.js';
 import { useRadio } from '../radio/RadioContext.jsx';
 import { shellChoosable, writeShell } from '../lib/shellPref.js';
 import { Button, Icon } from './ui.jsx';
-import { connectionCheck, getBypassPassword, setBypassPassword } from '../radio/session.js';
+import { connectionCheck, getBypassPassword, setBypassPassword, setHumanPass } from '../radio/session.js';
+import { browserCheckUrl, challengeUsable } from '../lib/humanCheck.js';
+import HumanCheck, { BrowserCheck } from './HumanCheck.jsx';
 import { HOVER_QUERY, MOBILE_QUERY, SHELL_ROOM_QUERY, TOUCH_QUERY, useMediaQuery, useTelevision } from '../lib/useMediaQuery.js';
 import {
     AndroidAppModal, IosAppModal, PasswordModal, UberSdrAppModal, VibeSdrModal,
@@ -56,13 +59,17 @@ const hostAutoStart = () => {
 };
 
 export default function StartOverlay() {
-    const { running, serverInfo, actions } = useRadio();
+    const { running, serverInfo, actions, humanNeeded } = useRadio();
     const [check, setCheck] = useState(null);      // null until /connection answers
     const [password, setPassword] = useState('');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const [started, setStarted] = useState(false);
     const [dialog, setDialog] = useState(null);   // 'vibesdr' | 'app' | 'ios' | 'android' | 'password' | null
+    // The human check, while it stands where the button was: { shell, challenge, browser }.
+    const [proving, setProving] = useState(null);
+    const [humanError, setHumanError] = useState('');
+    const autoStarted = useRef(false);
     const buttonRef = useRef(null);
     const cardRef = useRef(null);
     const [snowing] = useState(() => isSnowDay());
@@ -94,6 +101,69 @@ export default function StartOverlay() {
         setStarted(true);
         actions.powerOn();
     };
+
+    // The press of a start button. On a receiver that only lets people listen,
+    // the check comes first and starts the receiver when it is passed; everywhere
+    // else this is start() and nothing more.
+    const begin = async (shell) => {
+        // An unanswered /connection only holds up a receiver that has a check.
+        const known = check || (serverInfo && !serverInfo.human_check ? { allowed: true } : null);
+        if (known && known.allowed) { start(shell); return; }
+        actions.primeAudio();
+        setHumanError('');
+        let r = known;
+        // Pressed before the answer was in, or after a failure or a long wait,
+        // which need a new challenge.
+        if (!r || !challengeUsable(r.human) || humanError) {
+            setBusy(true);
+            r = await connectionCheck();
+            setBusy(false);
+            // Not a refusal to show for good: the button must stay.
+            if (r.status === 429) { setHumanError('Too many tries. Please wait a minute.'); return; }
+            setCheck(r);
+        }
+        if (r.allowed) start(shell);
+        else if (r.human) setProving({ shell, challenge: r.human });
+    };
+
+    const humanPassed = async ({ pass, forSec }) => {
+        if (pass) setHumanPass(pass, forSec);
+        const { shell } = proving;
+        const r = await connectionCheck();
+        setProving(null);
+        if (r.status === 429) { setHumanError('Too many tries. Please wait a minute.'); return; }
+        setCheck(r);
+        if (r.allowed) start(shell);
+        else if (r.human) setHumanError('The receiver did not accept the check.');
+    };
+
+    const humanFailed = (message) => {
+        setProving(null);
+        setHumanError(message);
+    };
+
+    // For an app in which the frame does not work. The browser does the check for
+    // the same challenge, and the app hears of it from the receiver.
+    const proveInBrowser = () => {
+        const challenge = check && check.human;
+        if (!challengeUsable(challenge)) { begin(); return; }
+        actions.primeAudio();
+        setHumanError('');
+        window.open(browserCheckUrl(challenge, window.ubersdrDesktop.upstreamOrigin), '_blank', 'noopener');
+        setProving({ challenge, browser: true });
+    };
+
+    // A pass can run out during a long visit. That is only noticed when the
+    // connection drops as well, and then the way back in is here.
+    useEffect(() => {
+        if (!humanNeeded) return undefined;
+        let cancelled = false;
+        setCheck(null);
+        setProving(null);
+        setStarted(false);
+        connectionCheck().then((r) => { if (!cancelled) setCheck(r); });
+        return () => { cancelled = true; };
+    }, [humanNeeded]);
 
     // Asked once on load, and again only when a password is submitted. The
     // endpoint is rate limited per IP, and the answer does not change on its
@@ -133,14 +203,21 @@ export default function StartOverlay() {
     // Once. `started` latches and this component returns null from then on, so
     // powering off deliberately does not bounce you straight back in.
     useEffect(() => {
-        if (started || !check || !check.allowed || !hostAutoStart()) return;
-        start();
+        // Nor after the receiver has asked for its check in the middle of a visit:
+        // if it did so again at once, this would go round for ever.
+        if (started || !check || humanNeeded || !hostAutoStart()) return;
+        if (check.allowed) start();
+        else if (check.human && !autoStarted.current) {
+            // Once: after a failure it is the listener's turn to press.
+            autoStarted.current = true;
+            begin();
+        }
     }, [check, started]);
 
     if (running || started) return null;
 
     const rx = (serverInfo && serverInfo.receiver) || {};
-    const allowed = !check || check.allowed;
+    const allowed = !check || check.allowed || !!check.human;
     const bypassed = !!getBypassPassword();
     // Only instances registered with the directory have one, and without it
     // there is nothing for the app to connect to — so no button, as in v1.
@@ -260,16 +337,36 @@ export default function StartOverlay() {
 
                 {allowed ? (
                     <>
-                        <button
-                            ref={buttonRef}
-                            type="button"
-                            className="start__go"
-                            title={tapNotClick ? 'Start listening' : 'Press Return to start'}
-                            onClick={() => start(primaryShell)}
-                        >
-                            <Icon.Power size={34} />
-                            <span>{tapNotClick ? 'Tap to start' : 'Click to start'}</span>
-                        </button>
+                        {proving ? (
+                            proving.browser
+                                ? <BrowserCheck challenge={proving.challenge} onPassed={humanPassed} onFailed={humanFailed} />
+                                : <HumanCheck challenge={proving.challenge} onPassed={humanPassed} onFailed={humanFailed} />
+                        ) : (
+                            <button
+                                ref={buttonRef}
+                                type="button"
+                                className="start__go"
+                                title={tapNotClick ? 'Start listening' : 'Press Return to start'}
+                                disabled={busy}
+                                onClick={() => begin(primaryShell)}
+                            >
+                                <Icon.Power size={34} />
+                                <span>{humanError ? 'Try again' : (tapNotClick ? 'Tap to start' : 'Click to start')}</span>
+                            </button>
+                        )}
+                        {humanError && !proving && (
+                            <div className="start__error" role="alert">
+                                {humanError}
+                                {inApp && window.ubersdrDesktop.upstreamOrigin && (
+                                    <>
+                                        {' '}
+                                        <button type="button" className="start__link start__link--btn" onClick={proveInBrowser}>
+                                            Check in your browser instead
+                                        </button>
+                                    </>
+                                )}
+                            </div>
+                        )}
                         {/* The other layout, offered only where it is a choice.
                             A narrow screen has no room for the docks and gets
                             the simple one whatever anybody presses, so a second
@@ -293,7 +390,8 @@ export default function StartOverlay() {
                                 type="button"
                                 className="start__go start__go--alt"
                                 title={ALT_TITLE[altShell]}
-                                onClick={() => start(altShell)}
+                                disabled={busy || !!proving}
+                                onClick={() => begin(altShell)}
                             >
                                 <Icon.Power size={22} />
                                 <span>
@@ -356,7 +454,8 @@ export default function StartOverlay() {
                     <a className="start__link" href={DIRECTORY} target="_blank" rel="noopener noreferrer">
                         Directory
                     </a>
-                    {publicUuid && (
+                    {/* VibeSDR cannot do the human check. */}
+                    {publicUuid && !(serverInfo && serverInfo.human_check) && (
                         <button type="button" className="start__link start__link--btn" onClick={vibesdr}>
                             VibeSDR
                         </button>
@@ -395,7 +494,10 @@ export default function StartOverlay() {
                     // A password accepted here can change the answer we already
                     // have, so the overlay takes the fresh one rather than
                     // asking again.
-                    onChanged={(r) => setCheck(r || null)}
+                    onChanged={(r) => {
+                        setCheck(r || null);
+                        if (r && r.allowed) { setProving(null); setHumanError(''); }
+                    }}
                 />
             )}
         </div>

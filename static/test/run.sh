@@ -12,3 +12,4 @@ node adminversion.test.js
 node adminchat.test.js
 node admincalibration.test.js
 node gpsdoreceiver.test.js
+node adminhuman.test.js

@@ -860,6 +860,15 @@ func main() {
 	// Initialize session manager (with GeoIP service for automatic country lookups)
 	sessions := NewSessionManager(config, radiod, geoIPService)
 
+	// Human check, off by default; see human_check.go.
+	humanCheck, err := NewHumanCheck(config.Server.HumanCheck, *configDir+"/db/human_check.key",
+		func() (string, string) { return config.InstanceReporting.InstanceUUID, config.Admin.Callsign })
+	if err != nil {
+		log.Fatalf("Failed to start the human check: %v", err)
+	}
+	sessions.SetHumanCheck(humanCheck)
+	go humanCheck.Run(context.Background())
+
 	// Register session event callback for notifications
 	sessions.OnSessionEvent(func(evt UserSessionEvent) {
 		notifManager.Publish(evt)
@@ -2948,6 +2957,11 @@ func main() {
 	http.HandleFunc("/connection", func(w http.ResponseWriter, r *http.Request) {
 		handleConnectionCheck(w, r, sessions, ipBanManager, connectionEndpointRateLimiter)
 	})
+	http.HandleFunc("/api/human/verify", humanCheck.HandleVerify)
+	http.HandleFunc("/api/human/approve", humanCheck.HandleApprove)
+	http.HandleFunc("GET /human", func(w http.ResponseWriter, r *http.Request) {
+		humanCheck.HandlePage(w, r, config.Admin.Name)
+	})
 	http.HandleFunc("/ws", wsHandler.HandleWebSocket)
 	// http.HandleFunc("/ws/spectrum", spectrumWsHandler.HandleWebSocket) // Old endpoint - DISABLED
 	http.HandleFunc("/ws/user-spectrum", userSpectrumWsHandler.HandleSpectrumWebSocket) // New endpoint
@@ -3344,6 +3358,10 @@ func main() {
 	http.HandleFunc("/admin/extensions", adminHandler.AuthMiddleware(adminHandler.HandleExtensions))
 	http.HandleFunc("/admin/extensions-manage", adminHandler.AuthMiddleware(adminHandler.HandleExtensionsAdmin))
 	http.HandleFunc("/admin/extensions-available", adminHandler.AuthMiddleware(adminHandler.HandleAvailableExtensions))
+	http.HandleFunc("/admin/human-check", adminHandler.AuthMiddleware(func(w http.ResponseWriter, r *http.Request) {
+		humanJSON(w, http.StatusOK, humanCheck.Status(&config.Server))
+	}))
+	http.HandleFunc("/admin/human-check/stats", adminHandler.AuthMiddleware(humanCheck.HandleStats))
 	http.HandleFunc("/admin/sessions", adminHandler.AuthMiddleware(adminHandler.HandleSessions))
 	http.HandleFunc("/admin/frontend-status", adminHandler.AuthMiddleware(adminHandler.HandleFrontendStatus))
 	http.HandleFunc("/admin/frontend-history", adminHandler.AuthMiddleware(adminHandler.HandleFrontendHistory))
@@ -3999,7 +4017,8 @@ func main() {
 // ConnectionCheckRequest represents the request body for connection check
 type ConnectionCheckRequest struct {
 	UserSessionID string `json:"user_session_id"`
-	Password      string `json:"password,omitempty"` // Optional password for bypass authentication
+	Password      string `json:"password,omitempty"`   // Optional password for bypass authentication
+	HumanPass     string `json:"human_pass,omitempty"` // From /api/human/verify, where server.human_check is on
 }
 
 // ConnectionCheckResponse represents the response for connection check
@@ -4026,6 +4045,10 @@ type ConnectionCheckResponse struct {
 	// first and close the main one, so a client must not open one on VFOs
 	// alone; absent, it reads as 1.
 	SpectrumVFOs int `json:"spectrum_vfos"`
+	// Code is set on a refusal the client can do something about, and
+	// HumanChallenge is what it needs for HumanCheckRequired; see human_check.go.
+	Code           string          `json:"code,omitempty"`
+	HumanChallenge *HumanChallenge `json:"human_challenge,omitempty"`
 }
 
 // handleConnectionCheck checks if a connection will be allowed before WebSocket upgrade
@@ -4237,10 +4260,30 @@ func handleConnectionCheck(w http.ResponseWriter, r *http.Request, sessions *Ses
 		}
 	}
 
+	// Last, so that nobody does the check for a receiver that would still say no
+	var humanPassID string
+	if hc := sessions.humanCheck; hc.On() {
+		var ok bool
+		humanPassID, ok = hc.allow(r, sessions, clientIP, req.UserSessionID, req.HumanPass, passwordResult == bypassPasswordOK)
+		if !ok {
+			challenge := hc.newChallenge(clientIP)
+			response.Allowed = false
+			response.Reason = "This receiver needs a human check. Please use a web browser."
+			response.Code = HumanCheckRequired
+			response.HumanChallenge = &challenge
+			w.WriteHeader(http.StatusForbidden)
+			json.NewEncoder(w).Encode(response)
+			return
+		}
+	}
+
 	// Connection is allowed - store User-Agent and bind UUID to IP
 	userAgent := r.Header.Get("User-Agent")
 	if userAgent != "" {
 		sessions.SetUserAgent(req.UserSessionID, userAgent)
+	}
+	if sessions.humanCheck.On() {
+		sessions.admitHuman(req.UserSessionID, humanPassID)
 	}
 
 	// Bind UUID to IP address for security
@@ -5272,6 +5315,7 @@ func buildDescription(config *Config, cwskimmerConfig *CWSkimmerConfig, sessions
 		"max_clients":          config.Server.MaxSessions,
 		"available_clients":    availableClients,
 		"bypassed_users_only":  config.Server.BypassedUsersOnly,
+		"human_check":          config.HumanCheckEnabled(),
 		"max_session_time":     config.Server.MaxSessionTime,
 		"version":              Version,
 		"space_weather":        config.SpaceWeather.Enabled,

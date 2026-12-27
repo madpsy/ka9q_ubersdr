@@ -404,7 +404,7 @@ export function PasswordModal({ onClose, onChanged }) {
             return;
         }
         setBypassPassword('');
-        setStatus({ ok: false, text: r.reason || 'That password was not accepted.' });
+        setStatus({ ok: false, text: (!r.human && r.reason) || 'That password was not accepted.' });
         if (onChanged) onChanged(r);
     };
 

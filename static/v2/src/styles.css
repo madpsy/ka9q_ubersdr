@@ -2064,6 +2064,8 @@ button.lsn-dot::after {
     justify-content: center;
     gap: 10px;
     width: 100%;
+    /* As high as the human check that can take its place. */
+    min-height: 65px;
     padding: 15px 20px;
     border: 0;
     border-radius: var(--radius);
@@ -2076,6 +2078,27 @@ button.lsn-dot::after {
 }
 .start__go:hover { filter: brightness(1.08); }
 .start__go:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
+.start__go:disabled { opacity: 0.6; cursor: default; }
+
+/* The human check, where the button was. The check is 65px high and at least
+   300px wide, which is Cloudflare's doing. On a narrow phone
+   it may stick out into the card's padding, but not out of the window. */
+.start__check { position: relative; display: flex; justify-content: center; width: 100%; height: 65px; }
+.start__checking {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    color: var(--text-dim);
+    font-size: calc(14px * var(--ui-scale));
+}
+/* The scheme is the framed page's own, whatever ours is: where the two differ a
+   browser paints the frame white instead of leaving it see-through. */
+.start__frame { flex: none; width: 100%; min-width: 300px; height: 65px; border: 0; color-scheme: light; }
 
 /* The ways in under the first one — the simple layout, and the app: the same
    button quieter and smaller, so the group reads as one choice with a preferred
@@ -2083,6 +2106,7 @@ button.lsn-dot::after {
    accent blocks would be a decision the overlay does not want anybody to have
    to make. */
 .start__go--alt {
+    min-height: 0;
     margin-top: 8px;
     padding: 10px 16px;
     background: transparent;

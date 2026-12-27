@@ -407,6 +407,8 @@ type SessionManager struct {
 	ipToUUIDs            map[string]map[string]bool // Map of IP address to set of UUIDs (for limiting unique UUIDs per IP)
 	userAgents           map[string]string          // Map of user_session_id to User-Agent string
 	userAgentLastSeen    map[string]time.Time       // Map of user_session_id to last time it had an active session
+	humanCheck           *HumanCheck                // on or off; see human_check.go
+	humanAdmitted        map[string]string          // Map of user_session_id allowed to listen to the pass it came with ("" = none needed)
 	uuidToIP             map[string]string          // Map of user_session_id to bound IP address (for security)
 	uuidAudioSessions    map[string]string          // Map of user_session_id to PRIMARY audio session ID (enforces 1 primary per UUID; secondaries are never in here)
 	uuidSecondaryAudio   map[string]map[int]string  // Map of user_session_id to VFO index (1..N-1) to secondary audio session ID
@@ -630,6 +632,10 @@ func (sm *SessionManager) CreateSessionWithBandwidthAndPassword(frequency uint64
 func (sm *SessionManager) createAudioSession(frequency uint64, mode string, bandwidth int, sourceIP, clientIP, userSessionID, password string, vfo int) (*Session, error) {
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
+
+	if err := sm.checkHumanLocked(clientIP, userSessionID); err != nil {
+		return nil, err
+	}
 
 	secondary := vfo > 0
 	if secondary {
@@ -1019,6 +1025,10 @@ func (sm *SessionManager) createSpectrumSessionWithUserIDAndPassword(sourceIP, c
 func (sm *SessionManager) createSpectrumSession(sourceIP, clientIP, userSessionID, password string, vfo int) (*Session, error) {
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
+
+	if err := sm.checkHumanLocked(clientIP, userSessionID); err != nil {
+		return nil, err
+	}
 
 	secondary := vfo > 0
 	if secondary {
@@ -2835,6 +2845,11 @@ func (sm *SessionManager) cleanupOrphanedUserAgents() {
 			delete(sm.userAgents, uuid)
 			delete(sm.userAgentLastSeen, uuid)
 			delete(sm.uuidToIP, uuid)
+		}
+	}
+	for uuid := range sm.humanAdmitted {
+		if _, known := sm.userAgents[uuid]; !known {
+			delete(sm.humanAdmitted, uuid)
 		}
 	}
 

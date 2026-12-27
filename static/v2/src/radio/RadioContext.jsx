@@ -473,6 +473,9 @@ export function RadioProvider({ children }) {
     // that is full has to say so there rather than fail silently under a thumb.
     // See StartOverlay, and actions.wake.
     const everStarted = useRef(false);
+    // Counts the times that the receiver has asked for a human check in the
+    // middle of a visit, which brings the Start overlay back.
+    const [humanNeeded, setHumanNeeded] = useState(0);
     // powerOn is async and a gesture is many events, so without this a single
     // drag would start several sessions.
     const waking = useRef(false);
@@ -513,6 +516,14 @@ export function RadioProvider({ children }) {
         // `lost` over a notice the operator may have just dismissed, and
         // powering off something already off.
         runningRef.current = false;
+        if (kind === 'human') {
+            // Nothing to explain: the overlay that comes back says it. Until it
+            // has been passed, reaching for a control must not start anything.
+            everStarted.current = false;
+            setHumanNeeded((n) => n + 1);
+            actionsRef.current.powerOff();
+            return;
+        }
         setLost({ kind, message: failureMessage(kind, e.message), at: Date.now() });
         actionsRef.current.powerOff();
     }).current;
@@ -1383,6 +1394,11 @@ export function RadioProvider({ children }) {
         return {
             powerOn,
 
+            // Lets audio start later without another press, for the human check
+            // that comes between the press of Start and the first sound. Browsers
+            // want this from the press itself.
+            primeAudio() { player.start(); },
+
             // Power on because the operator reached for a control, rather than
             // because they pressed the power button.
             //
@@ -2061,7 +2077,7 @@ export function RadioProvider({ children }) {
     }), [squelchValue]);
 
     const value = useMemo(() => ({
-        tuning, audioState, spectrumState, view, running, serverInfo, session, lost,
+        tuning, audioState, spectrumState, view, running, serverInfo, session, lost, humanNeeded,
         audio, squelch, agc, dsp, followTuning, filters, noise, locked, bypassed, allowedIQModes,
         // `bookmarks` and `local` are what *propagates* — the marker bar, the
         // ⏮/⏭ neighbours, the lock screen, the Markers panel — so a hidden
@@ -2080,7 +2096,7 @@ export function RadioProvider({ children }) {
         modes: MODES,
         iqPrompt,
         audioChannels,
-    }), [tuning, audioState, spectrumState, view, running, serverInfo, session, lost, audio, squelch, agc, dsp, followTuning, filters, noise, locked, bypassed, allowedIQModes, catalog, localMarks, hidden, actions, iqPrompt, audioChannels]);
+    }), [tuning, audioState, spectrumState, view, running, serverInfo, session, lost, humanNeeded, audio, squelch, agc, dsp, followTuning, filters, noise, locked, bypassed, allowedIQModes, catalog, localMarks, hidden, actions, iqPrompt, audioChannels]);
 
     return <RadioContext.Provider value={value}>{children}</RadioContext.Provider>;
 }

@@ -4,6 +4,8 @@
 // is called, and both WebSocket endpoints reject UUIDs it has not seen. So the
 // handshake has to happen once, before either socket is opened.
 
+import { parseChallenge } from '../lib/humanCheck.js';
+
 function uuid() {
     if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
     // Fallback for non-secure contexts, where randomUUID is unavailable.
@@ -275,6 +277,32 @@ export function setBypassPassword(password) {
     registration = null;
 }
 
+// The pass for a human check that was done here (lib/humanCheck.js). The server
+// also sets it as a cookie, which the older pages use; this copy is for where
+// cookies do not reach, such as an app. Kept across visits, so that nobody is
+// asked again before the operator wants it, and in memory too, for a browser
+// that keeps nothing.
+//
+// Not named ubersdr.v2.*: the desktop client copies those from one receiver to
+// the next, and a pass is only good for the receiver that gave it.
+const HUMAN_PASS_KEY = 'ubersdr_human_pass';
+let humanPass = null;   // { pass, until }
+
+export function setHumanPass(pass, forSec, now = Date.now()) {
+    humanPass = pass ? { pass, until: now + forSec * 1000 } : null;
+    try {
+        if (humanPass) localStorage.setItem(HUMAN_PASS_KEY, JSON.stringify(humanPass));
+        else localStorage.removeItem(HUMAN_PASS_KEY);
+    } catch (e) { /* private mode */ }
+}
+
+export function getHumanPass(now = Date.now()) {
+    if (!humanPass) {
+        try { humanPass = JSON.parse(localStorage.getItem(HUMAN_PASS_KEY)); } catch (e) { /* none */ }
+    }
+    return humanPass && typeof humanPass.pass === 'string' && humanPass.until > now ? humanPass.pass : '';
+}
+
 // Returns { allowed, reason, clientIp, sessionId }. A network failure is
 // reported as allowed so a flaky check never blocks an otherwise-working
 // connection.
@@ -297,6 +325,8 @@ async function checkConnection() {
     const body = { user_session_id: id };
     const password = getBypassPassword();
     if (password) body.password = password;
+    const pass = getHumanPass();
+    if (pass) body.human_pass = pass;
 
     try {
         const res = await fetch('/connection', {
@@ -314,6 +344,8 @@ async function checkConnection() {
         return {
             allowed: !!data.allowed,
             reason: data.reason || '',
+            // Set when a human check is all that stands in the way.
+            human: data.allowed ? null : parseChallenge(data),
             clientIp: data.client_ip || '',
             // Seconds this session may run, 0 meaning unlimited. Only the
             // /connection reply carries it — it depends on whether this client
@@ -345,6 +377,7 @@ async function checkConnection() {
         return {
             allowed: true,
             reason: 'connection check failed',
+            human: null,
             clientIp: '',
             maxSessionTime: null,
             sessionTimeout: null,

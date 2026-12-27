@@ -1114,6 +1114,14 @@ final class ReceiverViewController: UIViewController, WKNavigationDelegate, WKUI
             decisionHandler(.allow)
             return
         }
+        // A frame inside the page is not a place to go: the receiver's human check
+        // is one, from another site, with another inside it. A link that is tapped
+        // in a frame still goes to the browser.
+        if let target = navigationAction.targetFrame, !target.isMainFrame,
+           url.scheme?.lowercased() == "https", navigationAction.navigationType != .linkActivated {
+            decisionHandler(.allow)
+            return
+        }
         decisionHandler(.cancel)
         UIApplication.shared.open(url)
     }

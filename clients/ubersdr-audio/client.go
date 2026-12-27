@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"math"
 	"net/http"
@@ -984,9 +985,14 @@ func (c *RadioClient) connectAndStream(ctx context.Context, gen uint64) {
 	// A server from 0.1.63 on answers 400 for a protocol version it cannot
 	// serve, so its refusal arrives here as a failed handshake with the reason
 	// in the body rather than as a stream that quietly is not version 4.
-	conn, _, err := dialer.DialContext(ctx, wsURL, headers)
+	conn, resp, err := dialer.DialContext(ctx, wsURL, headers)
 	if err != nil {
-		c.setState(gen, StateError, fmt.Sprintf("WebSocket dial: %v", err))
+		msg := fmt.Sprintf("WebSocket dial: %v", err)
+		if resp != nil {
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, 200))
+			msg = strings.TrimSpace(fmt.Sprintf("HTTP %d %s", resp.StatusCode, body))
+		}
+		c.setState(gen, StateError, msg)
 		return
 	}
 
@@ -1057,6 +1063,10 @@ func (c *RadioClient) connectAndStream(ctx context.Context, gen uint64) {
 
 	// Receive loop — ReadMessage blocks until a frame arrives or the connection
 	// is closed.  We rely on Disconnect() closing the connection to unblock it.
+	//
+	// A session the server will not have is accepted, told why, and closed, so
+	// what it said last is the reason if nothing else came after it.
+	var refusal string
 	for {
 		msgType, data, err := conn.ReadMessage()
 		if err != nil {
@@ -1067,10 +1077,15 @@ func (c *RadioClient) connectAndStream(ctx context.Context, gen uint64) {
 				c.setState(gen, StateDisconnected, "")
 			default:
 				c.cleanup(conn, opusDecodeCh, pcmDeliverCh)
-				c.setState(gen, StateError, fmt.Sprintf("read: %v", err))
+				msg := refusal
+				if msg == "" {
+					msg = fmt.Sprintf("read: %v", err)
+				}
+				c.setState(gen, StateError, msg)
 			}
 			return
 		}
+		refusal = ""
 
 		if msgType == websocket.BinaryMessage {
 			c.bytesReceived.Add(int64(len(data)))
@@ -1080,6 +1095,13 @@ func (c *RadioClient) connectAndStream(ctx context.Context, gen uint64) {
 			}
 		} else if msgType == websocket.TextMessage {
 			c.handleJSON(data)
+			var e struct {
+				Type  string `json:"type"`
+				Error string `json:"error"`
+			}
+			if json.Unmarshal(data, &e) == nil && e.Type == "error" {
+				refusal = e.Error
+			}
 		}
 	}
 }

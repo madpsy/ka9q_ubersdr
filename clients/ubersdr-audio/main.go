@@ -351,6 +351,7 @@ func main() {
 
 	statusDot := NewStatusDot(dotColorGrey)
 	statusLabel := widget.NewLabel("Disconnected")
+	statusLabel.Truncation = fyne.TextTruncateEllipsis // a long reason must not widen the window
 
 	// Users label — updated every 10 s while connected; shows "👥 active/max".
 	// Declared early so OnStateChange can reference it before the layout is built.
@@ -2748,7 +2749,11 @@ func main() {
 				go func() {
 					for i := 5; i > 0; i-- {
 						statusDot.SetColor(dotColorOrange)
-						statusLabel.SetText(fmt.Sprintf("Reconnecting in %ds…", i))
+						txt := fmt.Sprintf("Reconnecting in %ds…", i)
+						if msg != "" {
+							txt = fmt.Sprintf("%s (reconnecting in %ds)", msg, i)
+						}
+						statusLabel.SetText(txt)
 						time.Sleep(time.Second)
 					}
 					if !userDisconnected {

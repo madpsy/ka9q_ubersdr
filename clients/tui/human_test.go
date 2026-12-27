@@ -141,12 +141,12 @@ func TestHumanCheckWait(t *testing.T) {
 
 func TestHumanPassesRunOutAndDoNotNeedTheFile(t *testing.T) {
 	newHumanStub(t)
-	saveHumanPass("http://a", "A", 40*time.Millisecond)
+	saveHumanPass("http://a", "A", time.Hour)
 	saveHumanPass("http://b", "B", time.Hour)
 	if humanPassFor("http://a") != "A" || humanPassFor("http://b") != "B" || humanPassFor("http://c") != "" {
 		t.Error("passes are mixed up")
 	}
-	time.Sleep(60 * time.Millisecond)
+	saveHumanPass("http://a", "A", -time.Second)
 	if got := humanPassFor("http://a"); got != "" {
 		t.Errorf("a pass that ran out was offered: %q", got)
 	}

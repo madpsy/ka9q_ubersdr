@@ -2960,7 +2960,7 @@ func main() {
 	http.HandleFunc("/api/human/verify", humanCheck.HandleVerify)
 	http.HandleFunc("/api/human/approve", humanCheck.HandleApprove)
 	http.HandleFunc("GET /human", func(w http.ResponseWriter, r *http.Request) {
-		humanCheck.HandlePage(w, r, config.Admin.Name)
+		humanCheck.HandlePage(w, r, config.Admin.Callsign, config.Admin.Name)
 	})
 	http.HandleFunc("/ws", wsHandler.HandleWebSocket)
 	// http.HandleFunc("/ws/spectrum", spectrumWsHandler.HandleWebSocket) // Old endpoint - DISABLED

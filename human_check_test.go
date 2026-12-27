@@ -474,7 +474,7 @@ func TestHumanCheckOutage(t *testing.T) {
 		t.Errorf("status while down: %+v", st)
 	}
 	rec := httptest.NewRecorder()
-	rig.hc.HandlePage(rec, httptest.NewRequest(http.MethodGet, "/human?next=/%3Fv1", nil), "")
+	rig.hc.HandlePage(rec, httptest.NewRequest(http.MethodGet, "/human?next=/%3Fv1", nil), "", "")
 	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/?v1" {
 		t.Errorf("the page while down: %d %q", rec.Code, rec.Header().Get("Location"))
 	}
@@ -644,7 +644,7 @@ func TestHumanCheckPage(t *testing.T) {
 	rig := newHumanRig(t)
 	page := func(query string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
-		rig.hc.HandlePage(rec, httptest.NewRequest(http.MethodGet, "/human"+query, nil), `Bob's <SDR>`)
+		rig.hc.HandlePage(rec, httptest.NewRequest(http.MethodGet, "/human"+query, nil), "M9PSY-1", `Bob's <SDR>`)
 		return rec
 	}
 	rec := page("?next=/%3Fv1")
@@ -658,6 +658,20 @@ func TestHumanCheckPage(t *testing.T) {
 	}
 	if rec := page("?c=nonsense"); rec.Code != http.StatusBadRequest {
 		t.Errorf("bad challenge: %d", rec.Code)
+	}
+	for in, want := range map[[2]string]string{
+		{"M9PSY-1", "Loop & amp"}: `<h1>M9PSY-1</h1>
+<p id="name">Loop &amp; amp</p>`,
+		{"", "Loop"}:           "<h1>Loop</h1>\n<p id=\"intro\">",
+		{"M9PSY-1", ""}:        "<h1>M9PSY-1</h1>\n<p id=\"intro\">",
+		{"M9PSY-1", "m9psy-1"}: "<h1>M9PSY-1</h1>\n<p id=\"intro\">",
+		{"", ""}:               "<h1>UberSDR</h1>\n<p id=\"intro\">",
+	} {
+		rec := httptest.NewRecorder()
+		rig.hc.HandlePage(rec, httptest.NewRequest(http.MethodGet, "/human", nil), in[0], in[1])
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("heading for %q is not %q", in, want)
+		}
 	}
 	for in, want := range map[string]string{
 		"/": "/", "/?v1&freq=7100": "/?v1&freq=7100", "/noisefloor.html#x": "/noisefloor.html#x",
@@ -756,7 +770,7 @@ func TestHumanCheckStats(t *testing.T) {
 		handleConnectionCheck(w, r, rig.sm, rig.bans, NewConnectionRateLimiter(1000))
 	}, vfoTestIP, ConnectionCheckRequest{UserSessionID: vfoTestUser}, nil)
 	page := httptest.NewRecorder()
-	rig.hc.HandlePage(page, httptest.NewRequest(http.MethodGet, "/human", nil), "")
+	rig.hc.HandlePage(page, httptest.NewRequest(http.MethodGet, "/human", nil), "", "")
 	for name, body := range map[string]string{"/connection": rec.Body.String(), "/human": page.Body.String()} {
 		if strings.Contains(strings.ToLower(body), humanTestUUID) || !strings.Contains(body, humanInstanceTag(humanTestUUID)) {
 			t.Errorf("%s: %s", name, body)
@@ -938,7 +952,7 @@ func TestHumanCheckSwitchedLive(t *testing.T) {
 	}
 	for target, want := range map[string]int{"/human?next=/x": http.StatusFound, "/human?c=" + asked.HumanChallenge.Challenge: http.StatusOK} {
 		rec := httptest.NewRecorder()
-		hc.HandlePage(rec, httptest.NewRequest(http.MethodGet, target, nil), "")
+		hc.HandlePage(rec, httptest.NewRequest(http.MethodGet, target, nil), "", "")
 		if rec.Code != want || strings.Contains(rec.Body.String(), "/embed") {
 			t.Errorf("%s: %d %s", target, rec.Code, rec.Body)
 		}

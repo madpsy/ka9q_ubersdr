@@ -1109,14 +1109,21 @@ var humanPageTmpl = template.Must(template.New("human").Parse(humanPageHTML))
 // HandlePage is GET /human. With ?next= it does the check for the older pages
 // and goes back to them. With ?c= it does it for an app that is waiting, and
 // needs a click first, so that a stray link cannot approve somebody else.
-func (hc *HumanCheck) HandlePage(w http.ResponseWriter, r *http.Request, receiverName string) {
-	if receiverName == "" {
-		receiverName = "UberSDR"
+func (hc *HumanCheck) HandlePage(w http.ResponseWriter, r *http.Request, callsign, name string) {
+	title, name := strings.TrimSpace(callsign), strings.TrimSpace(name)
+	if title == "" {
+		title, name = name, ""
+	}
+	if title == "" {
+		title = "UberSDR"
+	}
+	if strings.EqualFold(title, name) {
+		name = ""
 	}
 	data := struct {
-		Name, Nonce, Secret, Challenge, Embed, Origin, Next string
-		Handoff                                             bool
-	}{Name: receiverName, Nonce: rand.Text(), Origin: hc.verifyURL()}
+		Title, Name, Nonce, Secret, Challenge, Embed, Origin, Next string
+		Handoff                                                    bool
+	}{Title: title, Name: name, Nonce: rand.Text(), Origin: hc.verifyURL()}
 
 	ancestors := "'self'"
 	if c := r.URL.Query().Get("c"); c != "" {

@@ -687,15 +687,15 @@ func TestHumanCheckPage(t *testing.T) {
 func TestHumanCheckConfig(t *testing.T) {
 	const ours = "https://verify.ubersdr.org"
 	for in, want := range map[string]HumanCheckConfig{
-		"":                {false, ours, 24},
-		"human_check: {}": {false, ours, 24},
-		"human_check:\n  enabled: true\n  pass_hours: 72":                 {true, ours, 72},
-		"human_check:\n  enabled: true\n  pass_hours: 9999":               {true, ours, 24},
-		"human_check:\n  verify_url: ' https://check.example.org/v/ '":    {false, "https://check.example.org/v", 24},
-		"human_check:\n  verify_url: http://check.example.org":            {false, ours, 24},
-		"human_check:\n  verify_url: http://localhost:5600":               {false, "http://localhost:5600", 24},
-		"human_check:\n  verify_url: check.example.org":                   {false, ours, 24},
-		"human_check:\n  verify_url: \"https://a.example; script-src *\"": {false, ours, 24},
+		"":                {false, ours, 24, false, ""},
+		"human_check: {}": {false, ours, 24, false, ""},
+		"human_check:\n  enabled: true\n  pass_hours: 72":                 {true, ours, 72, false, ""},
+		"human_check:\n  enabled: true\n  pass_hours: 9999":               {true, ours, 24, false, ""},
+		"human_check:\n  verify_url: ' https://check.example.org/v/ '":    {false, "https://check.example.org/v", 24, false, ""},
+		"human_check:\n  verify_url: http://check.example.org":            {false, ours, 24, false, ""},
+		"human_check:\n  verify_url: http://localhost:5600":               {false, "http://localhost:5600", 24, false, ""},
+		"human_check:\n  verify_url: check.example.org":                   {false, ours, 24, false, ""},
+		"human_check:\n  verify_url: \"https://a.example; script-src *\"": {false, ours, 24, false, ""},
 	} {
 		var s ServerConfig
 		if err := yaml.Unmarshal([]byte(in), &s); err != nil {
@@ -716,7 +716,7 @@ func TestHumanCheckConfig(t *testing.T) {
 			HumanCheck HumanCheckConfig `yaml:"human_check"`
 		} `yaml:"server"`
 	}
-	if err := yaml.Unmarshal(data, &example); err != nil || example.Server.HumanCheck != (HumanCheckConfig{false, ours, 24}) {
+	if err := yaml.Unmarshal(data, &example); err != nil || example.Server.HumanCheck != (HumanCheckConfig{false, ours, 24, false, ""}) {
 		t.Errorf("config.yaml.example: %+v %v", example, err)
 	}
 	b, _ := json.Marshal(InstanceReport{HumanCheck: true})

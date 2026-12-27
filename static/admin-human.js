@@ -131,6 +131,20 @@
         config.server.human_check = Object.assign({}, config.server.human_check, values);
     }
 
+    // The part of a refused name that stays the same in its next version: "mytool/"
+    // of "mytool/1.2 (x)". Commas separate names in the setting.
+    function nameToAllow(agent) {
+        const m = /^[^/,]+\//.exec(agent);
+        const name = (m ? m[0] : agent.split(',')[0]).trim();
+        return name.length < 3 || /^(mozilla|opera)\//i.test(name) ? '' : name;
+    }
+
+    function addName(list, name) {
+        const names = String(list || '').split(',').map(s => s.trim()).filter(Boolean);
+        if (!names.some(n => n.toLowerCase() === name.toLowerCase())) names.push(name);
+        return names.join(', ');
+    }
+
     const STATS_ERRORS = {
         unregistered: 'No statistics yet: this receiver has not reported to the verify service. That starts when the check is turned on.',
         no_instance_uuid: 'No statistics yet: this receiver has no instance UUID. It is made when the start-up report is sent.',
@@ -139,7 +153,7 @@
 
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = { esc, describeState, buckets, describeRow, addressResult, passedVisitors, updateConfigCopy, flag,
-            versionsOf, describeProgram, exactPattern, oddBrowser };
+            versionsOf, describeProgram, exactPattern, oddBrowser, nameToAllow, addName };
         return;
     }
 
@@ -161,6 +175,8 @@
         #humanTab .hc-note { font-size: 13px; color: #666; line-height: 1.5; margin-top: 6px; }
         #humanTab .hc-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 15px; font-size: 14px; color: #333; }
         #humanTab .hc-row input { width: 80px; padding: 6px 8px; border: 1px solid #ccc; border-radius: 5px; font-size: 14px; }
+        #humanTab .hc-row input[type=checkbox] { flex: none; width: 18px; height: 18px; margin: 0; }
+        #humanTab .hc-row input.hc-wide { flex: 1 1 260px; width: auto; }
         #humanTab .hc-small { padding: 6px 12px; font-size: 13px; width: auto; margin: 0; }
         #humanTab .hc-pick { font-family: inherit; padding: 6px 12px; font-size: 13px; border: 1px solid #ccc; border-radius: 5px; background: #fff; color: #333; cursor: pointer; }
         #humanTab .hc-pick[aria-pressed=true] { background: #667eea; border-color: #667eea; color: #fff; }
@@ -196,10 +212,14 @@
                 seconds, some have to tick a box. Anybody with the bypass password or a bypassed IP address is not asked.
                 Cloudflare turns away some VPN addresses: those listeners have to turn the VPN off, try another location, or use the bypass password.</p>
             <div id="hcState" class="hc-card" aria-live="polite">Loading…</div>
+            <div id="hcApps"></div>
             <div class="hc-head"><h3 style="color: #333; margin: 0;">Statistics</h3>
                 <div id="hcRanges" style="display: flex; flex: 0 1 auto; flex-wrap: wrap; gap: 6px;"></div></div>
             <div id="hcStats"></div>`;
         root.addEventListener('click', onClick);
+        root.addEventListener('change', ev => {
+            if (ev.target.id === 'hcOnly') save({ approved_apps_only: ev.target.checked });
+        });
     }
 
     function pickers(list, current, name) {
@@ -224,6 +244,30 @@
                 ${status.enabled && ports ? `<br>The check does not cover the ${ports} port${ports.includes('and') ? 's' : ''}, where anybody can still connect.` : ''}</div>`;
     }
 
+    function renderApps() {
+        const p = status.programs, box = $('hcApps');
+        if (!p || document.activeElement?.id === 'hcAlso') return;
+        const off = !status.enabled, dis = busy || off ? 'disabled' : '';
+        const updated = p.since ? `last updated ${new Date(p.since).toLocaleString()}` : 'still the one this version came with';
+        const refused = p.refused_apps || [];
+        const details = box.querySelector('details')?.open;
+        box.innerHTML = `<div class="hc-card">
+            <div class="hc-row" style="margin-top: 0; flex-wrap: nowrap;"><input type="checkbox" id="hcOnly" ${p.only ? 'checked' : ''} ${dis}>
+                <label for="hcOnly" class="hc-title">Only web browsers and approved apps</label></div>
+            <div class="hc-note">${off ? 'This works only while the human check is on.<br>' : ''}Other programs are refused at once, without the check. Anybody with the bypass password or a
+                bypassed IP address is not affected.<br>A program can give a false name, so this keeps out most other programs, not all.</div>
+            <div class="hc-note"><b>Approved now:</b> ${esc((p.allowed || []).join(', '))}.${p.refused?.length ? ` <b>Never:</b> ${esc(p.refused.join(', '))}.` : ''}
+                The list is kept by UberSDR and updates itself (${esc(updated)}).</div>
+            <div class="hc-row"><label for="hcAlso">Also allow names that start with</label>
+                <input type="text" id="hcAlso" class="hc-wide" maxlength="2000" value="${esc(String(p.also_allow || '').split(',').filter(Boolean).join(', '))}" placeholder="mytool/, GQRX" ${busy ? 'disabled' : ''}>
+                <button type="button" class="btn btn-secondary hc-small" data-also ${busy ? 'disabled' : ''}>Save</button></div>
+            ${refused.length ? `<details ${details ? 'open' : ''} style="margin: 12px 0 0;"><summary>Refused since the server started: ${num(p.refused_total)} connections</summary><div class="hc-scroll"><table>
+                <tr><th>Program</th><th>Why</th><th class="hc-n">Times</th><th>Last</th><th></th></tr>
+                ${refused.map(e => { const name = nameToAllow(e.agent); return `<tr><td class="hc-ua">${esc(e.agent || 'No name given')}</td><td>${esc(e.why)}</td><td class="hc-n">${num(e.count)}</td>
+                    <td>${esc(new Date(e.last).toLocaleString())}</td><td>${name ? `<button type="button" class="btn btn-secondary hc-small" data-allow="${esc(name)}" title="Allow names that start with ${esc(name)}">Allow</button>` : ''}</td></tr>`; }).join('')}
+                </table></div></details>` : p.only && !off ? '<div class="hc-note">No program has been refused since the server started.</div>' : ''}</div>`;
+    }
+
     async function loadStatus() {
         try {
             const r = await authenticatedFetch('/admin/human-check');
@@ -231,6 +275,7 @@
             if (!r.ok) throw new Error(`the server answered ${r.status}`);
             status = await r.json();
             renderState();
+            renderApps();
         } catch (e) {
             if (!status) $('hcState').textContent = 'Could not load the state: ' + e.message;
         }
@@ -238,11 +283,13 @@
 
     async function save(values) {
         // All of them, so that they are in config.yaml and on the Config tab from now on.
-        values = { enabled: status.enabled, verify_url: status.verify_url, pass_hours: status.pass_hours, ...values };
+        values = { enabled: status.enabled, verify_url: status.verify_url, pass_hours: status.pass_hours,
+            ...(status.programs ? { approved_apps_only: status.programs.only, also_allow: status.programs.also_allow } : {}), ...values };
         const patch = {}, switched = values.enabled !== status.enabled;
         for (const [k, v] of Object.entries(values)) patch['server.human_check.' + k] = v;
         busy = true;
         renderState();
+        renderApps();
         try {
             const r = await authenticatedFetch('/admin/config', {
                 method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch),
@@ -271,6 +318,10 @@
             const h = Number($('hcHours').value);
             if (!Number.isInteger(h) || h < 1 || h > 720) { showAlert('Enter a whole number of hours from 1 to 720.', 'error'); return; }
             save({ pass_hours: h });
+        } else if ('also' in d) {
+            save({ also_allow: $('hcAlso').value });
+        } else if (d.allow) {
+            save({ also_allow: addName(status.programs.also_allow, d.allow) });
         } else if (d.range) {
             days = Number(d.range);
             loadStats();

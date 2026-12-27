@@ -4263,6 +4263,14 @@ func handleConnectionCheck(w http.ResponseWriter, r *http.Request, sessions *Ses
 	// Last, so that nobody does the check for a receiver that would still say no
 	var humanPassID string
 	if hc := sessions.humanCheck; hc.On() {
+		if hc.refuseProgram(r, sessions, clientIP, passwordResult == bypassPasswordOK) {
+			response.Allowed = false
+			response.Reason = programNotApprovedReason
+			response.Code = ProgramNotApproved
+			w.WriteHeader(http.StatusForbidden)
+			json.NewEncoder(w).Encode(response)
+			return
+		}
 		var ok bool
 		humanPassID, ok = hc.allow(r, sessions, clientIP, req.UserSessionID, req.HumanPass, passwordResult == bypassPasswordOK)
 		if !ok {
@@ -5316,6 +5324,7 @@ func buildDescription(config *Config, cwskimmerConfig *CWSkimmerConfig, sessions
 		"available_clients":    availableClients,
 		"bypassed_users_only":  config.Server.BypassedUsersOnly,
 		"human_check":          config.HumanCheckEnabled(),
+		"approved_apps_only":   sessions.humanCheck.ApprovedAppsOnly(),
 		"max_session_time":     config.Server.MaxSessionTime,
 		"version":              Version,
 		"space_weather":        config.SpaceWeather.Enabled,

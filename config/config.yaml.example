@@ -473,6 +473,18 @@ server:
     # Hours before somebody who passed is asked again (1-720)
     # Default: 24
     pass_hours: 24
+    # Of the listeners who would have to pass the check, only let in web browsers and
+    # approved apps, and refuse all other programs. The list of approved apps is kept
+    # by the verify service and updates itself; the Human Check tab shows it. It goes
+    # by the name (User-Agent) that a program gives, which can be a false one, so this
+    # keeps out most other programs but not all.
+    # Default: false
+    approved_apps_only: false
+    # More apps to approve on this receiver, for example your own tools: how their
+    # names (User-Agents) start, separated by commas. Capitals make no difference.
+    # Example: "mytool/,GQRX"
+    # Default: "" (none)
+    also_allow: ""
 
   # Public IQ modes configuration
   # Controls which wide IQ modes can be accessed without bypass authentication

@@ -86,6 +86,9 @@ type HumanCheckConfig struct {
 	Enabled   bool   `yaml:"enabled"`    // Only let people who pass a human check listen; bypassed users are exempt (default: false)
 	VerifyURL string `yaml:"verify_url"` // The verify service (default: https://verify.ubersdr.org)
 	PassHours int    `yaml:"pass_hours"` // Hours before somebody is asked again, 1-720 (default: 24)
+
+	ApprovedAppsOnly bool   `yaml:"approved_apps_only"` // Refuse programs that are not web browsers or approved apps; see human_approved.go (default: false)
+	AlsoAllow        string `yaml:"also_allow"`         // More approved apps: how their User-Agents start, with commas (default: none)
 }
 
 func (c *HumanCheckConfig) normalise() {
@@ -96,6 +99,7 @@ func (c *HumanCheckConfig) normalise() {
 		log.Printf("Warning: server.human_check.pass_hours %d out of range 1-720, using 24", c.PassHours)
 		c.PassHours = 24
 	}
+	c.AlsoAllow = normaliseAlsoAllow(c.AlsoAllow)
 	c.VerifyURL = strings.TrimRight(strings.TrimSpace(c.VerifyURL), "/")
 	if c.VerifyURL == "" {
 		c.VerifyURL = humanVerifyURL
@@ -170,6 +174,9 @@ type HumanCheck struct {
 	counts             humanCounts
 	unsent             []*humanPart
 	sending            *humanBatch // the last report, if it has not got through
+	programs           humanPrograms
+	refused            map[string]*humanRefusal // by User-Agent
+	refusedTotal       int64
 }
 
 var humanB64 = base64.RawURLEncoding
@@ -213,6 +220,10 @@ func (hc *HumanCheck) Configure(cfg HumanCheckConfig) {
 		}
 		hc.key = key // before anybody can see that the check is on
 	}
+	var programs humanPrograms
+	if old == nil || old.VerifyURL != cfg.VerifyURL {
+		programs = hc.loadPrograms(cfg.VerifyURL)
+	}
 	hc.mu.Lock()
 	hc.cfg.Store(&cfg)
 	if old == nil || old.VerifyURL != cfg.VerifyURL {
@@ -222,6 +233,7 @@ func (hc *HumanCheck) Configure(cfg HumanCheckConfig) {
 		if cfg.VerifyURL == humanVerifyURL {
 			hc.keys, _ = parseHumanKeys(humanVerifyKeys) // which NewHumanCheck has tried
 		}
+		hc.programs = programs
 		hc.lastOK, hc.failing, hc.reported = time.Time{}, time.Time{}, time.Time{}
 		hc.suspended, hc.unregistered, hc.loggedUnregistered = false, false, false
 	}
@@ -453,6 +465,7 @@ func (hc *HumanCheck) Run(ctx context.Context) {
 func (hc *HumanCheck) tick(ctx context.Context) {
 	defer hc.logUnregistered()
 	hc.probe(ctx)
+	hc.refreshPrograms(ctx)
 	hc.mu.Lock()
 	unregistered := hc.unregistered
 	due := hc.failing.IsZero() && !hc.lastOK.IsZero() && !hc.suspended &&
@@ -719,9 +732,10 @@ func (hc *HumanCheck) do(req *http.Request, into any) error {
 
 func (hc *HumanCheck) probe(ctx context.Context) {
 	var health struct {
-		Status  string `json:"status"`
-		Suspend bool   `json:"suspend"`
-		Known   *bool  `json:"known"`
+		Status   string `json:"status"`
+		Suspend  bool   `json:"suspend"`
+		Known    *bool  `json:"known"`
+		Programs string `json:"programs"` // version of the list of approved apps
 	}
 	path := "/health"
 	uuid, _ := hc.instance()
@@ -759,6 +773,7 @@ func (hc *HumanCheck) probe(ctx context.Context) {
 	// It would refuse our visitors if it does not know us, so they are let in.
 	unregistered := uuid == "" || health.Known != nil && !*health.Known
 	hc.failing, hc.lastOK, hc.suspended, hc.unregistered = time.Time{}, now, health.Suspend, unregistered
+	hc.programs.wanted = health.Programs
 }
 
 func (hc *HumanCheck) refreshKeys(ctx context.Context) error {
@@ -794,13 +809,11 @@ func (hc *HumanCheck) refreshKeys(ctx context.Context) error {
 // under ("" for one that needed none). It is asked only once the client has
 // passed every other test, so that nobody does a check for a full receiver.
 func (hc *HumanCheck) allow(r *http.Request, sm *SessionManager, clientIP, userSessionID, pass string, passwordOK bool) (passID string, ok bool) {
-	server := &sm.config.Server
 	switch {
 	case passwordOK:
 		hc.count(func(c *humanCounts) { c.ByPassword++ })
 		return "", true
-	case !clientIPUncertain(r, clientIP) && (server.IsIPTimeoutBypassed(clientIP, "") ||
-		sm.config.InstanceReporting.IsInstanceReporter(clientIP) || server.isAddonContainerIP(clientIP)):
+	case sm.humanBypassed(r, clientIP):
 		hc.count(func(c *humanCounts) { c.ByAddress++ })
 		return "", true
 	case hc.openToAll():
@@ -827,6 +840,13 @@ func (hc *HumanCheck) allow(r *http.Request, sm *SessionManager, clientIP, userS
 
 	hc.countAsked(clientIP, r.UserAgent())
 	return "", false
+}
+
+// humanBypassed reports whether an address is let in without any check.
+func (sm *SessionManager) humanBypassed(r *http.Request, clientIP string) bool {
+	server := &sm.config.Server
+	return !clientIPUncertain(r, clientIP) && (server.IsIPTimeoutBypassed(clientIP, "") ||
+		sm.config.InstanceReporting.IsInstanceReporter(clientIP) || server.isAddonContainerIP(clientIP))
 }
 
 // clientIPUncertain reports whether a proxy may be hiding the visitor's address.
@@ -1000,6 +1020,10 @@ func (hc *HumanCheck) HandleVerify(w http.ResponseWriter, r *http.Request) {
 			humanError(w, http.StatusForbidden, "bad_statement")
 			return
 		}
+	} else if handover, _ := hc.checkProgram(r); !handover && hc.ApprovedAppsOnly() {
+		// Browsers do the check themselves, so this only says that it is one.
+		humanError(w, http.StatusForbidden, ProgramNotApproved)
+		return
 	} else if !hc.isApproved(challenge) {
 		if hc.openToAll() {
 			humanJSON(w, http.StatusOK, map[string]bool{"not_needed": true})
@@ -1073,6 +1097,8 @@ type HumanCheckStatus struct {
 	Counts        humanCounts `json:"counts"`
 	UncoveredKiwi bool        `json:"uncovered_kiwisdr"` // these ports let anybody in
 	UncoveredWeb  bool        `json:"uncovered_websdr"`
+
+	Programs *HumanProgramsStatus `json:"programs,omitempty"`
 }
 
 func (hc *HumanCheck) Status(server *ServerConfig) HumanCheckStatus {
@@ -1085,12 +1111,13 @@ func (hc *HumanCheck) Status(server *ServerConfig) HumanCheckStatus {
 	}
 	cfg := hc.cfg.Load()
 	st.PassHours, st.VerifyURL = cfg.PassHours, cfg.VerifyURL
-	if !cfg.Enabled {
-		return st
-	}
 	open, _ := hc.openNow()
 	hc.mu.Lock()
 	defer hc.mu.Unlock()
+	st.Programs = hc.programsStatusLocked(cfg)
+	if !cfg.Enabled {
+		return st
+	}
 	st.Enabled, st.Active, st.Suspended, st.Unregistered, st.Counts = true, !open, hc.suspended, hc.unregistered, hc.counts
 	if t := hc.lastOK; !t.IsZero() {
 		st.LastContact = &t

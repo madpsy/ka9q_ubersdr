@@ -1,0 +1,11 @@
+{
+  "refuse": [
+    {"name": "Automated browsers", "contains": ["HeadlessChrome/"]}
+  ],
+  "allow": [
+    {"name": "UberSDR apps and tools", "starts": ["ubersdr-", "ubersdr_", "ubersdr ", "ubersdr/"], "handover": true},
+    {"name": "hl2trx", "starts": ["hl2trx/"], "handover": true},
+    {"name": "UberSDR for desktop and mobile", "starts": ["Mozilla/5.0 ("], "contains": [" UberSDR-Desktop/", " UberSDR-Android/", " UberSDR-iOS/"], "handover": true},
+    {"name": "Web browsers", "starts": ["Mozilla/5.0 ("], "contains": [" Chrome/", " CriOS/", " Firefox/", " FxiOS/", " Safari/"], "headers": ["Accept-Language"]}
+  ]
+}

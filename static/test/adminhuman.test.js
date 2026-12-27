@@ -75,6 +75,15 @@ t('full names: only a program that nobody passed with can be banned, by exactly 
     assert.ok(new RegExp(H.exactPattern('é'.repeat(200))).test('é'.repeat(200) + ' and the rest'));
 });
 
+t('approving a program that was refused: its name without the version', () => {
+    for (const [agent, want] of [['mytool/1.2 (x, y)', 'mytool/'], ['QSO One M7XXN', 'QSO One M7XXN'], ['a, b/1', ''], ['node', 'node'], ['', ''], ['Mozilla/5.0 (compatible)', '']]) {
+        assert.strictEqual(H.nameToAllow(agent), want, agent);
+    }
+    assert.strictEqual(H.addName('', 'mytool/'), 'mytool/');
+    assert.strictEqual(H.addName('GQRX,MyTool/', 'mytool/'), 'GQRX, MyTool/');
+    assert.strictEqual(H.addName('GQRX', 'mytool/'), 'GQRX, mytool/');
+});
+
 t('what may not be a browser', () => {
     const chrome = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
     const safari = 'Mozilla/5.0 (iPhone; CPU iPhone OS 15_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.0 Mobile/15E148 Safari/604.1';
@@ -118,7 +127,7 @@ t('config.yaml.example has help for every setting', () => {
     const from = src.indexOf('function parseYamlComments');
     const parse = vm.runInNewContext('(' + src.slice(from, src.indexOf('\n    }\n', from) + 6) + ')');
     const help = parse(fs.readFileSync(path.join(STATIC, '../config/config.yaml.example'), 'utf8'));
-    for (const [key, want] of [['', /keeps out scripts/], ['.enabled', /Turn the check on/], ['.verify_url', /Address of the verify service/], ['.pass_hours', /asked again/]]) {
+    for (const [key, want] of [['', /keeps out scripts/], ['.enabled', /Turn the check on/], ['.verify_url', /Address of the verify service/], ['.pass_hours', /asked again/], ['.approved_apps_only', /only let in web browsers/], ['.also_allow', /More apps to approve/]]) {
         assert.match(String(help['server.human_check' + key]), want, key);
     }
 });

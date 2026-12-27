@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"math"
@@ -238,6 +239,7 @@ func (c *RadioClient) FetchStats() (int, error) {
 type ConnectionCheckRequest struct {
 	UserSessionID string `json:"user_session_id"`
 	Password      string `json:"password,omitempty"`
+	HumanPass     string `json:"human_pass,omitempty"` // see human.go
 }
 
 // ConnectionCheckResponse is the response from POST /connection.
@@ -248,7 +250,12 @@ type ConnectionCheckResponse struct {
 	Bypassed       bool     `json:"bypassed"`
 	AllowedIQModes []string `json:"allowed_iq_modes,omitempty"`
 	MaxSessionTime int      `json:"max_session_time"`
+
+	Code           string          `json:"code,omitempty"`
+	HumanChallenge *humanChallenge `json:"human_challenge,omitempty"`
 }
+
+const userAgent = "UberSDR-Audio/1.0"
 
 // RadioClient manages a single WebSocket connection to an UberSDR instance.
 //
@@ -296,6 +303,7 @@ type RadioClient struct {
 
 	// Callbacks (called from the receive goroutine; Fyne Set* methods are goroutine-safe)
 	OnStateChange   func(ConnectionState, string)             // state, optional message
+	OnHumanCheck    func(link string)                         // the receiver wants a human check, done on this page; the client waits
 	OnAudioInfo     func(sampleRate, channels int)            // called when audio params are known
 	OnAudioWarning  func(msg string)                          // the output is losing part of the stream, or cannot play it; "" when resolved
 	OnServerError   func(msg string)                          // the server refused a request; the session carries on
@@ -649,19 +657,20 @@ func (c *RadioClient) checkConnectionAllowed() (ConnectionCheckResponse, error) 
 		return ConnectionCheckResponse{}, err
 	}
 
-	endpoint := fmt.Sprintf("%s://%s/connection", httpScheme, host)
+	base := fmt.Sprintf("%s://%s", httpScheme, host)
 
 	body, _ := json.Marshal(ConnectionCheckRequest{
 		UserSessionID: c.userSessionID,
 		Password:      c.Password,
+		HumanPass:     humanPassFor(base),
 	})
 
-	req, err := http.NewRequest("POST", endpoint, bytes.NewReader(body))
+	req, err := http.NewRequest("POST", base+"/connection", bytes.NewReader(body))
 	if err != nil {
 		return ConnectionCheckResponse{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", "UberSDR-Audio/1.0")
+	req.Header.Set("User-Agent", userAgent)
 
 	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
 	if err != nil {
@@ -675,6 +684,9 @@ func (c *RadioClient) checkConnectionAllowed() (ConnectionCheckResponse, error) 
 		return ConnectionCheckResponse{Allowed: true}, nil // parse failure: try anyway
 	}
 	if !cr.Allowed {
+		if err := newHumanCheckError(base, cr.Code, cr.HumanChallenge); err != nil {
+			return cr, err
+		}
 		return cr, fmt.Errorf("server rejected connection: %s", cr.Reason)
 	}
 	return cr, nil
@@ -910,6 +922,25 @@ func (c *RadioClient) runLoop(ctx context.Context, gen uint64) {
 
 	// Check /connection first
 	cr, err := c.checkConnectionAllowed()
+	var check *humanCheckError
+	if errors.As(err, &check) {
+		if c.OnHumanCheck != nil {
+			c.OnHumanCheck(check.PageURL())
+		}
+		if err = check.Wait(ctx, &http.Client{Timeout: 10 * time.Second}, userAgent); err == nil {
+			cr, err = c.checkConnectionAllowed()
+		}
+		if ctx.Err() != nil {
+			c.setState(gen, StateDisconnected, "")
+			return
+		}
+		if err != nil {
+			// Not StateError: the program connects again after that, and would
+			// open another page each time with nobody there.
+			c.setState(gen, StateDisconnected, err.Error())
+			return
+		}
+	}
 	if err != nil {
 		c.setState(gen, StateError, err.Error())
 		return

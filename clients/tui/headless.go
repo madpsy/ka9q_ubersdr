@@ -63,7 +63,14 @@ func runHeadless(opts options) error {
 	}
 	low, high = clampBandwidth(mode, low, high)
 
-	if err := client.CheckConnection(); err != nil {
+	// Ctrl-C and a service stop both have to shut the outputs down properly:
+	// that is what puts the real sizes into a WAV capture's header.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if err := client.Admit(ctx, func(link string, _ bool) {
+		warnf("%s needs a human check. Waiting for it to be done in a web browser, at:\n%s", host, link)
+	}); err != nil {
 		return fmt.Errorf("refused by %s: %w", host, err)
 	}
 	// Whether -password did anything, said before the stream starts rather than
@@ -87,11 +94,6 @@ func runHeadless(opts options) error {
 				host, mode, strings.Join(allowed, ", "))
 		}
 	}
-
-	// Ctrl-C and a service stop both have to shut the outputs down properly:
-	// that is what puts the real sizes into a WAV capture's header.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	out := NewAudioOutput()
 	defer out.Close()

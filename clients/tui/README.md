@@ -291,6 +291,14 @@ The password goes to the spectrum and audio sockets as well as the handshake:
 the server re-checks the bypass at each one, so a password that reached only the
 handshake would open a privileged session that then behaved like a public one.
 
+### Human check
+
+Some receivers only let people in who have passed a quick human check. The
+client then opens the receiver's page for it in your web browser, and connects
+as soon as it is done. Over ssh, or with no desktop, it shows the link for you to
+open yourself; `-headless` prints it to stderr. The receiver is remembered, for a
+day unless its operator says otherwise. A working `-password` skips the check.
+
 ## Choosing a receiver
 
 **`-server` takes a receiver name as well as an address.** Anything with a

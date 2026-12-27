@@ -114,6 +114,9 @@ type Client struct {
 	// itself is applied on the UI's own goroutine rather than from the
 	// background fetch.
 	Info chan Description
+	// Human carries what to show while a human check is waited for, and an empty
+	// one when that is over.
+	Human chan humanPrompt
 	// IQModes carries the wide IQ modes this session may use, once, after the
 	// /connection handshake — which is the only moment they can be known, since
 	// the answer depends on who is asking.
@@ -147,6 +150,7 @@ func NewClient(host string, useTLS bool, password string) (*Client, error) {
 		Status:  make(chan string, 8),
 		Markers: make(chan Markers, 1),
 		Info:    make(chan Description, 1),
+		Human:   make(chan humanPrompt, 2),
 		IQModes: make(chan []string, 1),
 	}, nil
 }
@@ -174,13 +178,17 @@ func (c *Client) httpClient() *http.Client {
 // a session may open a spectrum socket. It returns the rejection reason when
 // the server declines.
 func (c *Client) CheckConnection() error {
-	body, _ := json.Marshal(map[string]string{
+	base := fmt.Sprintf("%s://%s", c.scheme("https", "http"), c.host)
+	fields := map[string]string{
 		"user_session_id": c.sessionID,
 		"password":        c.password,
-	})
+	}
+	if pass := humanPassFor(base); pass != "" {
+		fields["human_pass"] = pass
+	}
+	body, _ := json.Marshal(fields)
 
-	endpoint := fmt.Sprintf("%s://%s/connection", c.scheme("https", "http"), c.host)
-	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(body))
+	req, err := http.NewRequest(http.MethodPost, base+"/connection", bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -205,11 +213,17 @@ func (c *Client) CheckConnection() error {
 		// Which wide IQ modes this session may ask for. Plain iq is never
 		// listed: it is open to everyone and needs no permission.
 		AllowedIQModes []string `json:"allowed_iq_modes"`
+		// See human.go.
+		Code           string          `json:"code"`
+		HumanChallenge *humanChallenge `json:"human_challenge"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		return fmt.Errorf("bad /connection response (HTTP %d): %w", resp.StatusCode, err)
 	}
 	if !result.Allowed {
+		if err := newHumanCheckError(base, result.Code, result.HumanChallenge); err != nil {
+			return err
+		}
 		reason := result.Reason
 		if reason == "" {
 			reason = "connection refused by server"

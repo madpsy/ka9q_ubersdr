@@ -498,7 +498,12 @@ func (e *eventLoop) connectTo(inst Instance) {
 
 		// The server requires this handshake before it will accept a spectrum
 		// socket, and it carries the rejection reason when it declines.
-		if err := client.CheckConnection(); err != nil {
+		err := client.Admit(ctx, func(link string, opened bool) {
+			client.Human <- humanPrompt{link, opened}
+			client.report("waiting for the human check")
+		})
+		client.Human <- humanPrompt{}
+		if err != nil {
 			client.report("refused by " + inst.Host + ": " + err.Error())
 			select {
 			case e.wake <- struct{}{}:
@@ -817,8 +822,9 @@ func (e *eventLoop) run(ctx context.Context, events <-chan tcell.Event) error {
 		}
 		var info chan Description
 		var iqModes chan []string
+		var human chan humanPrompt
 		if e.client != nil {
-			info, iqModes = e.client.Info, e.client.IQModes
+			info, iqModes, human = e.client.Info, e.client.IQModes, e.client.Human
 		}
 		var chatUpdates chan ChatState
 		if e.chat != nil {
@@ -889,6 +895,9 @@ func (e *eventLoop) run(ctx context.Context, events <-chan tcell.Event) error {
 
 		case desc := <-info:
 			e.applyDescription(desc)
+			dirty = true
+
+		case e.ui.human = <-human:
 			dirty = true
 
 		case list := <-iqModes:

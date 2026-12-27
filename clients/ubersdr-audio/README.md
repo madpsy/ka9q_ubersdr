@@ -106,7 +106,7 @@ fyne package -os windows -name "UberSDR Audio" -appID io.github.ka9q.ubersdr.aud
 3. Enter a **Password** if the instance requires one
 4. Set the initial **Frequency** (Hz), **Mode**, and bandwidth cuts
 5. Choose **Uncompressed (PCM)** or **Compressed (Opus)**
-6. Click **Connect**
+6. Click **Connect**. If the receiver wants a human check, it opens in your web browser, and the client connects once it is done
 7. Use the **◀ / ▶** step buttons or edit the frequency field and click **Tune** to retune live
 
 ## Protocol

@@ -2612,6 +2612,20 @@ func main() {
 	)
 
 	// ── Callbacks ─────────────────────────────────────────────────────────────
+	client.OnHumanCheck = func(link string) {
+		statusLabel.SetText("Waiting for the human check in your browser…")
+		u, err := url.Parse(link)
+		if err == nil {
+			err = a.OpenURL(u)
+		}
+		if err != nil {
+			entry := widget.NewEntry()
+			entry.SetText(link)
+			d := dialog.NewCustom("Human check", "Close", container.NewVBox(
+				widget.NewLabel("This receiver needs a quick human check. Open this link in a web browser:"), entry), w)
+			d.Show()
+		}
+	}
 	client.OnStateChange = func(state ConnectionState, msg string) {
 		switch state {
 		case StateConnected:
@@ -2753,7 +2767,11 @@ func main() {
 			bookmarkData = nil
 			w.SetTitle("UberSDR - Disconnected")
 			statusDot.SetColor(dotColorRed)
-			statusLabel.SetText("Disconnected")
+			txt := "Disconnected"
+			if msg != "" {
+				txt += ": " + msg
+			}
+			statusLabel.SetText(txt)
 			connectBtn.SetText("Connect")
 			connectBtn.Importance = widget.HighImportance
 			signalBar.SetNoData()

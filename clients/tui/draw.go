@@ -161,6 +161,8 @@ type UI struct {
 	// First help line on screen, and how many fit. The overlay is taller than
 	// most terminals — the keys run to over fifty lines — so it scrolls.
 	//
+	human humanPrompt // shown while it has a link
+
 	// Both are owned by drawHelp: it clamps helpScroll against the box it
 	// actually drew and writes back what it used, which is what lets the key
 	// handler ask for a page or for the end without knowing the geometry.
@@ -390,6 +392,7 @@ func (u *UI) Reset() {
 	u.fps = 0
 	u.haveRange = false
 	u.connected = false
+	u.human = humanPrompt{}
 }
 
 // SetFrame stores the newest bins, updates peak hold, and appends a waterfall
@@ -578,6 +581,9 @@ func (u *UI) render(s tcell.Screen) {
 	u.drawMarker(s, l)
 	u.drawCursor(s, l)
 	u.drawStatus(s, l)
+	if u.human.link != "" {
+		u.human.Draw(s)
+	}
 	if u.showHelp {
 		u.drawHelp(s, l)
 	}

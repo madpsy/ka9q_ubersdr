@@ -815,13 +815,18 @@ window.confirmNavAway        = confirmNavAway;
 
 // ─── API ─────────────────────────────────────────────────────────────────────
 
+// A receiver that wants a human check can only be listened to on its own page
+function listenable(instances) {
+    return (instances || []).filter(inst => !inst.human_check);
+}
+
 async function loadInstances() {
     setStatus('Loading instances…', 'loading');
     try {
         const resp = await fetch('/api/instances?conditions=true&online_only=false');
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const data = await resp.json();
-        allInstances = data.instances || [];
+        allInstances = listenable(data.instances);
         applyFilters();
         // Status is updated by applyFilters() after filtering
         restoreSelectionFromURL(); // restore selected IDs now that allInstances is populated
@@ -1102,7 +1107,7 @@ async function refreshInstances() {
         const resp = await fetch('/api/instances?conditions=true&online_only=false');
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const data = await resp.json();
-        allInstances = data.instances || [];
+        allInstances = listenable(data.instances);
         applyFilters();
     } catch (err) {
         setStatus(`Failed to refresh instances: ${err.message}`, 'error');

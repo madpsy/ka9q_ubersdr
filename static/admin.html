@@ -8937,18 +8937,17 @@ frame.contentWindow.postMessage({ command: 'getState', params: {} }, SDR_ORIGIN)
                 table.innerHTML = `
                     <thead>
                         <tr style="background: #f8f9fa; border-bottom: 2px solid #dee2e6;">
-                            <th style="padding: 12px; text-align: left;">IP Address</th>
-                            <th style="padding: 12px; text-align: left;">User Agent</th>
-                            <th style="padding: 12px; text-align: left;">Chat</th>
-                            <th style="padding: 12px; text-align: left;">First Seen</th>
-                            <th style="padding: 12px; text-align: left;">Last Seen</th>
-                            <th style="padding: 12px; text-align: center; width: 80px;" title="Total connected time from this IP in the rolling 24-hour window">24h Time</th>
-                            <th style="padding: 12px; text-align: center; width: 110px;">Audio (kbps)</th>
-                            <th style="padding: 12px; text-align: center; width: 80px;">Spectrum (kbps)</th>
-                            <th style="padding: 12px; text-align: center; width: 80px;">DX (kbps)</th>
-                            <th style="padding: 12px; text-align: center; width: 70px;" title="Normalised CPU% across all this user's radiod channels (audio + spectrum)">CPU%</th>
-                            <th style="padding: 12px; text-align: left;">Details</th>
-                            <th style="padding: 12px; text-align: center;">Actions</th>
+                            <th style="padding: 12px 8px; text-align: left;">IP Address</th>
+                            <th style="padding: 12px 8px; text-align: left;">User Agent</th>
+                            <th style="padding: 12px 8px; text-align: left;">Chat</th>
+                            <th style="padding: 12px 8px; text-align: left;">First Seen</th>
+                            <th style="padding: 12px 8px; text-align: center; width: 80px;" title="Total connected time from this IP in the rolling 24-hour window">24h Time</th>
+                            <th style="padding: 12px 8px; text-align: center; width: 110px;">Audio (kbps)</th>
+                            <th style="padding: 12px 8px; text-align: center; width: 80px;">Spectrum (kbps)</th>
+                            <th style="padding: 12px 8px; text-align: center; width: 80px;">DX (kbps)</th>
+                            <th style="padding: 12px 8px; text-align: center; width: 70px;" title="Normalised CPU% across all this user's radiod channels (audio + spectrum)">CPU%</th>
+                            <th style="padding: 12px 8px; text-align: left;">Details</th>
+                            <th style="padding: 12px 8px; text-align: center;">Actions</th>
                         </tr>
                     </thead>
                     <tbody id="sessionsTableBody"></tbody>`;
@@ -9003,9 +9002,6 @@ frame.contentWindow.postMessage({ command: 'getState', params: {} }, SDR_ORIGIN)
 
                 const firstSeen = audioSession?.user_session_first_seen || spectrumSession?.user_session_first_seen;
                 const firstSeenDisplay = firstSeen ? formatDuration(Date.now() - new Date(firstSeen)) : 'N/A';
-
-                const lastActive = audioSession?.last_active || spectrumSession?.last_active;
-                const lastSeenDisplay = lastActive ? formatDuration(Date.now() - new Date(lastActive)) : 'N/A';
 
                 const countryCode = audioSession?.country_code || spectrumSession?.country_code || '';
                 const _sessFlag = countryCode ? String.fromCodePoint(...[...countryCode.toUpperCase()].map(c => 0x1F1E6 - 65 + c.charCodeAt(0))) + '\u202F' : '';
@@ -9079,18 +9075,17 @@ frame.contentWindow.postMessage({ command: 'getState', params: {} }, SDR_ORIGIN)
                 row.style.borderBottom = '1px solid #dee2e6';
                 if (sessions.isBypassed) row.style.background = '#e8f5e9';
                 row.innerHTML = `
-                    <td style="padding: 12px; font-family: -apple-system, BlinkMacSystemFont, monospace, 'Twemoji Flags'; font-size: 12px; max-width: 140px; word-wrap: break-word; line-height: 1.4;">${ipDisplay}</td>
-                    <td style="padding: 12px; font-size: 11px; max-width: 200px; word-break: break-all;" title="${userAgent}">${renderClientTypeCell(clientType, userAgent)}</td>
-                    <td style="padding: 12px; font-size: 12px;">${chatUsername === '—' ? '<em style="color: #999;">—</em>' : '<strong style="color: #667eea;">' + chatUsername + '</strong>'}</td>
-                    <td style="padding: 12px; font-size: 12px; white-space: nowrap;">${firstSeenDisplay}</td>
-                    <td style="padding: 12px; font-size: 12px; white-space: nowrap;">${lastSeenDisplay}</td>
-                    <td style="padding: 12px; font-size: 12px; text-align: center; white-space: nowrap;">${dailyTimeDisplay}</td>
-                    <td style="padding: 12px; font-size: 12px; text-align: center; white-space: nowrap;">${audioThroughput}</td>
-                    <td style="padding: 12px; font-size: 12px; text-align: center;">${spectrumThroughput}</td>
-                    <td style="padding: 12px; font-size: 12px; text-align: center;">${dxClusterThroughput}</td>
-                    <td style="padding: 12px; font-size: 12px; text-align: center;">${cpuNormDisplay}</td>
-                    <td style="padding: 12px; font-size: 12px;">${details}</td>
-                    <td style="padding: 12px; text-align: center; white-space: nowrap;">${actionButtons}</td>`;
+                    <td style="padding: 12px 8px; font-family: -apple-system, BlinkMacSystemFont, monospace, 'Twemoji Flags'; font-size: 12px; max-width: 140px; word-wrap: break-word; line-height: 1.4;">${ipDisplay}</td>
+                    <td style="padding: 12px 8px; font-size: 11px; max-width: 200px; word-break: break-all;" title="${userAgent}">${renderClientTypeCell(clientType, userAgent)}</td>
+                    <td style="padding: 12px 8px; font-size: 12px;">${chatUsername === '—' ? '<em style="color: #999;">—</em>' : '<strong style="color: #667eea;">' + chatUsername + '</strong>'}</td>
+                    <td style="padding: 12px 8px; font-size: 12px; white-space: nowrap;">${firstSeenDisplay}</td>
+                    <td style="padding: 12px 8px; font-size: 12px; text-align: center; white-space: nowrap;">${dailyTimeDisplay}</td>
+                    <td style="padding: 12px 8px; font-size: 12px; text-align: center; white-space: nowrap;">${audioThroughput}</td>
+                    <td style="padding: 12px 8px; font-size: 12px; text-align: center;">${spectrumThroughput}</td>
+                    <td style="padding: 12px 8px; font-size: 12px; text-align: center;">${dxClusterThroughput}</td>
+                    <td style="padding: 12px 8px; font-size: 12px; text-align: center;">${cpuNormDisplay}</td>
+                    <td style="padding: 12px 8px; font-size: 12px;">${details}</td>
+                    <td style="padding: 12px 8px; text-align: center; white-space: nowrap;">${actionButtons}</td>`;
                 fragment.appendChild(row);
             }
 

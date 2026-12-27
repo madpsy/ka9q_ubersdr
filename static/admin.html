@@ -9077,7 +9077,7 @@ frame.contentWindow.postMessage({ command: 'getState', params: {} }, SDR_ORIGIN)
                 row.innerHTML = `
                     <td style="padding: 12px 8px; font-family: -apple-system, BlinkMacSystemFont, monospace, 'Twemoji Flags'; font-size: 12px; max-width: 140px; word-wrap: break-word; line-height: 1.4;">${ipDisplay}</td>
                     <td style="padding: 12px 8px; font-size: 11px; max-width: 200px; word-break: break-all;" title="${userAgent}">${renderClientTypeCell(clientType, userAgent)}</td>
-                    <td style="padding: 12px 8px; font-size: 12px;">${chatUsername === '—' ? '<em style="color: #999;">—</em>' : '<strong style="color: #667eea;">' + chatUsername + '</strong>'}</td>
+                    <td style="padding: 12px 8px; font-size: 12px;">${chatUsername === '—' ? '<em style="color: #999;">—</em>' : `<strong title="${chatUsername}" style="color: #667eea; display: block; max-width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${chatUsername}</strong>`}</td>
                     <td style="padding: 12px 8px; font-size: 12px; white-space: nowrap;">${firstSeenDisplay}</td>
                     <td style="padding: 12px 8px; font-size: 12px; text-align: center; white-space: nowrap;">${dailyTimeDisplay}</td>
                     <td style="padding: 12px 8px; font-size: 12px; text-align: center; white-space: nowrap;">${audioThroughput}</td>

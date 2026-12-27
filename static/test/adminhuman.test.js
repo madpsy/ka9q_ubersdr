@@ -60,6 +60,32 @@ t('rows: no Ban button where a ban would hit everybody or nothing', () => {
     assert.strictEqual(H.describeRow('addresses', { ip: '2001:db8::/64' }).ban.key, '2001:db8::/64');
 });
 
+t('full names: only a program that nobody passed with can be banned, by exactly that name', () => {
+    const p = o => ({ name: 'python-requests', agent: 'python-requests/2.31', visitors: 1, never_opened: 1, gave_up: 0, asked: 1, ...o });
+    const stats = { programs: [p(), p({ agent: 'python-requests/2.32' }), p({ name: '', agent: '' }), p({ name: 'Chrome', agent: 'Mozilla/5.0 x Chrome/1' })] };
+    assert.strictEqual(H.versionsOf(stats, 'python-requests').length, 2);
+    assert.strictEqual(H.versionsOf(stats, '').length, 0);
+    assert.strictEqual(H.versionsOf({}, 'x').length, 0, 'an older verify service');
+    assert.strictEqual(H.describeProgram(p()).ban.key, 'python-requests/2.31');
+    assert.strictEqual(H.describeProgram(p({ never_opened: 0 })).ban, null);
+    assert.strictEqual(H.describeProgram(stats.programs[3]).ban, null);
+    const nasty = 'a.b (+http://x) [y]^$|\\{1}*?';
+    assert.ok(new RegExp(H.exactPattern(nasty)).test(nasty));
+    assert.ok(!new RegExp(H.exactPattern('app/1.0')).test('app/1.01') && !new RegExp(H.exactPattern('app/1.0')).test('app/1x0'));
+    assert.ok(new RegExp(H.exactPattern('é'.repeat(200))).test('é'.repeat(200) + ' and the rest'));
+});
+
+t('what may not be a browser', () => {
+    const chrome = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
+    const safari = 'Mozilla/5.0 (iPhone; CPU iPhone OS 15_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.0 Mobile/15E148 Safari/604.1';
+    for (const [agent, headers] of [[chrome, 'lang fetch ch'], [chrome, 'lang fetch'], [safari, 'lang'], [chrome.replace('140', '72'), 'lang']]) {
+        assert.strictEqual(H.oddBrowser(agent, headers), '', agent + headers);
+    }
+    for (const [agent, headers] of [[chrome, ''], [chrome, 'lang'], ['curl/8.7.1', 'lang fetch ch'], ['', ''], [chrome.replace('Chrome', 'HeadlessChrome'), 'lang fetch ch']]) {
+        assert.notStrictEqual(H.oddBrowser(agent, headers), '', agent + headers);
+    }
+});
+
 t('an address passed, gave up or never opened it', () => {
     assert.strictEqual(H.addressResult({ asked: 3, shown: 1, passed: 1 }), 'Passed');
     assert.strictEqual(H.addressResult({ asked: 3, shown: 1, passed: 0 }), 'Gave up');

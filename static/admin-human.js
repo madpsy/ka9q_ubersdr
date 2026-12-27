@@ -87,6 +87,37 @@
         }
     }
 
+    // The full names behind one app. A program that nobody passed with can be banned
+    // by its exact name, but a browser's is the same for everybody who uses it.
+    function versionsOf(stats, name) {
+        return (stats.programs || []).filter(p => p.agent && p.name === name);
+    }
+
+    function describeProgram(p) {
+        const ban = BROWSERS.includes(p.name) || passedVisitors(p) ? null : { kind: 'agents', key: p.agent, name: p.agent };
+        return { name: p.agent, ban };
+    }
+
+    const escapeRegex = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+    // The verify service keeps the first 400 bytes, so a longer one has no known end.
+    function exactPattern(agent) {
+        return '^' + escapeRegex(agent) + (new TextEncoder().encode(agent).length < 398 ? '$' : '');
+    }
+
+    // Why something that opened the check does not look like a browser, or ''. The
+    // check is always on https, where every current browser sends Sec-Fetch-Site
+    // ("fetch"). Old ones do not, so this is a hint and nothing to act on alone.
+    function oddBrowser(agent, headers) {
+        const has = String(headers || '').split(' ');
+        if (!/^(Mozilla\/5\.0 |Opera\/)/.test(agent)) return 'its name is not that of a browser';
+        if (/Headless/.test(agent)) return 'it runs without a screen';
+        if (!has.includes('lang')) return 'it did not say which language it wants';
+        const version = Number((/ (?:Chrome|Firefox)\/(\d+)/.exec(agent) || [])[1]);
+        if (version >= 100 && !has.includes('fetch')) return 'it did not send what this version of the browser sends';
+        return '';
+    }
+
     function addressResult(a) {
         if (a.passed) return 'Passed';
         return a.shown || a.refused ? 'Gave up' : 'Never opened it';
@@ -107,7 +138,8 @@
     };
 
     if (typeof module !== 'undefined' && module.exports) {
-        module.exports = { esc, describeState, buckets, describeRow, addressResult, passedVisitors, updateConfigCopy, flag };
+        module.exports = { esc, describeState, buckets, describeRow, addressResult, passedVisitors, updateConfigCopy, flag,
+            versionsOf, describeProgram, exactPattern, oddBrowser };
         return;
     }
 
@@ -115,8 +147,9 @@
 
     const $ = id => document.getElementById(id);
     const RANGES = [[1, 'Today'], [7, '7 days'], [30, '30 days'], [90, '90 days'], [365, 'Year']];
-    const KINDS = [['countries', 'Countries'], ['networks', 'Networks'], ['clients', 'Apps'], ['addresses', 'Addresses']];
+    const KINDS = [['countries', 'Countries'], ['networks', 'Networks'], ['clients', 'Apps'], ['browsers', 'Browsers'], ['addresses', 'Addresses']];
     let days = 7, kind = 'countries', stats = null, status = null, chart = null, timer = null, busy = false, asked = 0;
+    const open = new Set(); // apps whose full names are shown
 
     const STYLE = `
         #humanTab .hc-card { padding: 20px; background: #f8f9fa; border: 1px solid #dee2e6; border-left: 6px solid #9c9c9c; border-radius: 8px; margin-bottom: 25px; }
@@ -140,6 +173,12 @@
         #humanTab table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 12px; }
         #humanTab th { text-align: left; color: #666; font-weight: 600; border-bottom: 2px solid #dee2e6; padding: 8px; white-space: nowrap; }
         #humanTab td { border-bottom: 1px solid #eee; padding: 8px; color: #333; }
+        #humanTab .hc-ua { font-size: 12px; color: #666; line-height: 1.4; overflow-wrap: anywhere; min-width: 260px; }
+        #humanTab .hc-ua b { color: #333; }
+        #humanTab .hc-sub td { background: #f8f9fa; }
+        #humanTab .hc-sub td:first-child { padding-left: 26px; }
+        #humanTab .hc-open { font: inherit; color: #333; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
+        #humanTab .hc-odd { display: inline-block; font-size: 12px; color: #6b4a00; background: #fff1cc; border-radius: 4px; padding: 1px 6px; }
         #humanTab .hc-n { text-align: right; font-variant-numeric: tabular-nums; }
         #humanTab details { margin: 6px 0 20px; font-size: 13px; color: #666; }
         #humanTab summary { cursor: pointer; }
@@ -238,6 +277,10 @@
         } else if (d.kind) {
             kind = d.kind;
             renderTable();
+        } else if (d.open !== undefined) {
+            if (!open.delete(d.open)) open.add(d.open);
+            renderTable();
+            [...$('hcTable').querySelectorAll('.hc-open')].find(x => x.dataset.open === d.open)?.focus();
         } else if (d.ban) {
             ban(d.ban, d.key, d.name);
         }
@@ -249,7 +292,7 @@
         else if (what === 'addresses') quickBanIP(key);
         else {
             switchTab('banned');
-            $('newBanUAPattern').value = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            $('newBanUAPattern').value = what === 'agents' ? exactPattern(key) : escapeRegex(key);
             $('newBanUAReason').value = '';
             $('bannedUserAgentsSection').scrollIntoView({ behavior: 'smooth', block: 'start' });
             $('newBanUAPattern').focus();
@@ -322,23 +365,43 @@
     }
 
     function renderTable() {
-        $('hcKinds').innerHTML = pickers(KINDS, kind, 'kind');
+        // A verify service that does not keep full names yet sends no list of browsers.
+        $('hcKinds').innerHTML = pickers(KINDS.filter(([k]) => k !== 'browsers' || stats.browsers), kind, 'kind');
         const rows = stats[kind] || [];
         const banButton = b => b ? `<button type="button" class="btn btn-danger hc-small" data-ban="${b.kind}" data-key="${esc(b.key)}" data-name="${esc(b.name)}">Ban…</button>` : '';
+        const oddMark = b => { const why = oddBrowser(b.agent, b.headers); return why ? ` <span class="hc-odd" title="${esc(why)}">may not be a browser</span>` : ''; };
+        const month = days > 30 ? ' Full names are kept for 30 days, so these are of the last 30 days only.' : '';
+        const figures = g => `<td class="hc-n">${num(g.visitors)}</td><td class="hc-n">${num(passedVisitors(g))}</td><td class="hc-n">${num(g.gave_up)}</td>
+            <td class="hc-n">${num(g.never_opened)}</td><td class="hc-n">${num(g.asked)}</td>`;
         if (!rows.length) {
-            $('hcTable').innerHTML = `<p class="hc-note">${kind === 'addresses' ? 'No addresses in the last 7 days.' : 'Nobody was asked in this time.'}</p>`;
+            $('hcTable').innerHTML = `<p class="hc-note">${{ addresses: 'No addresses in the last 7 days.', browsers: 'Nobody opened the check in this time.' }[kind] || 'Nobody was asked in this time.'}</p>`;
         } else if (kind === 'addresses') {
-            $('hcTable').innerHTML = `<p class="hc-note">The 50 that were asked most, in at most the last 7 days. IPv6 addresses are shown as their /64 network.</p><table>
-                <tr><th>Address</th><th>Country</th><th>Network</th><th>App</th><th class="hc-n">Attempts</th><th>Result</th><th></th></tr>
+            const ids = (list, label, mark) => (list || []).map(b => `<div class="hc-ua"><b>${label}</b> ${esc(b.agent || 'no name given')}${mark ? oddMark(b) : ''}</div>`).join('');
+            $('hcTable').innerHTML = `<p class="hc-note">The 50 that were asked most, in at most the last 7 days. IPv6 addresses are shown as their /64 network.
+                Where an address has several apps or browsers, it is not known which belongs to which.</p><table>
+                <tr><th>Address</th><th>Country</th><th>Network</th><th>App, and the browser that opened the check</th><th class="hc-n">Attempts</th><th>Result</th><th></th></tr>
                 ${rows.map(a => `<tr><td style="font-family: monospace;">${esc(a.ip)}</td><td>${a.country ? flag(a.country) + esc(countryName(a.country)) : 'Unknown'}</td>
-                    <td>${esc(a.network || 'Unknown')}</td><td>${esc(a.client || 'Not given')}</td><td class="hc-n">${num(a.asked)}</td>
-                    <td>${addressResult(a)}</td><td>${banButton(describeRow(kind, a).ban)}</td></tr>`).join('')}</table>`;
+                    <td>${esc(a.network || 'Unknown')}</td><td>${ids(a.programs, 'App:') || esc(a.client || 'Not given')}${ids(a.browsers, 'Check:', true)}</td>
+                    <td class="hc-n">${num(a.asked)}</td><td>${addressResult(a)}</td><td>${banButton(describeRow(kind, a).ban)}</td></tr>`).join('')}</table>`;
+        } else if (kind === 'browsers') {
+            $('hcTable').innerHTML = `<p class="hc-note">What the check was opened in. For an app that hands it over, that is the person's own browser.${month}
+                “May not be a browser” is only a hint: old browsers can look like that too.</p><table>
+                <tr><th>Browser</th><th class="hc-n">Visitors</th><th class="hc-n">Passed</th><th class="hc-n">Did not pass</th><th class="hc-n">Times refused</th></tr>
+                ${rows.map(b => `<tr><td><b>${esc(b.name || 'Not given')}</b>${oddMark(b)}<div class="hc-ua">${esc(b.agent)}</div></td><td class="hc-n">${num(b.visitors)}</td>
+                    <td class="hc-n">${num(b.passed_visitors)}</td><td class="hc-n">${num(b.visitors - b.passed_visitors)}</td><td class="hc-n">${num(b.refused)}</td></tr>`).join('')}</table>`;
         } else {
-            $('hcTable').innerHTML = `<table><tr><th>${{ countries: 'Country', networks: 'Network', clients: 'App' }[kind]}</th><th class="hc-n">Visitors asked</th>
+            const versions = g => kind === 'clients' ? versionsOf(stats, g.key) : [];
+            $('hcTable').innerHTML = `${kind === 'clients' && stats.programs?.length ? `<p class="hc-note">Select an app to see the full names it gave.${month}</p>` : ''}
+                <table><tr><th>${{ countries: 'Country', networks: 'Network', clients: 'App' }[kind]}</th><th class="hc-n">Visitors asked</th>
                 <th class="hc-n">Passed</th><th class="hc-n">Gave up</th><th class="hc-n">Never opened it</th><th class="hc-n">Attempts</th><th></th></tr>
-                ${rows.map(g => { const d = describeRow(kind, g); return `<tr><td>${esc(d.name)}</td><td class="hc-n">${num(g.visitors)}</td>
-                    <td class="hc-n">${num(passedVisitors(g))}</td><td class="hc-n">${num(g.gave_up)}</td><td class="hc-n">${num(g.never_opened)}</td>
-                    <td class="hc-n">${num(g.asked)}</td><td>${banButton(d.ban)}</td></tr>`; }).join('')}</table>`;
+                ${rows.map(g => {
+                    const d = describeRow(kind, g), full = versions(g), shown = open.has(g.key);
+                    const name = full.length ? `<button type="button" class="hc-open" data-open="${esc(g.key)}" aria-expanded="${shown}">${shown ? '▾' : '▸'} ${esc(d.name)}</button>` : esc(d.name);
+                    return `<tr><td>${name}</td>${figures(g)}<td>${banButton(d.ban)}</td></tr>` + (shown ? full.map(p => {
+                        const x = describeProgram(p);
+                        return `<tr class="hc-sub"><td class="hc-ua">${esc(x.name)}</td>${figures(p)}<td>${banButton(x.ban)}</td></tr>`;
+                    }).join('') : '');
+                }).join('')}</table>`;
         }
     }
 

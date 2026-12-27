@@ -157,18 +157,19 @@ type HumanCheck struct {
 
 	probing sync.Mutex // held while asking the service because of a visitor
 
-	mu           sync.Mutex
-	keys         map[string]ed25519.PublicKey
-	keysAt       time.Time            // when they were last asked for
-	approved     map[string]time.Time // challenges answered in another browser, for the app to collect
-	lastOK       time.Time            // last good answer from the verify service
-	failing      time.Time            // since when it has not answered; zero while it does. Everybody is let in meanwhile
-	suspended    bool                 // the service asks receivers to let people in
-	unregistered bool                 // the service does not know this receiver, and would refuse its visitors
-	reported     time.Time            // when that was last tried
-	counts       humanCounts
-	unsent       []*humanPart
-	sending      *humanBatch // the last report, if it has not got through
+	mu                 sync.Mutex
+	keys               map[string]ed25519.PublicKey
+	keysAt             time.Time            // when they were last asked for
+	approved           map[string]time.Time // challenges answered in another browser, for the app to collect
+	lastOK             time.Time            // last good answer from the verify service
+	failing            time.Time            // since when it has not answered; zero while it does. Everybody is let in meanwhile
+	suspended          bool                 // the service asks receivers to let people in
+	unregistered       bool                 // the service does not know this receiver, and would refuse its visitors
+	loggedUnregistered bool                 // what the log last said about that
+	reported           time.Time            // when that was last tried
+	counts             humanCounts
+	unsent             []*humanPart
+	sending            *humanBatch // the last report, if it has not got through
 }
 
 var humanB64 = base64.RawURLEncoding
@@ -222,7 +223,7 @@ func (hc *HumanCheck) Configure(cfg HumanCheckConfig) {
 			hc.keys, _ = parseHumanKeys(humanVerifyKeys) // which NewHumanCheck has tried
 		}
 		hc.lastOK, hc.failing, hc.reported = time.Time{}, time.Time{}, time.Time{}
-		hc.suspended, hc.unregistered = false, false
+		hc.suspended, hc.unregistered, hc.loggedUnregistered = false, false, false
 	}
 	hc.mu.Unlock()
 	switch {
@@ -450,6 +451,7 @@ func (hc *HumanCheck) Run(ctx context.Context) {
 // look us up. So an unregistered one reports at once and every minute: a new one
 // becomes known when its start-up report has reached the collector.
 func (hc *HumanCheck) tick(ctx context.Context) {
+	defer hc.logUnregistered()
 	hc.probe(ctx)
 	hc.mu.Lock()
 	unregistered := hc.unregistered
@@ -465,11 +467,27 @@ func (hc *HumanCheck) tick(ctx context.Context) {
 	err := hc.report(ctx)
 	var status humanStatusError
 	refused := errors.As(err, &status) && status.code == http.StatusForbidden
-	if err != nil && !(refused && unregistered) { // which probe has logged
+	if err != nil && !(refused && unregistered) { // which logUnregistered says
 		log.Printf("Human check: could not report statistics: %v", err)
 	}
 	if refused != unregistered { // at once, as visitors are sent there or not because of it
 		hc.probe(ctx)
+	}
+}
+
+// logUnregistered is for the end of a tick: a receiver that is new to the service
+// is only known to it after the report, a moment after the first probe said no.
+func (hc *HumanCheck) logUnregistered() {
+	hc.mu.Lock()
+	defer hc.mu.Unlock()
+	if hc.unregistered == hc.loggedUnregistered || !hc.failing.IsZero() {
+		return
+	}
+	hc.loggedUnregistered = hc.unregistered
+	if hc.unregistered {
+		log.Printf("Human check: this receiver is not registered with UberSDR's instance collector yet, letting everybody in")
+	} else {
+		log.Printf("Human check: this receiver is registered, the check is on")
 	}
 }
 
@@ -740,13 +758,6 @@ func (hc *HumanCheck) probe(ctx context.Context) {
 	}
 	// It would refuse our visitors if it does not know us, so they are let in.
 	unregistered := uuid == "" || health.Known != nil && !*health.Known
-	if unregistered != hc.unregistered {
-		if unregistered {
-			log.Printf("Human check: this receiver is not registered with UberSDR's instance collector yet, letting everybody in")
-		} else {
-			log.Printf("Human check: this receiver is registered, the check is on")
-		}
-	}
 	hc.failing, hc.lastOK, hc.suspended, hc.unregistered = time.Time{}, now, health.Suspend, unregistered
 }
 

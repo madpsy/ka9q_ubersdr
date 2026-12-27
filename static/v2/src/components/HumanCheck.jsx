@@ -3,7 +3,9 @@
 // people see it for a few seconds; some have to tick its box.
 
 import React, { useEffect, useRef, useState } from '../react.js';
-import { FRAME_LOAD_MS, frameUrl, readFrameMessage, redeemStatement } from '../lib/humanCheck.js';
+import {
+    errorMessage, errorRetries, FRAME_LOAD_MS, frameUrl, MAX_ERRORS, readFrameMessage, redeemStatement,
+} from '../lib/humanCheck.js';
 
 const POLL_MS = 2000;
 
@@ -30,8 +32,9 @@ export default function HumanCheck({ challenge, onPassed, onFailed }) {
             fn(arg);
         };
         const fail = (message) => finish((m) => calls.current.onFailed(m), message);
-        const timer = setTimeout(() => fail('The check did not load. An ad blocker or VPN can cause this.'), FRAME_LOAD_MS);
+        const timer = setTimeout(() => fail('The check did not load. Please turn off any ad blocker, and turn off your VPN or try another location.'), FRAME_LOAD_MS);
         let handing = false;
+        let errors = 0;
         const onMessage = async (e) => {
             const m = readFrameMessage(e, frameRef.current && frameRef.current.contentWindow, challenge);
             if (!m || over) return;
@@ -39,7 +42,8 @@ export default function HumanCheck({ challenge, onPassed, onFailed }) {
                 clearTimeout(timer);
                 setReady(true);
             } else if (m.event === 'error') {
-                fail('The check did not work. An ad blocker or VPN can cause this.');
+                errors++;
+                if (!errorRetries(m.code) || errors >= MAX_ERRORS) fail(errorMessage(m.code));
             } else if (m.event === 'done' && !handing) {
                 handing = true;
                 const r = await redeemStatement(challenge, m.statement);

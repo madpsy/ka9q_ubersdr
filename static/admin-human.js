@@ -154,7 +154,8 @@
         root.innerHTML = `
             <h2 style="color: #333; margin-bottom: 10px; padding-bottom: 10px; border-bottom: 2px solid #667eea;">🧑 Human Check</h2>
             <p class="hc-note" style="margin-bottom: 18px;">Lets only people listen, and keeps out scripts and automated clients. Most people see it for a few
-                seconds, some have to tick a box. Anybody with the bypass password or a bypassed IP address is not asked.</p>
+                seconds, some have to tick a box. Anybody with the bypass password or a bypassed IP address is not asked.
+                Cloudflare turns away some VPN addresses: those listeners have to turn the VPN off, try another location, or use the bypass password.</p>
             <div id="hcState" class="hc-card" aria-live="polite">Loading…</div>
             <div class="hc-head"><h3 style="color: #333; margin: 0;">Statistics</h3>
                 <div id="hcRanges" style="display: flex; flex: 0 1 auto; flex-wrap: wrap; gap: 6px;"></div></div>

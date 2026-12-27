@@ -455,6 +455,8 @@ server:
   # If the verify service cannot be reached, everybody is let in until it is back.
   # Changes apply at once, with no restart. Who is listening already is asked the
   # next time they connect.
+  # Cloudflare turns away some VPN addresses. Those listeners have to turn the VPN
+  # off, try another location, or use the bypass password.
   # See the Human Check tab of the admin page for whether it works, and statistics.
   human_check:
     # Turn the check on

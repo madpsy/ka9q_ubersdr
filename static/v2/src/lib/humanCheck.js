@@ -52,7 +52,33 @@ export function readFrameMessage(event, frameWindow, ch) {
     const m = event && event.data;
     if (!frameWindow || event.source !== frameWindow || event.origin !== ch.origin) return null;
     if (!m || typeof m !== 'object' || m.type !== 'ubersdr-human' || m.challenge !== ch.challenge) return null;
-    return { event: m.event, statement: m.statement };
+    return { event: m.event, statement: m.statement, code: String(m.code || '').slice(0, 40) };
+}
+
+// How often Cloudflare's box may fail before this gives up. It tries again by
+// itself after 8 seconds, and may do better or ask for a click then: a first
+// failure is common on the shared addresses of a VPN.
+export const MAX_ERRORS = 3;
+
+/**
+ * Whether the box will try again after this error. The codes are Cloudflare's
+ * (turnstile/troubleshooting/client-side-errors/error-codes), but for the ones
+ * with a word in them, which are the frame's own and final.
+ */
+export function errorRetries(code) {
+    return /^(1106[02]0|200500|[36]00\d*)$/.test(code);
+}
+
+/** What to say about an error, with its code, so that a report of it is of use. */
+export function errorMessage(code) {
+    let text = 'The check did not work. Please turn off any ad blocker, and turn off your VPN or try another location.';
+    // Cloudflare answers 403 to its own script from some VPN addresses, which
+    // cannot be told apart from an ad blocker here.
+    if (code === 'script-blocked' || code === '200500') text = 'The check could not load. Please turn off any ad blocker, and turn off your VPN or try another location.';
+    else if (/^[36]00\d*$/.test(code)) text = 'Cloudflare could not tell that you are a person. Please turn off your VPN or try another location.';
+    else if (code === '200100') text = 'The check did not work. Is the clock of this device right?';
+    else if (code === 'attest-429') text = 'Too many tries. Please wait a minute.';
+    return code ? `${text} (${code})` : text;
 }
 
 /**

@@ -135,6 +135,27 @@ function mount(Component, calls = {}) {
         assert.strictEqual(m.got.failed.length, 1);
         m.cleanups.forEach((f) => f()); reset();
 
+        // Cloudflare's box tries again by itself after some errors, so those
+        // only count when they keep coming, or when it gets there after all.
+        m = mount(HumanCheck);
+        m.say({ event: 'error', code: '600010' });
+        m.say({ event: 'error', code: '600010' });
+        assert.strictEqual(m.got.failed.length, 0);
+        m.say({ event: 'error', code: '600010' });
+        assert.match(m.got.failed[0], /VPN.*\(600010\)/);
+        m.cleanups.forEach((f) => f()); reset();
+        m = mount(HumanCheck);
+        answer = () => [200, { pass: 'p', expires_in: 1 }];
+        m.say({ event: 'error', code: '300030' });
+        m.say({ event: 'done', statement: {} });
+        await settle();
+        assert.deepStrictEqual([m.got.passed.length, m.got.failed.length], [1, 0]);
+        m.cleanups.forEach((f) => f()); reset();
+        assert.match(human.errorMessage('script-blocked'), /ad blocker.*VPN.*\(script-blocked\)/);
+        for (const code of ['110200', 'script-blocked', 'attest-403', 'attest-network', 'unsupported', '']) {
+            assert.ok(!human.errorRetries(code), code);
+        }
+
         for (const [status, words] of [[410, /too long/], [403, /did not accept/]]) {
             m = mount(HumanCheck);
             answer = () => [status, {}];

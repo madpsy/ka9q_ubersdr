@@ -82,7 +82,7 @@ small { color: #9aa7b4; }
         const frame = document.createElement('iframe');
         frame.title = 'Human check';
         frame.src = embed + '&theme=dark';
-        let ready = false;
+        let ready = false, errors = 0;
         addEventListener('message', (e) => {
             const m = e.data;
             if (e.source !== frame.contentWindow || e.origin !== origin) return;
@@ -91,9 +91,14 @@ small { color: #9aa7b4; }
             else if (m.event === 'interactive') say('Please tick the box');
             else if (m.event === 'interactive-done') say('Checking…');
             else if (m.event === 'done') done(m.statement);
-            else if (m.event === 'error') failed('The check did not work. An ad blocker or VPN can cause this.');
+            else if (m.event === 'error') {
+                // Cloudflare's box tries again by itself after these; see humanCheck.js in v2.
+                const code = String(m.code || '').slice(0, 40);
+                if (/^(1106[02]0|200500|[36]00\d*)$/.test(code) && ++errors < 3) return;
+                failed(`The check did not work. Please turn off any ad blocker, and turn off your VPN or try another location. (${code})`);
+            }
         });
-        setTimeout(() => { if (!ready) failed('The check did not load. An ad blocker or VPN can cause this.'); }, 10000);
+        setTimeout(() => { if (!ready) failed('The check did not load. Please turn off any ad blocker, and turn off your VPN or try another location.'); }, 10000);
         $('frame').append(frame);
     }
 

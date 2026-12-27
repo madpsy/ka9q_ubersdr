@@ -455,8 +455,8 @@
             const csTitleAttr = swTitle ? ` title="${_esc(swTitle)}"` : '';
 
             // Encode callsign for use in onclick attribute
-            const csEsc = _esc(row.callsign).replace(/'/g, '&#39;');
-            return `<tr style="${rowBg}" onclick="pskRankRowClicked('${csEsc}')" title="Click to select/deselect for comparison">
+            const csEsc = _esc(JSON.stringify(String(row.callsign ?? '')));
+            return `<tr style="${rowBg}" onclick="pskRankRowClicked(${csEsc})" title="Click to select/deselect for comparison">
                 <td style="${rankStyle}">${row.rank}</td>
                 <td style="padding:5px 8px;font-weight:600;white-space:nowrap;"${csTitleAttr}>${_esc(row.callsign)}${csSuffix}${csExtra}${isSelected ? ' 🔵' : ''}</td>
                 <td style="padding:5px 8px;text-align:right;font-weight:600;color:#1b5e20;">${row.totalDay.toLocaleString()}</td>

@@ -29,32 +29,18 @@ const tAsync = async (name, fn) => {
     catch (e) { console.log('FAIL  ' + name + '\n      ' + e.message); process.exitCode = 1; }
 };
 
-/** Slice one brace-balanced declaration, starting at `opener`, out of `src`. */
+/** Cut one declaration, starting at `opener`, out of `src`: it ends at the closing
+ *  brace that is indented as it is. (Counting braces goes wrong at the first
+ *  template inside a template.) */
 function sliceBlock(src, opener, what) {
     const start = src.indexOf(opener);
     assert.ok(start >= 0, `${what}: "${opener}" not found`);
-    const from = src.indexOf('{', start);
-    assert.ok(from > 0, `${what}: no opening brace`);
-    let depth = 0;
-    let str = null;
-    for (let i = from; i < src.length; i++) {
-        const c = src[i];
-        if (str) {
-            if (c === '\\') { i++; continue; }
-            if (c === str) str = null;
-            continue;
-        }
-        // Comments are skipped whole: an apostrophe in one is not a string.
-        if (c === '/' && src[i + 1] === '/') { i = src.indexOf('\n', i); continue; }
-        if (c === '/' && src[i + 1] === '*') { i = src.indexOf('*/', i) + 1; continue; }
-        if (c === '"' || c === "'" || c === '`') { str = c; continue; }
-        if (c === '{') depth++;
-        else if (c === '}') {
-            depth--;
-            if (depth === 0) return src.slice(start, i + 1);
-        }
-    }
-    throw new Error(`${what}: unbalanced braces`);
+    const indent = src.slice(src.lastIndexOf('\n', start) + 1, start);
+    assert.ok(/^ *$/.test(indent), `${what}: does not start its line`);
+    const close = `\n${indent}}`;
+    const end = src.indexOf(close, start);
+    assert.ok(end > 0, `${what}: no closing brace`);
+    return src.slice(start, end + close.length);
 }
 
 /** The inline <script> out of an HTML page. */

@@ -452,7 +452,7 @@
                 ? ` title="${_esc(tooltipParts.join('\n'))}"`
                 : '';
             // Encode reporter callsign for use in onclick attribute
-            const repEsc = _esc(row.reporter).replace(/'/g, '&#39;');
+            const repEsc = _esc(JSON.stringify(String(row.reporter ?? '')));
             // Flag emoji from ISO 3166-1 alpha-2 country code using regional indicator symbols.
             // The 'Twemoji Flags' font is already in the admin.html body font stack.
             // Falls back gracefully to nothing when CTY lookup failed or globalCTY is nil.
@@ -462,7 +462,7 @@
             const flagSpan = flagEmoji
                 ? `<span title="${_esc(row.country)}${row.continent ? ' · ' + _esc(row.continent) : ''}" style="margin-right:4px;line-height:1;">${flagEmoji}</span>`
                 : '';
-            return `<tr style="${rowBg}" onclick="wsprRankRowClicked('${repEsc}')" title="Click to select/deselect for comparison">
+            return `<tr style="${rowBg}" onclick="wsprRankRowClicked(${repEsc})" title="Click to select/deselect for comparison">
                 <td style="${rankStyle}">${row.rank}</td>
                 <td style="padding:5px 8px;font-weight:600;white-space:nowrap;"${verTitle}>
                     ${flagSpan}${_esc(row.reporter)}${uberBadge}${reporterExtra}${isSelected ? ' 🔵' : ''}
@@ -666,7 +666,7 @@
             `<tr><td style="padding:1px 8px 1px 0;color:#666;white-space:nowrap;">${label}</td>
                  <td style="padding:1px 0;text-align:right;font-weight:600;">${value}</td></tr>`;
 
-        const repEsc = _esc(row.reporter).replace(/'/g, '&#39;');
+        const repEsc = _esc(JSON.stringify(String(row.reporter ?? '')));
         return `<div style="font-size:12px;min-width:210px;">
             <div style="font-size:14px;font-weight:700;color:#283593;margin-bottom:2px;">
                 ${_flagEmoji(row.country_code)} ${_esc(row.reporter)}
@@ -687,7 +687,7 @@
             </table>
             ${bandCells ? `<div style="margin-bottom:6px;line-height:1.7;">${bandCells}</div>` : ''}
             ${row.versions && row.versions.length ? `<div style="color:#666;margin-bottom:6px;">💻 ${_esc(row.versions.join(' / '))}</div>` : ''}
-            <button onclick="wsprRankRowClicked('${repEsc}')"
+            <button onclick="wsprRankRowClicked(${repEsc})"
                 style="padding:3px 8px;border:1px solid #9fa8da;border-radius:4px;font-size:11px;cursor:pointer;background:#e8eaf6;color:#283593;">
                 ${isSelected ? '✕ Remove from comparison' : '🔵 Add to comparison'}</button>
         </div>`;

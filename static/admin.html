@@ -8831,7 +8831,7 @@ frame.contentWindow.postMessage({ command: 'getState', params: {} }, SDR_ORIGIN)
                     0x1F1E6 - 65 + code.toUpperCase().charCodeAt(0),
                     0x1F1E6 - 65 + code.toUpperCase().charCodeAt(1)
                 );
-                return `<span style="display:inline-flex;align-items:center;gap:4px;padding:3px 10px;background:#e8eaf6;border:1px solid #9fa8da;border-radius:12px;font-size:12px;color:#3949ab;white-space:nowrap;line-height:1.4;">${flag}\u202F${name}</span>`;
+                return `<span style="display:inline-flex;align-items:center;gap:4px;padding:3px 10px;background:#e8eaf6;border:1px solid #9fa8da;border-radius:12px;font-size:12px;color:#3949ab;white-space:nowrap;line-height:1.4;">${flag}\u202F${escapeHtml(name)}</span>`;
             }).join('');
 
             wrap.style.display = '';
@@ -8858,7 +8858,7 @@ frame.contentWindow.postMessage({ command: 'getState', params: {} }, SDR_ORIGIN)
             const badge = `<span style="display:inline-block;background:${bg};color:#fff;padding:1px 6px;border-radius:3px;font-size:10px;font-weight:bold;white-space:nowrap;">${label}</span>`;
             if (!userAgent || userAgent === 'N/A') return badge;
             const display = userAgent.length > 50 ? userAgent.substring(0, 50) + '…' : userAgent;
-            return `${badge}<br><span style="color:#555;font-size:10px;">${display}</span>`;
+            return `${badge}<br><span style="color:#555;font-size:10px;">${escapeHtml(display)}</span>`;
         }
         // ─────────────────────────────────────────────────────────────────────────
 
@@ -9005,7 +9005,7 @@ frame.contentWindow.postMessage({ command: 'getState', params: {} }, SDR_ORIGIN)
 
                 const countryCode = audioSession?.country_code || spectrumSession?.country_code || '';
                 const _sessFlag = countryCode ? String.fromCodePoint(...[...countryCode.toUpperCase()].map(c => 0x1F1E6 - 65 + c.charCodeAt(0))) + '\u202F' : '';
-                let ipDisplay = `<a href="#" onclick="showGeoIPModal('${clientIP}'); return false;" style="color: #667eea; text-decoration: none; font-weight: bold; cursor: pointer;" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'">${_sessFlag}${clientIP}</a>`;
+                let ipDisplay = `<a href="#" onclick="showGeoIPModal(${jsArg(clientIP)}); return false;" style="color: #667eea; text-decoration: none; font-weight: bold; cursor: pointer;" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'">${_sessFlag}${escapeHtml(clientIP)}</a>`;
                 if (sessions.isBypassed) {
                     const authMethod = audioSession?.auth_method || spectrumSession?.auth_method || '';
                     if (authMethod === 'password') {
@@ -9017,25 +9017,25 @@ frame.contentWindow.postMessage({ command: 'getState', params: {} }, SDR_ORIGIN)
                 if (sourceIP !== clientIP && sourceIP !== 'N/A') {
                     const sourceName = audioSession?.source_name || spectrumSession?.source_name || '';
                     const viaLabel   = sourceName ? sourceName : sourceIP;
-                    const viaTitle   = sourceName ? ` title="${sourceIP}"` : '';
-                    ipDisplay += ` <span style="color: #666; font-size: 11px;"${viaTitle}>(via ${viaLabel})</span>`;
+                    const viaTitle   = sourceName ? ` title="${escapeHtml(sourceIP)}"` : '';
+                    ipDisplay += ` <span style="color: #666; font-size: 11px;"${viaTitle}>(via ${escapeHtml(viaLabel)})</span>`;
                 }
                 const reverseDNS = audioSession?.reverse_dns || spectrumSession?.reverse_dns || '';
                 if (reverseDNS) {
-                    ipDisplay += `<br><span style="color: #888; font-size: 10px;" title="${reverseDNS}">🔍 ${rdnsShort(reverseDNS)}</span>`;
+                    ipDisplay += `<br><span style="color: #888; font-size: 10px;" title="${escapeHtml(reverseDNS)}">🔍 ${escapeHtml(rdnsShort(reverseDNS))}</span>`;
                 }
                 const city    = audioSession?.city    || spectrumSession?.city    || '';
                 const region  = audioSession?.region  || spectrumSession?.region  || '';
                 const country = audioSession?.country || spectrumSession?.country || '';
                 if (city || region || country) {
-                    ipDisplay += `<br><span style="color: #888; font-size: 10px;">${[city, region, country].filter(Boolean).join(', ')}</span>`;
+                    ipDisplay += `<br><span style="color: #888; font-size: 10px;">${escapeHtml([city, region, country].filter(Boolean).join(', '))}</span>`;
                 }
 
                 let details = '';
-                if (audioSession)    details += `<strong>A:</strong> ${(audioSession.frequency / 1e6).toFixed(3)} MHz, ${audioSession.mode.toUpperCase()}<br>`;
+                if (audioSession)    details += `<strong>A:</strong> ${(audioSession.frequency / 1e6).toFixed(3)} MHz, ${escapeHtml(audioSession.mode.toUpperCase())}<br>`;
                 for (const sec of sessions.audio.slice(1)) {
                     if (!sec.is_secondary) continue;
-                    details += `<span style="color:#666;" title="Additional VFO ${sec.vfo} (SSRC ${sec.ssrc}, ${sec.audio_kbps || 0} kbps)"><strong>V${sec.vfo}:</strong> ${(sec.frequency / 1e6).toFixed(3)} MHz, ${sec.mode.toUpperCase()}</span><br>`;
+                    details += `<span style="color:#666;" title="Additional VFO ${sec.vfo} (SSRC ${sec.ssrc}, ${sec.audio_kbps || 0} kbps)"><strong>V${sec.vfo}:</strong> ${(sec.frequency / 1e6).toFixed(3)} MHz, ${escapeHtml(sec.mode.toUpperCase())}</span><br>`;
                 }
                 if (spectrumSession) details += `<strong>S:</strong> ${(spectrumSession.frequency / 1e6).toFixed(3)} MHz<br>`;
 
@@ -9046,8 +9046,8 @@ frame.contentWindow.postMessage({ command: 'getState', params: {} }, SDR_ORIGIN)
                 } else if (spectrumSession) {
                     actionButtons += `<button class="btn" style="padding: 6px 12px; font-size: 12px; margin-right: 5px; background-color: #ccc; color: #666; cursor: not-allowed;" disabled title="Status only available for audio channels">Status</button>`;
                 }
-                if (userSessionID !== 'N/A') actionButtons += `<button class="btn" style="padding: 6px 12px; font-size: 12px; margin-right: 5px;" onclick="kickUser('${userSessionID}')">Kick</button>`;
-                if (clientIP !== 'N/A')      actionButtons += `<button class="btn btn-danger" style="padding: 6px 12px; font-size: 12px;" onclick="banUser('${clientIP}')">Ban IP</button>`;
+                if (userSessionID !== 'N/A') actionButtons += `<button class="btn" style="padding: 6px 12px; font-size: 12px; margin-right: 5px;" onclick="kickUser(${jsArg(userSessionID)})">Kick</button>`;
+                if (clientIP !== 'N/A')      actionButtons += `<button class="btn btn-danger" style="padding: 6px 12px; font-size: 12px;" onclick="banUser(${jsArg(clientIP)})">Ban IP</button>`;
 
                 const audioKbpsVal = sessions.audio.length > 0 ? (sessions.audio[0].audio_kbps || 0) : null;
                 const httpAudioActive = sessions.audio.length > 0 && sessions.audio[0].http_audio_active === true;
@@ -9076,8 +9076,8 @@ frame.contentWindow.postMessage({ command: 'getState', params: {} }, SDR_ORIGIN)
                 if (sessions.isBypassed) row.style.background = '#e8f5e9';
                 row.innerHTML = `
                     <td style="padding: 12px 8px; font-family: -apple-system, BlinkMacSystemFont, monospace, 'Twemoji Flags'; font-size: 12px; max-width: 140px; word-wrap: break-word; line-height: 1.4;">${ipDisplay}</td>
-                    <td style="padding: 12px 8px; font-size: 11px; max-width: 200px; word-break: break-all;" title="${userAgent}">${renderClientTypeCell(clientType, userAgent)}</td>
-                    <td style="padding: 12px 8px; font-size: 12px;">${chatUsername === '—' ? '<em style="color: #999;">—</em>' : `<strong title="${chatUsername}" style="color: #667eea; display: block; max-width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${chatUsername}</strong>`}</td>
+                    <td style="padding: 12px 8px; font-size: 11px; max-width: 200px; word-break: break-all;" title="${escapeHtml(userAgent)}">${renderClientTypeCell(clientType, userAgent)}</td>
+                    <td style="padding: 12px 8px; font-size: 12px;">${chatUsername === '—' ? '<em style="color: #999;">—</em>' : `<strong title="${escapeHtml(chatUsername)}" style="color: #667eea; display: block; max-width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtml(chatUsername)}</strong>`}</td>
                     <td style="padding: 12px 8px; font-size: 12px; white-space: nowrap;">${firstSeenDisplay}</td>
                     <td style="padding: 12px 8px; font-size: 12px; text-align: center; white-space: nowrap;">${dailyTimeDisplay}</td>
                     <td style="padding: 12px 8px; font-size: 12px; text-align: center; white-space: nowrap;">${audioThroughput}</td>
@@ -9616,16 +9616,16 @@ frame.contentWindow.postMessage({ command: 'getState', params: {} }, SDR_ORIGIN)
 
                 // Format country display
                 const _banFlag = ban.country_code ? String.fromCodePoint(...[...ban.country_code.toUpperCase()].map(c => 0x1F1E6 - 65 + c.charCodeAt(0))) + '\u202F' : '';
-                const countryDisplay = ban.country ? `${_banFlag}${ban.country}${ban.country_code ? ' (' + ban.country_code + ')' : ''}` : '-';
+                const countryDisplay = ban.country ? `${_banFlag}${escapeHtml(ban.country)}${ban.country_code ? ' (' + ban.country_code + ')' : ''}` : '-';
 
                 row.innerHTML = `
-                    <td style="padding: 12px; font-family: monospace;">${ban.ip}</td>
+                    <td style="padding: 12px; font-family: monospace;">${escapeHtml(ban.ip)}</td>
                     <td style="padding: 12px; font-size: 12px; line-height: 1.4;">${countryDisplay}</td>
-                    <td style="padding: 12px;">${ban.reason || 'No reason provided'}</td>
+                    <td style="padding: 12px;">${escapeHtml(ban.reason || 'No reason provided')}</td>
                     <td style="padding: 12px;">${bannedDate}</td>
-                    <td style="padding: 12px;">${ban.banned_by || 'Unknown'}</td>
+                    <td style="padding: 12px;">${escapeHtml(ban.banned_by || 'Unknown')}</td>
                     <td style="padding: 12px; text-align: center;">
-                        <button class="btn" style="padding: 6px 12px; font-size: 12px;" onclick="unbanIP('${ban.ip}')">Unban</button>
+                        <button class="btn" style="padding: 6px 12px; font-size: 12px;" onclick="unbanIP(${jsArg(ban.ip)})">Unban</button>
                     </td>
                 `;
                 tbody.appendChild(row);
@@ -9999,7 +9999,7 @@ frame.contentWindow.postMessage({ command: 'getState', params: {} }, SDR_ORIGIN)
                         ${_bannedFlag}\u202F<strong>${country.name}</strong>
                         <span style="color: #666; font-size: 12px; margin-left: 8px;">(${country.alpha2})</span>
                     </td>
-                    <td style="padding: 10px; color: #666; font-size: 13px;">${reason}</td>
+                    <td style="padding: 10px; color: #666; font-size: 13px;">${escapeHtml(reason)}</td>
                     <td style="padding: 10px; text-align: center;">
                         <button class="btn" style="padding: 6px 12px; font-size: 12px; background: #28a745;"
                                 onclick="unbanCountry('${country.alpha2}', '${country.name.replace(/'/g, "\\'")}')">
@@ -10157,12 +10157,12 @@ frame.contentWindow.postMessage({ command: 'getState', params: {} }, SDR_ORIGIN)
                 const bannedDate = new Date(ban.banned_at).toLocaleString();
                 row.innerHTML = `
                     <td style="padding: 12px; font-family: monospace; font-weight: bold;">AS${ban.asn}</td>
-                    <td style="padding: 12px;">${ban.org_name || '-'}</td>
-                    <td style="padding: 12px;">${ban.reason || 'No reason provided'}</td>
+                    <td style="padding: 12px;">${escapeHtml(ban.org_name || '-')}</td>
+                    <td style="padding: 12px;">${escapeHtml(ban.reason || 'No reason provided')}</td>
                     <td style="padding: 12px; font-size: 13px;">${bannedDate}</td>
-                    <td style="padding: 12px;">${ban.banned_by || 'Unknown'}</td>
+                    <td style="padding: 12px;">${escapeHtml(ban.banned_by || 'Unknown')}</td>
                     <td style="padding: 12px; text-align: center;">
-                        <button class="btn" style="padding: 6px 12px; font-size: 12px;" onclick="unbanASN(${ban.asn}, '${(ban.org_name || '').replace(/'/g, "\\'")}')">Unban</button>
+                        <button class="btn" style="padding: 6px 12px; font-size: 12px;" onclick="unbanASN(${ban.asn}, ${jsArg(ban.org_name)})">Unban</button>
                     </td>
                 `;
                 tbody.appendChild(row);
@@ -10817,30 +10817,29 @@ frame.contentWindow.postMessage({ command: 'getState', params: {} }, SDR_ORIGIN)
 
                 // Build info display
                 let infoHtml = '';
-                infoHtml += `<strong>IP:</strong> ${data.ip || ip}`;
+                infoHtml += `<strong>IP:</strong> ${escapeHtml(data.ip || ip)}`;
                 if (data.hostname) {
-                    infoHtml += `&nbsp;&nbsp;<strong>Hostname:</strong> <span style="font-family:monospace;">${data.hostname}</span>`;
+                    infoHtml += `&nbsp;&nbsp;<strong>Hostname:</strong> <span style="font-family:monospace;">${escapeHtml(data.hostname)}</span>`;
                 }
                 if (data.country) {
                     const flag = data.country_code ? String.fromCodePoint(...[...data.country_code.toUpperCase()].map(c => 0x1F1E6 - 65 + c.charCodeAt(0))) : '';
-                    infoHtml += `<br><strong>Country:</strong> <span style="line-height:1.4;">${flag} ${data.country}${data.country_code ? ' (' + data.country_code + ')' : ''}</span>`;
+                    infoHtml += `<br><strong>Country:</strong> <span style="line-height:1.4;">${flag} ${escapeHtml(data.country)}${data.country_code ? ' (' + data.country_code + ')' : ''}</span>`;
                 }
                 if (data.isp || data.asn) {
                     infoHtml += `<br><strong>ISP / ASN:</strong> `;
-                    if (data.isp) infoHtml += `${data.isp}`;
+                    if (data.isp) infoHtml += escapeHtml(data.isp);
                     if (data.asn) infoHtml += `${data.isp ? ' &mdash; ' : ''}AS${data.asn}`;
                 }
                 infoDiv.innerHTML = infoHtml;
 
                 // Build action buttons
                 let buttonsHtml = '';
-                buttonsHtml += `<button class="btn btn-danger" onclick="quickBanIP('${data.ip || ip}')" style="font-size:13px; padding:5px 12px;">✖ Ban IP</button>`;
+                buttonsHtml += `<button class="btn btn-danger" onclick="quickBanIP(${jsArg(data.ip || ip)})" style="font-size:13px; padding:5px 12px;">✖ Ban IP</button>`;
                 if (data.country_code) {
-                    buttonsHtml += `<button class="btn btn-danger" onclick="quickBanCountry('${data.country_code}', '${(data.country || '').replace(/'/g, "\\'")}')" style="font-size:13px; padding:5px 12px;">🌍 Ban Country</button>`;
+                    buttonsHtml += `<button class="btn btn-danger" onclick="quickBanCountry('${data.country_code}', ${jsArg(data.country)})" style="font-size:13px; padding:5px 12px;">🌍 Ban Country</button>`;
                 }
                 if (data.asn) {
-                    const safeOrg = (data.isp || '').replace(/'/g, "\\'");
-                    buttonsHtml += `<button class="btn btn-danger" onclick="banASNFromModal(${data.asn}, '${safeOrg}')" style="font-size:13px; padding:5px 12px;">🏢 Ban ASN</button>`;
+                    buttonsHtml += `<button class="btn btn-danger" onclick="banASNFromModal(${data.asn}, ${jsArg(data.isp)})" style="font-size:13px; padding:5px 12px;">🏢 Ban ASN</button>`;
                 }
                 actionsDiv.innerHTML = buttonsHtml;
 
@@ -11248,7 +11247,7 @@ frame.contentWindow.postMessage({ command: 'getState', params: {} }, SDR_ORIGIN)
                 inner.innerHTML = cards.join('');
 
             } catch (e) {
-                inner.innerHTML = '<span style="color:#c00;font-size:13px;">⚠️ ' + e.message + '</span>';
+                inner.innerHTML = '<span style="color:#c00;font-size:13px;">⚠️ ' + escapeHtml(e.message) + '</span>';
             }
         }
 
@@ -11312,7 +11311,7 @@ frame.contentWindow.postMessage({ command: 'getState', params: {} }, SDR_ORIGIN)
                 }).join('');
 
             } catch (e) {
-                inner.innerHTML = '<span style="color:#c00;font-size:13px;">⚠️ ' + e.message + '</span>';
+                inner.innerHTML = '<span style="color:#c00;font-size:13px;">⚠️ ' + escapeHtml(e.message) + '</span>';
             }
         }
 
@@ -11373,7 +11372,7 @@ frame.contentWindow.postMessage({ command: 'getState', params: {} }, SDR_ORIGIN)
                 if (editor)  editor.style.display  = 'block';
                 customLinksRender();
             } catch (err) {
-                if (loading) loading.innerHTML = `<p style="color:#c0392b;">Error loading custom links: ${err.message}</p>`;
+                if (loading) loading.innerHTML = `<p style="color:#c0392b;">Error loading custom links: ${escapeHtml(err.message)}</p>`;
                 console.error('[custom-links]', err);
             }
         }
@@ -14962,14 +14961,22 @@ function resetStationIdColor() {
             }
         }
 
+        // For text and for attributes in quotes. There must be only one function of
+        // this name here: a later one would replace it.
         function escapeHtml(str) {
-            if (!str) return '';
+            if (str === null || str === undefined) return '';
             return String(str)
                 .replace(/&/g, '&amp;')
                 .replace(/</g, '&lt;')
                 .replace(/>/g, '&gt;')
                 .replace(/"/g, '&quot;')
                 .replace(/'/g, '&#39;');
+        }
+
+        // A string argument in an inline handler: onclick="f(${jsArg(x)})". escapeHtml
+        // alone is not enough there, as the browser undoes it before running the code.
+        function jsArg(v) {
+            return escapeHtml(JSON.stringify(String(v ?? '')));
         }
 
         // ── End Widgets ───────────────────────────────────────────────────────────
@@ -16759,7 +16766,7 @@ function resetStationIdColor() {
                 const data = await resp.json();
                 renderRBNData(data, callsign || 'All', isLocalCallsign === true);
             } catch (e) {
-                if (content) content.innerHTML = `<p style="color:#c62828; font-size:13px; margin:0;">Error: ${e.message}</p>`;
+                if (content) content.innerHTML = `<p style="color:#c62828; font-size:13px; margin:0;">Error: ${escapeHtml(e.message)}</p>`;
             }
         }
 
@@ -17046,7 +17053,7 @@ function resetStationIdColor() {
                 renderRBNStatsTable();
 
             } catch (e) {
-                if (content) content.innerHTML = `<p style="color:#c62828; font-size:13px; margin:0;">Error: ${e.message}</p>`;
+                if (content) content.innerHTML = `<p style="color:#c62828; font-size:13px; margin:0;">Error: ${escapeHtml(e.message)}</p>`;
             }
         }
 
@@ -18842,7 +18849,7 @@ function resetStationIdColor() {
             } catch (error) {
                 const container = document.getElementById('rotatorSchedulerLogsContainer');
                 if (container) {
-                    container.innerHTML = `<p style="text-align: center; color: #dc3545; padding: 20px;">Error loading logs: ${error.message}</p>`;
+                    container.innerHTML = `<p style="text-align: center; color: #dc3545; padding: 20px;">Error loading logs: ${escapeHtml(error.message)}</p>`;
                 }
             }
         }
@@ -27183,7 +27190,7 @@ const tooltipLine2 = timeStr;
                 body.classList.remove('loading');
                 antSwitchTabBuilt = true;
             } catch (e) {
-                body.innerHTML = `<div class="alert" style="background:#f8d7da;border:1px solid #f5c6cb;border-radius:5px;padding:15px;">❌ Failed to load antenna switch status: ${e.message}</div>`;
+                body.innerHTML = `<div class="alert" style="background:#f8d7da;border:1px solid #f5c6cb;border-radius:5px;padding:15px;">❌ Failed to load antenna switch status: ${escapeHtml(e.message)}</div>`;
                 antSwitchTabBuilt = false;
             }
         }
@@ -27627,7 +27634,7 @@ const tooltipLine2 = timeStr;
                 loadAntSwitchSchedulerLogs();
             } catch (error) {
                 const container = document.getElementById('antSwitchSchedulerConfig');
-                if (container) container.innerHTML = `<p style="color:#dc3545;">Error loading scheduler: ${error.message}</p>`;
+                if (container) container.innerHTML = `<p style="color:#dc3545;">Error loading scheduler: ${escapeHtml(error.message)}</p>`;
             }
         }
 
@@ -28229,7 +28236,7 @@ const tooltipLine2 = timeStr;
                 renderAntSwitchSchedulerLogs();
             } catch (e) {
                 const c = document.getElementById('antSwitchSchedulerLogsContainer');
-                if (c) c.innerHTML = `<p style="color:#dc3545;">Error loading logs: ${e.message}</p>`;
+                if (c) c.innerHTML = `<p style="color:#dc3545;">Error loading logs: ${escapeHtml(e.message)}</p>`;
             }
         }
 
@@ -28635,8 +28642,8 @@ const tooltipLine2 = timeStr;
                 // Add tunnel connection details if tunnel is up
                 if (data.tunnel_up && data.source_ip) {
                     statusHTML += `<br>
-                    <span style="color: #666; font-size: 14px;">Source IP: ${data.source_ip}${data.organization ? ' (' + data.organization + ')' : ''}</span><br>
-                    <span style="color: #666; font-size: 14px;">Source Country: ${data.country || 'Unknown'}</span><br>
+                    <span style="color: #666; font-size: 14px;">Source IP: ${escapeHtml(data.source_ip)}${data.organization ? ' (' + escapeHtml(data.organization) + ')' : ''}</span><br>
+                    <span style="color: #666; font-size: 14px;">Source Country: ${escapeHtml(data.country || 'Unknown')}</span><br>
                     <span style="color: #667eea; font-size: 14px;">Throughput: ↑ ${(data.throughput_up_kbps || 0).toFixed(1)} kbps / ↓ ${(data.throughput_down_kbps || 0).toFixed(1)} kbps</span><br>`;
 
                     // Add latency if available
@@ -28788,13 +28795,13 @@ const tooltipLine2 = timeStr;
                     // Format country display
                     let countryDisplay = '<em style="color: #999;">—</em>';
                     if (user.country && user.country.trim()) {
-                        countryDisplay = user.country;
+                        countryDisplay = escapeHtml(user.country);
                     }
 
                     row.innerHTML = `
-                        <td style="padding: 12px; font-family: monospace; font-size: 12px;">${user.client_ip || 'N/A'}${user.organization ? ' (' + user.organization + ')' : ''}</td>
+                        <td style="padding: 12px; font-family: monospace; font-size: 12px;">${escapeHtml(user.client_ip || 'N/A')}${user.organization ? ' (' + escapeHtml(user.organization) + ')' : ''}</td>
                         <td style="padding: 12px; font-size: 12px;">${countryDisplay}</td>
-                        <td style="padding: 12px; font-size: 11px; max-width: 200px; word-break: break-all;" title="${user.user_agent || 'N/A'}">${user.user_agent || 'N/A'}</td>
+                        <td style="padding: 12px; font-size: 11px; max-width: 200px; word-break: break-all;" title="${escapeHtml(user.user_agent || 'N/A')}">${escapeHtml(user.user_agent || 'N/A')}</td>
                         <td style="padding: 12px; text-align: center;">${user.audio ? '✓' : '—'}</td>
                         <td style="padding: 12px; text-align: center;">${user.spectrum ? '✓' : '—'}</td>
                         <td style="padding: 12px; text-align: center;">${dxClusterDisplay}</td>
@@ -29074,7 +29081,7 @@ const tooltipLine2 = timeStr;
                     newScrollContainer.scrollTop = scrollTop;
                 }
             } catch (error) {
-                content.innerHTML = `<div style="text-align: center; padding: 40px; color: #dc3545;">Error loading channel status: ${error.message}</div>`;
+                content.innerHTML = `<div style="text-align: center; padding: 40px; color: #dc3545;">Error loading channel status: ${escapeHtml(error.message)}</div>`;
             }
         }
 
@@ -29200,7 +29207,7 @@ const tooltipLine2 = timeStr;
 
                 renderSessionEvents(data);
             } catch (error) {
-                content.innerHTML = `<div style="text-align: center; padding: 40px; color: #dc3545;">Error loading events: ${error.message}</div>`;
+                content.innerHTML = `<div style="text-align: center; padding: 40px; color: #dc3545;">Error loading events: ${escapeHtml(error.message)}</div>`;
             }
         }
 
@@ -29517,18 +29524,18 @@ const tooltipLine2 = timeStr;
                             <span style="color: ${eventColor}; font-weight: bold;">${eventIcon} ${eventText}</span>
                         </td>
                         <td style="padding: 10px; text-align: center;">
-                            <button onclick="filterBySession('${sessionID}')"
+                            <button onclick="filterBySession(${jsArg(sessionID)})"
                                     style="background: ${sessionColor}; color: white; border: none; border-radius: 50%; width: 24px; height: 24px; cursor: pointer; font-size: 12px; font-weight: bold;"
                                     title="${sessionTitle}">
                                 ${sessionSymbol}
                             </button>
                         </td>
-                        <td style="padding: 10px; font-family: monospace; font-size: 12px;">${event.client_ip || 'N/A'}</td>
-                        <td style="padding: 10px; font-size: 12px; line-height: 1.4;">${event.country_code ? String.fromCodePoint(...[...event.country_code.toUpperCase()].map(c => 0x1F1E6 - 65 + c.charCodeAt(0))) + '\u202F' : ''}${event.country || '—'}</td>
-                        <td style="padding: 10px; font-size: 11px; max-width: 250px; overflow: hidden; text-overflow: ellipsis;" title="${userAgent}">${userAgentShort}</td>
+                        <td style="padding: 10px; font-family: monospace; font-size: 12px;">${escapeHtml(event.client_ip || 'N/A')}</td>
+                        <td style="padding: 10px; font-size: 12px; line-height: 1.4;">${event.country_code ? String.fromCodePoint(...[...event.country_code.toUpperCase()].map(c => 0x1F1E6 - 65 + c.charCodeAt(0))) + '\u202F' : ''}${escapeHtml(event.country || '—')}</td>
+                        <td style="padding: 10px; font-size: 11px; max-width: 250px; overflow: hidden; text-overflow: ellipsis;" title="${escapeHtml(userAgent)}">${escapeHtml(userAgentShort)}</td>
                         <td style="padding: 10px; text-align: center;">${protocolBadge}</td>
                         <td style="padding: 10px; font-size: 11px;">${event.bands && event.bands.length > 0 ? event.bands.join(', ') : '—'}</td>
-                        <td style="padding: 10px; font-size: 11px;">${event.modes && event.modes.length > 0 ? event.modes.map(m => m.toUpperCase()).join(', ') : '—'}</td>
+                        <td style="padding: 10px; font-size: 11px;">${event.modes && event.modes.length > 0 ? escapeHtml(event.modes.map(m => m.toUpperCase()).join(', ')) : '—'}</td>
                         <td style="padding: 10px; text-align: center;">${authBadge}</td>
                         <td style="padding: 10px; text-align: center; font-size: 12px;">${types}</td>
                         <td style="padding: 10px; text-align: right; font-family: monospace; font-size: 12px;">${durationDisplay}</td>
@@ -31205,7 +31212,7 @@ const tooltipLine2 = timeStr;
             content.innerHTML = `
                 <div class="loading">
                     <div class="spinner"></div>
-                    <p>Loading GeoIP information for ${ip}...</p>
+                    <p>Loading GeoIP information for ${escapeHtml(ip)}...</p>
                 </div>
             `;
             
@@ -31230,22 +31237,20 @@ const tooltipLine2 = timeStr;
                 // Action buttons at the top
                 html += `<div style="margin-bottom: 18px; padding: 12px 14px; background: #fff3f3; border: 1px solid #f5c6cb; border-radius: 6px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">`;
                 html += `<span style="font-size: 12px; color: #721c24; font-weight: 600; margin-right: 4px;">Quick Actions:</span>`;
-                html += `<button onclick="quickBanIP('${data.ip || ip}'); closeGeoIPModal();" style="padding: 5px 12px; font-size: 13px; background: #dc3545; color: white; border: none; border-radius: 4px; cursor: pointer;">✖ Ban IP</button>`;
+                html += `<button onclick="quickBanIP(${jsArg(data.ip || ip)}); closeGeoIPModal();" style="padding: 5px 12px; font-size: 13px; background: #dc3545; color: white; border: none; border-radius: 4px; cursor: pointer;">✖ Ban IP</button>`;
                 if (data.country_code) {
-                    const safeCountry = (data.country || '').replace(/'/g, "\\'");
-                    html += `<button onclick="quickBanCountry('${data.country_code}', '${safeCountry}'); closeGeoIPModal();" style="padding: 5px 12px; font-size: 13px; background: #dc3545; color: white; border: none; border-radius: 4px; cursor: pointer;">🌍 Ban Country</button>`;
+                    html += `<button onclick="quickBanCountry('${data.country_code}', ${jsArg(data.country)}); closeGeoIPModal();" style="padding: 5px 12px; font-size: 13px; background: #dc3545; color: white; border: none; border-radius: 4px; cursor: pointer;">🌍 Ban Country</button>`;
                 }
                 if (data.asn) {
-                    const safeOrg = (data.isp || '').replace(/'/g, "\\'");
-                    html += `<button onclick="banASNFromModal(${data.asn}, '${safeOrg}')" style="padding: 5px 12px; font-size: 13px; background: #dc3545; color: white; border: none; border-radius: 4px; cursor: pointer;">🏢 Ban ASN</button>`;
+                    html += `<button onclick="banASNFromModal(${data.asn}, ${jsArg(data.isp)})" style="padding: 5px 12px; font-size: 13px; background: #dc3545; color: white; border: none; border-radius: 4px; cursor: pointer;">🏢 Ban ASN</button>`;
                 }
                 html += `</div>`;
 
                 // IP Address (always present)
                 html += `<div style="margin-bottom: 15px; padding: 10px; background: #f8f9fa; border-radius: 5px;">`;
-                html += `<strong style="color: #667eea;">IP Address:</strong> ${data.ip || 'N/A'}`;
+                html += `<strong style="color: #667eea;">IP Address:</strong> ${escapeHtml(data.ip || 'N/A')}`;
                 if (data.hostname) {
-                    html += `<br><strong style="color: #667eea;">Hostname:</strong> ${data.hostname}`;
+                    html += `<br><strong style="color: #667eea;">Hostname:</strong> ${escapeHtml(data.hostname)}`;
                 }
                 html += `</div>`;
                 
@@ -31255,18 +31260,18 @@ const tooltipLine2 = timeStr;
                     html += `<strong style="color: #667eea;">Location:</strong>`;
                     if (data.country_code) {
                         const flagEmoji = String.fromCodePoint(...[...data.country_code.toUpperCase()].map(c => 0x1F1E6 - 65 + c.charCodeAt(0)));
-                        html += `<span style="position: absolute; right: 10px; top: 10px; font-size: 24px; line-height: 1.4;" title="${data.country || data.country_code}">${flagEmoji}</span>`;
+                        html += `<span style="position: absolute; right: 10px; top: 10px; font-size: 24px; line-height: 1.4;" title="${escapeHtml(data.country || data.country_code)}">${flagEmoji}</span>`;
                     }
                     html += `<br>`;
-                    if (data.city) html += `<span style="margin-left: 20px;">City: ${data.city}</span><br>`;
+                    if (data.city) html += `<span style="margin-left: 20px;">City: ${escapeHtml(data.city)}</span><br>`;
                     if (data.subdivisions && data.subdivisions.length > 0) {
                         data.subdivisions.forEach(sub => {
-                            if (sub.name) html += `<span style="margin-left: 20px;">Region: ${sub.name}${sub.iso_code ? ' (' + sub.iso_code + ')' : ''}</span><br>`;
+                            if (sub.name) html += `<span style="margin-left: 20px;">Region: ${escapeHtml(sub.name)}${sub.iso_code ? ' (' + sub.iso_code + ')' : ''}</span><br>`;
                         });
                     }
-                    if (data.country) html += `<span style="margin-left: 20px;">Country: ${data.country}${data.country_code ? ' (' + data.country_code + ')' : ''}</span><br>`;
-                    if (data.continent) html += `<span style="margin-left: 20px;">Continent: ${data.continent}${data.continent_code ? ' (' + data.continent_code + ')' : ''}</span><br>`;
-                    if (data.postal_code) html += `<span style="margin-left: 20px;">Postal Code: ${data.postal_code}</span><br>`;
+                    if (data.country) html += `<span style="margin-left: 20px;">Country: ${escapeHtml(data.country)}${data.country_code ? ' (' + data.country_code + ')' : ''}</span><br>`;
+                    if (data.continent) html += `<span style="margin-left: 20px;">Continent: ${escapeHtml(data.continent)}${data.continent_code ? ' (' + data.continent_code + ')' : ''}</span><br>`;
+                    if (data.postal_code) html += `<span style="margin-left: 20px;">Postal Code: ${escapeHtml(data.postal_code)}</span><br>`;
                     html += `</div>`;
                 }
                 
@@ -31285,7 +31290,7 @@ const tooltipLine2 = timeStr;
                 // Time Zone
                 if (data.time_zone) {
                     html += `<div style="margin-bottom: 15px; padding: 10px; background: #f8f9fa; border-radius: 5px;">`;
-                    html += `<strong style="color: #667eea;">Time Zone:</strong> ${data.time_zone}`;
+                    html += `<strong style="color: #667eea;">Time Zone:</strong> ${escapeHtml(data.time_zone)}`;
                     html += `</div>`;
                 }
                 
@@ -31301,10 +31306,10 @@ const tooltipLine2 = timeStr;
                     html += `<div style="margin-bottom: 15px; padding: 10px; background: #f8f9fa; border-radius: 5px;">`;
                     html += `<strong style="color: #667eea;">Additional Country Info:</strong><br>`;
                     if (data.registered_country) {
-                        html += `<span style="margin-left: 20px;">Registered: ${data.registered_country}${data.registered_country_code ? ' (' + data.registered_country_code + ')' : ''}</span><br>`;
+                        html += `<span style="margin-left: 20px;">Registered: ${escapeHtml(data.registered_country)}${data.registered_country_code ? ' (' + data.registered_country_code + ')' : ''}</span><br>`;
                     }
                     if (data.represented_country) {
-                        html += `<span style="margin-left: 20px;">Represented: ${data.represented_country}${data.represented_country_code ? ' (' + data.represented_country_code + ')' : ''}</span><br>`;
+                        html += `<span style="margin-left: 20px;">Represented: ${escapeHtml(data.represented_country)}${data.represented_country_code ? ' (' + data.represented_country_code + ')' : ''}</span><br>`;
                     }
                     html += `</div>`;
                 }
@@ -31313,7 +31318,7 @@ const tooltipLine2 = timeStr;
                 if (data.isp || data.asn) {
                     html += `<div style="margin-bottom: 15px; padding: 10px; background: #f8f9fa; border-radius: 5px;">`;
                     html += `<strong style="color: #667eea;">Network / ISP:</strong><br>`;
-                    if (data.isp) html += `<span style="margin-left: 20px;">ISP / Org: ${data.isp}</span><br>`;
+                    if (data.isp) html += `<span style="margin-left: 20px;">ISP / Org: ${escapeHtml(data.isp)}</span><br>`;
                     if (data.asn) html += `<span style="margin-left: 20px;">ASN: AS${data.asn}</span><br>`;
                     html += `</div>`;
                 }
@@ -31333,7 +31338,7 @@ const tooltipLine2 = timeStr;
             .catch(error => {
                 content.innerHTML = `
                     <div style="padding: 20px; text-align: center; color: #dc3545;">
-                        <strong>Error:</strong> ${error.message}
+                        <strong>Error:</strong> ${escapeHtml(error.message)}
                     </div>
                 `;
             });
@@ -31477,7 +31482,7 @@ const tooltipLine2 = timeStr;
                     return;
                 }
                 listEl.innerHTML = tables.map(t => `
-                    <div class="db-table-item" onclick="dbSelectTable('${escapeHtml(t.name)}')"
+                    <div class="db-table-item" onclick="dbSelectTable(${jsArg(t.name)})"
                         style="padding:8px 12px;cursor:pointer;border-left:3px solid transparent;transition:background .15s;"
                         onmouseover="this.style.background='#e8eaf6'" onmouseout="this.style.background=dbCurrentTable===this.dataset.name?'#e8eaf6':''"
                         data-name="${escapeHtml(t.name)}">
@@ -31610,7 +31615,7 @@ const tooltipLine2 = timeStr;
                 } else {
                     let html = '<table style="border-collapse:collapse;width:100%;font-size:12px;">';
                     html += '<thead><tr style="position:sticky;top:0;z-index:1;">' +
-                        cols.map(c => `<th style="border:1px solid #ddd;padding:5px 10px;background:#f0f4ff;text-align:left;white-space:nowrap;font-size:11px;color:#3949ab;cursor:pointer;" onclick="document.getElementById('dbBrowseSortCol').value='${escapeHtml(c)}';dbBrowsePage(0);">${escapeHtml(c)} ↕</th>`).join('') +
+                        cols.map(c => `<th style="border:1px solid #ddd;padding:5px 10px;background:#f0f4ff;text-align:left;white-space:nowrap;font-size:11px;color:#3949ab;cursor:pointer;" onclick="document.getElementById('dbBrowseSortCol').value=${jsArg(c)};dbBrowsePage(0);">${escapeHtml(c)} ↕</th>`).join('') +
                         '</tr></thead><tbody>';
                     for (const row of rows) {
                         html += '<tr onmouseover="this.style.background=\'#f5f5f5\'" onmouseout="this.style.background=\'\'">' +
@@ -32207,7 +32212,7 @@ const tooltipLine2 = timeStr;
                 content.innerHTML = `
                     <div style="padding: 20px; text-align: center;">
                         <p style="color: #dc3545; font-weight: bold;">Failed to load release notes</p>
-                        <p style="color: #666; margin-top: 10px;">${error.message}</p>
+                        <p style="color: #666; margin-top: 10px;">${escapeHtml(error.message)}</p>
                         <p style="margin-top: 15px;">
                             <a href="https://github.com/madpsy/ka9q_ubersdr/blob/main/release_notes.md"
                                target="_blank"
@@ -32494,11 +32499,11 @@ Referer: ${log.referer}`;
                 
                 return `<div style="margin-bottom: 0; padding: 4px 8px; background: #111; border-left: 3px solid ${statusColor}; border-radius: 0; font-family: 'Courier New', monospace; font-size: 11px;" title="${escapeHtml(tooltip)}">
                     <span style="color: #666; display: inline-block; width: 70px;">${timeOnly}</span>
-                    <span style="color: #0af; display: inline-block; width: 105px; cursor: pointer;" onclick="filterByIP('${log.client_ip}')">${log.client_ip}</span>
-                    <span style="color: #9c9; display: inline-block; width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle;" title="${log.country || ''}">${countryDisplay}</span>
-                    <span style="color: ${methodColor}; display: inline-block; width: 42px; font-weight: bold; cursor: pointer;" onclick="filterByMethod('${log.method}')">${log.method}</span>
+                    <span style="color: #0af; display: inline-block; width: 105px; cursor: pointer;" onclick="filterByIP(${jsArg(log.client_ip)})">${escapeHtml(log.client_ip)}</span>
+                    <span style="color: #9c9; display: inline-block; width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle;" title="${escapeHtml(log.country)}">${escapeHtml(countryDisplay)}</span>
+                    <span style="color: ${methodColor}; display: inline-block; width: 42px; font-weight: bold; cursor: pointer;" onclick="filterByMethod(${jsArg(log.method)})">${escapeHtml(log.method)}</span>
                     <span style="color: ${statusColor}; display: inline-block; width: 32px; font-weight: bold; cursor: pointer;" onclick="filterByStatus('${statusSeries}')">${log.status_code}</span>
-                    <span style="color: #fff; cursor: pointer;" onclick="filterByPath('${escapeHtml(log.uri)}')">${escapeHtml(log.uri)}</span>
+                    <span style="color: #fff; cursor: pointer;" onclick="filterByPath(${jsArg(log.uri)})">${escapeHtml(log.uri)}</span>
                     <span style="color: #888; margin-left: 10px;">${formatBytes(log.bytes_written)}</span>
                     <span style="color: #888; margin-left: 10px;">${log.duration_ms.toFixed(2)}ms</span>
                 </div>`;
@@ -32534,12 +32539,6 @@ Referer: ${log.referer}`;
             const sizes = ['B', 'KB', 'MB', 'GB'];
             const i = Math.floor(Math.log(bytes) / Math.log(k));
             return Math.round(bytes / Math.pow(k, i) * 100) / 100 + ' ' + sizes[i];
-        }
-        
-        function escapeHtml(text) {
-            const div = document.createElement('div');
-            div.textContent = text;
-            return div.innerHTML;
         }
         
         function onWebLogsAutoRefreshChange() {
@@ -32684,7 +32683,7 @@ Referer: ${log.referer}`;
                 console.error('Error loading MCP logs:', error);
                 const display = document.getElementById('mcpLogsDisplay');
                 if (display) {
-                    display.innerHTML = `<div style="color: #f00; padding: 20px; text-align: center;">Error loading MCP logs: ${error.message}</div>`;
+                    display.innerHTML = `<div style="color: #f00; padding: 20px; text-align: center;">Error loading MCP logs: ${escapeHtml(error.message)}</div>`;
                 }
             }
         }
@@ -32836,7 +32835,7 @@ Referer: ${log.referer}`;
                     <div style="margin-bottom: 6px; display: flex; align-items: center; gap: 15px;">
                         <span style="color: #858585; font-size: 11px;">${timestamp}</span>
                         <span style="color: ${methodColor}; font-weight: bold; font-size: 12px;">${escape(log.method)}</span>
-                        <span style="color: #858585; font-size: 11px;">ID: <span style="color: #4fc1ff; font-weight: bold;">${idDisplay}</span></span>
+                        <span style="color: #858585; font-size: 11px;">ID: <span style="color: #4fc1ff; font-weight: bold;">${escape(idDisplay)}</span></span>
                     </div>
                     <div style="margin-left: 0; font-size: 11px; font-family: 'Courier New', monospace; line-height: 1.5; color: #d4d4d4;">
                         <pre style="margin: 0; white-space: pre-wrap; word-wrap: break-word; font-family: inherit; font-size: inherit; color: inherit;">${syntaxHighlightJSON(log.params)}</pre>
@@ -33046,7 +33045,7 @@ Referer: ${log.referer}`;
                 const proxies = await resp.json();
                 renderProxyList(proxies);
             } catch (e) {
-                listEl.innerHTML = '<p style="color:red;">Error loading proxies: ' + e.message + '</p>';
+                listEl.innerHTML = '<p style="color:red;">Error loading proxies: ' + escapeHtml(e.message) + '</p>';
             }
         }
 
@@ -33686,13 +33685,13 @@ Referer: ${log.referer}`;
                   + '</tr></thead><tbody>';
             active.forEach(function(s, i) {
                 const bg = i % 2 === 0 ? '#fff' : '#f8f9fa';
-                const safeToken = escapeHtml(s.token || '');
+                const safeToken = jsArg(s.token);
                 const isSelf = s.token && currentToken && s.token === currentToken;
                 let actionCell;
                 if (isSelf) {
                     actionCell = '<span style="color:#666; font-size:12px; font-style:italic;">Current session</span>';
                 } else if (s.token) {
-                    actionCell = '<button onclick="forceRevokeLoginSession(\'' + safeToken + '\', this)" style="padding:3px 10px; background:#dc3545; color:white; border:none; border-radius:3px; font-size:12px; cursor:pointer;" title="Force this session to end immediately">Force Logout</button>';
+                    actionCell = '<button onclick="forceRevokeLoginSession(' + safeToken + ', this)" style="padding:3px 10px; background:#dc3545; color:white; border:none; border-radius:3px; font-size:12px; cursor:pointer;" title="Force this session to end immediately">Force Logout</button>';
                 } else {
                     actionCell = '—';
                 }

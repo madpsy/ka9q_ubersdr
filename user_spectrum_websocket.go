@@ -148,7 +148,7 @@ func (swsh *UserSpectrumWebSocketHandler) HandleSpectrumWebSocket(w http.Respons
 
 	// Get password from query string (optional)
 	query := r.URL.Query()
-	password := query.Get("password")
+	password := swsh.sessions.config.Server.VettedBypassPassword(clientIP, query.Get("password"))
 
 	// Check for binary8 mode (8-bit encoding)
 	mode := query.Get("mode")

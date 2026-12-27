@@ -430,7 +430,7 @@ func (wsh *WebSocketHandler) HandleWebSocket(w http.ResponseWriter, r *http.Requ
 
 	// Get password from query string (optional)
 	query := r.URL.Query()
-	password := query.Get("password")
+	password := wsh.config.Server.VettedBypassPassword(clientIP, query.Get("password"))
 
 	// Get protocol version from query string (optional, default v1)
 	//

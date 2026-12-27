@@ -4057,7 +4057,16 @@ func handleConnectionCheck(w http.ResponseWriter, r *http.Request, sessions *Ses
 	clientIP := getClientIP(r)
 
 	// If a password was provided but doesn't match the configured bypass password, reject immediately
-	if req.Password != "" && sessions.config.Server.BypassPassword != "" && req.Password != sessions.config.Server.BypassPassword {
+	passwordResult := sessions.config.Server.CheckBypassPassword(clientIP, req.Password)
+	switch passwordResult {
+	case bypassPasswordLocked:
+		w.WriteHeader(http.StatusTooManyRequests)
+		json.NewEncoder(w).Encode(ConnectionCheckResponse{
+			Allowed: false,
+			Reason:  "Too many wrong passwords. Please wait 15 minutes before trying again.",
+		})
+		return
+	case bypassPasswordWrong:
 		w.WriteHeader(http.StatusForbidden)
 		json.NewEncoder(w).Encode(ConnectionCheckResponse{
 			Allowed: false,
@@ -5551,7 +5560,9 @@ func isUserAgentBanExempt(r *http.Request, config *Config) bool {
 		return true
 	}
 
-	return config.Server.IsIPTimeoutBypassed(getClientIP(r), r.URL.Query().Get("password"))
+	clientIP := getClientIP(r)
+	return config.Server.IsIPTimeoutBypassed(clientIP,
+		config.Server.VettedBypassPassword(clientIP, r.URL.Query().Get("password")))
 }
 
 // checkUserAgentBan checks if the client's User-Agent matches a banned regexp

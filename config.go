@@ -2417,7 +2417,7 @@ func (sc *ServerConfig) AudioVFOLimit(clientIP, password string) int {
 func (sc *ServerConfig) IsIPTimeoutBypassed(ipStr string, password ...string) bool {
 	// Check password-based bypass first (if password provided and configured)
 	if len(password) > 0 && password[0] != "" && sc.BypassPassword != "" {
-		if password[0] == sc.BypassPassword {
+		if sameSecret(password[0], sc.BypassPassword) {
 			return true
 		}
 	}

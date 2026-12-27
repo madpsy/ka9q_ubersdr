@@ -226,7 +226,7 @@
         const d = b.dataset;
         if (d.switch) {
             const on = d.switch === 'true';
-            if (on && !confirm('Turn on the human check?\n\nApps other than a web browser and the official UberSDR apps cannot pass it. They will need the bypass password.')) return;
+            if (on && !confirm('Turn on the human check?\n\nWeb browsers and up-to-date UberSDR apps can do it. Other apps cannot connect unless they support the check or use the bypass password.')) return;
             save({ enabled: on });
         } else if ('hours' in d) {
             const h = Number($('hcHours').value);

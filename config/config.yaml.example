@@ -450,8 +450,9 @@ server:
   # It keeps out scripts and automated clients. Most people see it for a few
   # seconds without having to do anything, some have to tick a box.
   # Not asked: IPs in timeout_bypass_ips and users with a valid bypass_password.
-  # Apps other than a web browser and the official UberSDR apps cannot pass it, so
-  # they need the bypass password. The KiwiSDR and WebSDR ports are not covered.
+  # Web browsers and up-to-date UberSDR apps can do it. Other apps cannot connect
+  # unless they support the check or use the bypass password.
+  # The KiwiSDR and WebSDR ports are not covered.
   # If the verify service cannot be reached, everybody is let in until it is back.
   # Changes apply at once, with no restart. Who is listening already is asked the
   # next time they connect.

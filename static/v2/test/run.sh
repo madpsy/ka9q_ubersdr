@@ -398,6 +398,8 @@ esbuild ../src/controls/radioProviders.js --bundle --format=cjs --platform=node 
     --outfile=.build/radioproviders.cjs --log-level=warning
 esbuild ../src/controls/surfaces.js --bundle --format=cjs --platform=node \
     --outfile=.build/surfaces.cjs --log-level=warning
+esbuild iqvfo.entry.js --bundle --format=cjs --platform=node \
+    --outfile=.build/iqvfo.cjs --log-level=warning
 esbuild surfaceiq.entry.js --bundle --format=cjs --platform=node \
     --outfile=.build/surfaceiq.cjs --log-level=warning
 esbuild ../src/lib/svgMarkup.js --bundle --format=cjs --platform=node \
@@ -824,6 +826,7 @@ node pagesmenu.test.js
 node radioproviders.test.js
 node surfaces.test.js
 node surfaceiq.test.js
+node iqvfo.test.js
 node paneldrag.test.js
 node svgmarkup.test.js
 node chatname.test.js

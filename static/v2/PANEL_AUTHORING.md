@@ -234,7 +234,7 @@ sdr.minimal                            // is the operator showing you cut down?
 sdr.height(180);                       // usually unnecessary — see §6
 ```
 
-The topics (`tuning`, `vfos`, `markers`, `spots`, `audio`, `signal`, `spectrum`,
+The topics (`tuning`, `vfos`, `iqvfo`, `markers`, `spots`, `audio`, `signal`, `spectrum`,
 `session`, `page`, `layout`, `modes`, `bands`, `functions`), the commands and the
 `run` catalogue
 are all documented in **`BRIDGE_API.md`**, and behave here exactly as they do

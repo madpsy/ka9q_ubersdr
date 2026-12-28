@@ -111,6 +111,25 @@ export function vfosSnapshot(src) {
 }
 
 /**
+ * (1.11) Where the page is listening inside an IQ stream.
+ *
+ * In an IQ mode `tuning.frequency` is the centre of the stream, and the signal
+ * being heard is wherever the IQ demodulator's selected VFO is. All null outside
+ * IQ, where the two are the same thing and `tuning` says it. See lib/iqVfo.js.
+ */
+export function iqVfoSnapshot(src) {
+    const v = src.iqVfo || {};
+    return {
+        vfo: v.vfo || null,
+        frequency: num(v.frequency),
+        offset: num(v.offset),
+        mode: v.mode || null,
+        span: num(v.span),
+        running: !!v.running,
+    };
+}
+
+/**
  * What is on the dial, and what is either side of it.
  *
  * The most common thing a client wants to know about a receiver after the
@@ -390,6 +409,7 @@ export function sdrControlSnapshot(src) {
 export const SNAPSHOTS = {
     tuning: tuningSnapshot,
     vfos: vfosSnapshot,
+    iqvfo: iqVfoSnapshot,
     markers: markersSnapshot,
     spots: spotsSnapshot,
     layout: layoutSnapshot,

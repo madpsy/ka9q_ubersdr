@@ -26,6 +26,8 @@ import { runFunction } from '../controls/functions.js';
 import { getSessionId } from '../radio/session.js';
 import { bandForFrequency } from '../lib/bands.js';
 import { getVfos, onVfosChanged, VFO_IDS } from '../lib/vfos.js';
+import { getIQDemod } from '../lib/iqDemod.js';
+import { iqVfoState } from '../lib/iqVfo.js';
 import { pushNotification } from '../lib/notifications.js';
 import { subscribeSpots } from '../lib/spotStore.js';
 import { collectMarkers, findMarkers } from '../lib/markerNav.js';
@@ -347,6 +349,9 @@ export default function BridgeHost() {
     // this only mirrors it into React state for publishing.
     const [vfos, setVfoState] = useState(getVfos);
     const vfo = vfos.active;
+    // The IQ demodulators changed: one moved, or they were started or stopped.
+    // Only a prompt to publish — the `iqvfo` topic reads them itself.
+    const [demodChange, setDemodChange] = useState(0);
     // The Radio Control panel's own settings, which a registered transport reads
     // to know whether it is the selected one and what it was configured with.
     const [controls, setControls] = useState(controlState);
@@ -354,6 +359,7 @@ export default function BridgeHost() {
     useEffect(() => onBridgeSettings(setSettings), []);
     useEffect(() => onVfosChanged(setVfoState), []);
     useEffect(() => onControlState(setControls), []);
+    useEffect(() => getIQDemod(radio.player).on('change', () => setDemodChange((n) => n + 1)), [radio.player]);
 
     // Read by the host on every message, so it always sees the current
     // receiver without the host being rebuilt (which would drop every client).
@@ -399,6 +405,7 @@ export default function BridgeHost() {
             ...live.current.ctx,
             layout: live.current.layout,
             setRadioControl,
+            iqDemodRunning: () => getIQDemod(live.current.radio.player).running,
             // What the operator has set for a surface in SDR Control: whether
             // it is the one chosen, and its fields. Read from the page's own
             // store so a surface cannot vouch for itself — see the `iq` action.
@@ -535,6 +542,11 @@ export default function BridgeHost() {
     useEffect(() => { publishAll('vfos', snapshotFor('vfos', sources(live.current))); },
         [host, tuning, vfos]);
 
+    // With the tuning as well, because the demodulator holds an offset from the
+    // dial and this reports a frequency.
+    useEffect(() => { publishAll('iqvfo', snapshotFor('iqvfo', sources(live.current))); },
+        [host, tuning, demodChange]);
+
     useEffect(() => { publishAll('tuning', snapshotFor('tuning', sources(live.current))); },
         [host, tuning, vfo, locked]);
     useEffect(() => { publishAll('audio', snapshotFor('audio', sources(live.current))); },
@@ -617,6 +629,7 @@ function sources(l) {
         serverInfo: r.serverInfo,
         vfo,
         vfos: vfos ? { ...vfos, ids: VFO_IDS } : null,
+        iqVfo: iqVfoState(r.tuning, getIQDemod(r.player).running),
         spots: spotFeeds.lists,
         ...markerSources(r),
         band: bandForFrequency(r.tuning.frequency),

@@ -42,18 +42,19 @@ t('the two event names are the published ones', () => {
     // `surface` command's `iq` action, so a TCI client can ask for IQ and the
     // page decide, `toggle` fields on a surface, `sdrcontrol.iq` and
     // `session.allowedIQModes`; 1.10 the `vfotune` command, so a radio's slices
-    // can each be followed by a VFO without switching between them.
+    // can each be followed by a VFO without switching between them; 1.11 the
+    // `iqvfo` topic and the `iqtune` command, for the VFO inside an IQ stream.
     // The envelope never changed, so PROTOCOL stays 1 and a 1.0 client keeps
     // working — which is what the major number is for, and why only the minor
     // has ever moved.
-    assert.deepStrictEqual(API_VERSION, { major: 1, minor: 10 });
+    assert.deepStrictEqual(API_VERSION, { major: 1, minor: 11 });
 });
 
 t('the topic lists are what a client is promised', () => {
     assert.deepStrictEqual(
         LIVE_TOPICS,
         ['tuning', 'audio', 'signal', 'spectrum', 'session', 'page', 'layout', 'radiocontrol',
-            'sdrcontrol', 'vfos', 'markers', 'spots'],
+            'sdrcontrol', 'vfos', 'markers', 'spots', 'iqvfo'],
     );
     assert.deepStrictEqual(STATIC_TOPICS, ['modes', 'bands', 'functions']);
     assert.deepStrictEqual(TOPICS, [...LIVE_TOPICS, ...STATIC_TOPICS]);

@@ -68,6 +68,21 @@
 // Receiver 0 only, as with everything else here. While the receiver is in a
 // wide IQ mode there is no demodulated audio to give, so `audio_start` sends
 // nothing until it leaves.
+//
+// ── Listening, in IQ ───────────────────────────────────────────────────────
+//
+// In IQ `dds` and `vfo` part company: one is the centre of the stream, the
+// other the signal in it somebody is on. The page has the same two — the
+// receiver's frequency, and the VFO selected in its IQ Demodulator panel — so
+// while a client takes IQ its VFO 0 and that one are kept together, both ways,
+// and so is the mode. A click in SDC is heard here; the VFO dragged here moves
+// SDC's marker. The page's side is its `iqtune` command and `iqvfo` topic (API
+// 1.11); a page without them is never heard from, and a click is only echoed.
+//
+// Everything sent that way is numbered, and the page's reports carry the last
+// number it had dealt with. A dial being spun is a stream of these, and a
+// report of where the VFO was three clicks ago would otherwise drag the
+// client's marker back to it.
 
 const { createWsServer } = require('./wsserver.js');
 
@@ -121,6 +136,11 @@ const IQ_LINGER_MS = 3000;
 let iqRequests = 0;
 const nextIQSeq = () => { iqRequests += 1; return iqRequests; };
 
+// The same for what is sent to the page's IQ VFO, and for the same reason: the
+// receiver window outlives this server, and still remembers the last one's.
+let iqTunes = 0;
+const nextIQTune = () => { iqTunes += 1; return iqTunes; };
+
 /** The wide IQ preset for a TCI rate, or null. */
 function iqModeFor(rate) {
     return IQ_RATES.includes(rate) ? `iq${rate / 1000}` : null;
@@ -170,6 +190,17 @@ const TO_CLIENT = {
     cwu: 'cw', cwl: 'cw',
     am: 'am', sam: 'sam',
     nfm: 'nfm', fm: 'wfm',
+};
+
+// And the same two for the page's IQ demodulator, which is what a mode means
+// while IQ is flowing. It has DSB, which the receiver does not, and no wide FM;
+// its ECSS is synchronous AM on one sideband, so SAM is what TCI can call it.
+const IQ_FROM_CLIENT = { ...FROM_CLIENT, dsb: 'dsb', wfm: null };
+const IQ_TO_CLIENT = {
+    usb: 'usb', lsb: 'lsb',
+    cwu: 'cw', cwl: 'cw',
+    am: 'am', sam: 'sam', ecss: 'sam', dsb: 'dsb',
+    nfm: 'nfm',
 };
 
 // Declared to clients. Wider than what maps above, because the list is read as
@@ -316,6 +347,9 @@ class TciServer {
      * `onControl` is how a client's command reaches the receiver: it is handed
      * `{ frequency }` or `{ mode }` in the page's own vocabulary, already
      * mapped out of TCI's. `onStatus` reports what to show in the panel.
+     * While IQ flows it may carry `iq`, `{ seq, frequency?, mode? }`, for the
+     * VFO being listened to inside the stream — with a `frequency` beside it
+     * when the stream's centre moves as well.
      *
      * `onIQ` asks the page for IQ: it is handed `{ seq, asked }`, `asked` being
      * the wide IQ mode the client's rate names, and the page's answer comes
@@ -370,6 +404,10 @@ class TciServer {
         // the centre of the panorama and a click on a signal moves only this;
         // outside IQ the two are the same thing.
         this.vfoHz = null;
+        // The page's IQ VFO as last reported, `{ seq, frequency, mode }` in its
+        // own vocabulary, and the number of the last thing sent to it.
+        this.pageVfo = null;
+        this.iqTuneSeq = 0;
 
         // --- IQ ---
         this.iqRate = IQ_RATES[0];       // what clients last asked for
@@ -685,6 +723,7 @@ class TciServer {
             if (hz === this.listenHz()) return;
             this.vfoHz = hz;
             this.broadcast(`vfo:0,0,${hz};`);
+            this.onControl({ iq: this.iqTune({ frequency: hz }) });
             return;
         }
         // Outside it, or not in IQ: a real retune, centred where it was asked.
@@ -698,14 +737,56 @@ class TciServer {
         // Echoed to everyone including the sender, which is how TCI confirms.
         this.broadcast(`dds:0,${hz};`);
         this.broadcast(`vfo:0,0,${hz};`);
-        this.onControl({ frequency: hz });
+        this.retune(hz);
+    }
+
+    /**
+     * Send the receiver to `hz`. In IQ that is the centre, and the VFO listened
+     * to goes with it to wherever the client has just been told it is: the page
+     * keeps an offset, which would otherwise carry it along by the same amount.
+     */
+    retune(hz) {
+        this.onControl(this.iqActiveRate()
+            ? { frequency: hz, iq: this.iqTune({ frequency: this.listenHz() }) }
+            : { frequency: hz });
+    }
+
+    /** Something for the page's IQ VFO, numbered. */
+    iqTune(patch) {
+        this.iqTuneSeq = nextIQTune();
+        return { seq: this.iqTuneSeq, ...patch };
+    }
+
+    /**
+     * Clients' VFO and mode, brought to where the page's IQ VFO is. Only while
+     * IQ flows to them: otherwise they are on the receiver's own dial, and what
+     * the page would listen to in a stream nobody here is taking is no news.
+     *
+     * Nor is a report from before the page had dealt with the latest thing sent
+     * to it: that is where the VFO was.
+     */
+    followPageVfo() {
+        const span = this.iqActiveRate();
+        if (!span || !this.pageVfo || this.pageVfo.seq < this.iqTuneSeq) return;
+        const { frequency, mode } = this.pageVfo;
+        if (Math.abs(frequency - this.frequency) <= span / 2 && frequency !== this.listenHz()) {
+            this.vfoHz = frequency;
+            this.broadcast(`vfo:0,0,${frequency};`);
+        }
+        // Not when the client's own name for it already means that: DIGU is USB
+        // here, and saying so would put its data mode out.
+        const name = IQ_TO_CLIENT[mode];
+        if (name && name !== this.mode && IQ_FROM_CLIENT[this.mode] !== mode) {
+            this.mode = name;
+            this.broadcast(`modulation:0,${name};`);
+        }
     }
 
     /** `dds` from a client: the centre moves, and the receiver with it. */
     tuneCentre(rx, hz) {
         if (rx !== 0 || !Number.isFinite(hz)) return;
         if (!this.moveCentre(hz)) return;
-        this.onControl({ frequency: hz });
+        this.retune(hz);
     }
 
     /**
@@ -988,12 +1069,15 @@ class TciServer {
 
     modeFromClient(rx, mode) {
         if (rx !== 0 || mode === this.mode) return;
-        const sdrMode = FROM_CLIENT[mode];
+        // In IQ the mode is the listening VFO's. The receiver's is IQ, and
+        // changing that would end the stream the client is drawing.
+        const inIQ = !!this.iqActiveRate();
+        const sdrMode = (inIQ ? IQ_FROM_CLIENT : FROM_CLIENT)[mode];
         // Kept even when it maps to nothing, so a client that sets `drm` and
         // reads it back is not told it failed — but nothing is retuned.
         this.mode = mode;
         this.broadcast(`modulation:0,${mode};`);
-        if (sdrMode) this.onControl({ mode: sdrMode });
+        if (sdrMode) this.onControl(inIQ ? { iq: this.iqTune({ mode: sdrMode }) } : { mode: sdrMode });
     }
 
     // --- the receiver, changing under us ------------------------------------
@@ -1003,7 +1087,7 @@ class TciServer {
      * keyed up. Only differences go out — a client is entitled to assume a
      * message means something moved.
      */
-    update({ frequency, mode, tx, allowedIQModes } = {}) {
+    update({ frequency, mode, tx, allowedIQModes, iqVfo } = {}) {
         // First, so a mode arriving in the same update is judged against it.
         if (Array.isArray(allowedIQModes)) {
             this.allowedIQ = allowedIQModes.filter((m) => iqRateOf(m));
@@ -1023,6 +1107,15 @@ class TciServer {
                 this.broadcast(`modulation:0,${tciMode};`);
             }
         }
+        if (iqVfo) {
+            this.pageVfo = Number.isFinite(iqVfo.frequency)
+                ? { seq: Number(iqVfo.seq) || 0, frequency: iqVfo.frequency, mode: iqVfo.mode || null }
+                : null;
+        }
+        // Whatever moved, because the page says where the VFO is and where the
+        // receiver is separately: after a change of band the first to arrive is
+        // outside a stream still thought to be on the old one.
+        this.followPageVfo();
         if (tx !== undefined && !!tx !== this.tx) {
             this.tx = !!tx;
             this.broadcast(`trx:0,${this.tx};`);

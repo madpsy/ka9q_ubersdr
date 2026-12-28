@@ -10,7 +10,7 @@ client library), `BridgeHost.jsx` (the wiring). Tests: `test/bridge.test.js`,
 specification — if one has to change, the change is a breaking one.
 
 - Protocol (envelope) version: **1**
-- API version: **1.10**
+- API version: **1.11**
 
 ---
 
@@ -120,8 +120,8 @@ neither of them has.
   "session": { … },             // the `session` topic (§6)
   "page": { "url": "…", "title": "…" },
   "capabilities": ["tune","mode",…,"functions","rotator","antenna"],
-  "topics": ["tuning","audio","signal","spectrum","session","page","vfos","modes","bands","functions"],
-  "commands": ["tune","mode","passband","volume","mute","duck","squelch","vfo","spectrum","power","lock","vfotune"]
+  "topics": ["tuning","audio","signal","spectrum","session","page","vfos","iqvfo","modes","bands","functions"],
+  "commands": ["tune","mode","passband","volume","mute","duck","squelch","vfo","spectrum","power","lock","vfotune","iqtune"]
 }
 ```
 
@@ -213,6 +213,20 @@ The active slot is reported from live tuning, not from its stored copy — the
 page deliberately leaves that copy stale while a VFO is selected, writing it only
 when you switch away, so reading it would give wherever the dial was when that
 VFO was last left.
+
+### `iqvfo` *(since 1.11)*
+```jsonc
+{ "vfo": "1", "frequency": 14032000, "offset": -18000, "mode": "cwu",
+  "span": 96000, "running": true }
+```
+Where the page is listening **inside an IQ stream**. In an IQ mode
+`tuning.frequency` is the centre of the stream, and the signal being heard is
+wherever the IQ Demodulator panel's selected VFO is; `vfo` is its number there.
+`offset` is from the centre and `span` is the stream's width. `running` is
+whether the demodulators are switched on: with them off the VFO still has a
+place, and nothing is heard from it.
+
+Outside IQ `running` is `false` and the rest is `null`. Move it with `iqtune`.
 
 ### `markers` *(since 1.6)*
 ```jsonc
@@ -351,6 +365,7 @@ One rule governs bad input:
 | `power` | `{on:false}` | `{running:false}` |
 | `lock` *(1.7)* | `{locked}` (absolute) \| `{toggle:true}` | `{locked}` |
 | `vfotune` *(1.10)* | `{vfos: [{id, frequency?, mode?}, …]}` | `{applied, refused}` |
+| `iqtune` *(1.11)* | `{frequency?, mode?, center?}` — in an IQ mode only | iqvfo |
 
 Notes that matter:
 
@@ -386,6 +401,14 @@ Notes that matter:
   the reason being `range` (outside the receiver's coverage), `locked` (the
   tuning lock, which holds only the VFO in use) or `empty` (a mode alone, for a
   VFO never used). Read where they all are from the `vfos` topic.
+- **`iqtune` moves the VFO inside an IQ stream**, where `tune` moves the stream.
+  `frequency` is absolute, and one the stream does not reach is `bad_args`; one
+  too near the edge for the filter stops where the filter fits, so read the
+  reply. `mode` is the demodulator's (`lsb`, `usb`, `cwl`, `cwu`, `am`, `sam`,
+  `dsb`, `ecss`, `nfm`) and does not take the receiver out of IQ, as `mode` the
+  command does. `center` retunes the receiver in the same step: send the two
+  together, not as a `tune` and then this. Outside IQ it is `unsupported`. It
+  does not start the demodulators, which is the operator's to do.
 
 ### `run` — the rest of the receiver
 

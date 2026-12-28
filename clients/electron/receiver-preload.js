@@ -613,6 +613,10 @@ let allowedIQModes = null;
 // The last IQ answer passed on, so the same one arriving again on the topic is
 // not sent twice.
 let lastIQResult = null;
+// Where the page listens inside an IQ stream, from its `iqvfo` topic, and the
+// number of the last thing a TCI client sent it — see tciserver.js.
+let iqVfo = null;
+let iqVfoSeq = 0;
 
 /** SDR Control's settings changed, or arrived for the first time. */
 function onSdrControl(next) {
@@ -644,6 +648,7 @@ function onSdrControl(next) {
     // Whatever the receiver is doing now, so a client connecting before the
     // next time somebody turns the dial is still told the truth.
     pushToSurface();
+    onIQVfo();
 }
 
 function stopSurface() {
@@ -660,6 +665,48 @@ function pushToSurface() {
         mode: tuning.mode,
         ...(allowedIQModes ? { allowedIQModes } : {}),
     });
+}
+
+/** The page's IQ VFO moved, or its reply says where one was put. */
+function onIQVfo(next) {
+    if (next) iqVfo = next;
+    if (!surfaceTarget || !iqVfo) return;
+    ipcRenderer.send('surface:update', {
+        iqVfo: { seq: iqVfoSeq, frequency: iqVfo.frequency, mode: iqVfo.mode },
+    });
+}
+
+/**
+ * A TCI client tuning us.
+ *
+ * `patch.iq` is for the VFO listened to inside an IQ stream; a `frequency`
+ * beside it is the stream's new centre, and goes in the same command because
+ * the page keeps the VFO as an offset from it. A page without `iqtune` still
+ * has its receiver retuned. The rest it cannot do, and a mode is not sent to
+ * the receiver instead: that would take it out of IQ.
+ */
+function onSurfaceControl(patch) {
+    if (!patch) return;
+    const { iq, frequency, mode } = patch;
+    if (iq && pageHas('iqtune')) {
+        command('iqtune', {
+            ...(iq.frequency != null ? { frequency: iq.frequency } : {}),
+            ...(iq.mode ? { mode: iq.mode } : {}),
+            ...(frequency != null ? { center: frequency } : {}),
+        }).then((state) => {
+            iqVfoSeq = Math.max(iqVfoSeq, iq.seq);
+            // Said either way: refused, the VFO is still where it was, and the
+            // client has already been told it moved.
+            onIQVfo(state);
+            // Out of IQ by the time it arrived, say. The receiver is still to go
+            // where the client sent it.
+            if (!state && frequency != null) command('tune', { frequency });
+        });
+        return;
+    }
+    if (frequency != null || mode) {
+        command('tune', { ...(frequency != null ? { frequency } : {}), ...(mode ? { mode } : {}) });
+    }
 }
 
 /** The session changed — in particular, what IQ it may use. */
@@ -714,9 +761,7 @@ function startSurface(client) {
     // A client retuning us. The same `tune` the radio link uses when the rig
     // leads, and for the same reason both go through the page: it owns the
     // receiver, and nothing here should be second-guessing what it can do.
-    ipcRenderer.on('surface:control', (_event, patch) => {
-        if (patch && (patch.frequency != null || patch.mode)) command('tune', patch);
-    });
+    ipcRenderer.on('surface:control', (_event, patch) => onSurfaceControl(patch));
 
     // A TCI client asking for IQ (or withdrawing the ask, `asked: null`). The
     // page decides and answers; anything that stops it answering at all — an
@@ -903,12 +948,20 @@ function startLayoutBridge() {
                     .catch(() => { /* an older page, without surfaces */ });
             })
             .catch(() => { /* the next announce will bring us back */ });
+        // On its own: a page refuses the whole of a subscription naming a topic
+        // it does not have, and one older than 1.11 does not have this.
+        if (pageHas('iqtune')) {
+            client.subscribe(['iqvfo'])
+                .then((state) => onIQVfo(state && state.iqvfo))
+                .catch(() => { /* likewise */ });
+        } else iqVfo = null;
     };
     client.on('announce', resubscribe);
     client.on('layout', push);
     client.on('radiocontrol', onRadioControl);
     client.on('sdrcontrol', onSdrControl);
     client.on('tuning', onTuning);
+    client.on('iqvfo', onIQVfo);
     client.on('session', onSession);
     client.hello().catch(() => { /* not up yet — its announce will arrive */ });
 

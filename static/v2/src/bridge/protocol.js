@@ -42,10 +42,10 @@ export const PROTOCOL = 1;
 // 1.8 `rig` and `details` in a radio provider's status, and `choice` fields;
 // 1.9 the `surface` command's `iq` action (capability `surfaceiq`), `toggle`
 // fields on a surface, `sdrcontrol.iq` and `session.allowedIQModes`; 1.10 the
-// `vfotune` command.
+// `vfotune` command; 1.11 the `iqvfo` topic and the `iqtune` command.
 // All additive, so a 1.0 client is unaffected. Capabilities remain the way to
 // test for them.
-export const API_VERSION = { major: 1, minor: 10 };
+export const API_VERSION = { major: 1, minor: 11 };
 
 export const EVENT_TO_PAGE = 'ubersdr.to-page';
 export const EVENT_FROM_PAGE = 'ubersdr.from-page';
@@ -73,7 +73,7 @@ export const CLIENT_TYPES = [
 // Topics that change while you watch, and can be subscribed to.
 export const LIVE_TOPICS = [
     'tuning', 'audio', 'signal', 'spectrum', 'session', 'page', 'layout', 'radiocontrol',
-    'sdrcontrol', 'vfos', 'markers', 'spots',
+    'sdrcontrol', 'vfos', 'markers', 'spots', 'iqvfo',
 ];
 
 // Reference data: fetched with `get`, never pushed, because it only changes

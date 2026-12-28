@@ -101,7 +101,8 @@ t('the command set is the published one', () => {
                              //       command is the view, this is the data
             'notice',        // 1.6 — say something where the operator will see it
             'lock',          // 1.7 — the padlock above the waterfall
-            'vfotune']);     // 1.10 — put VFOs somewhere without switching to them
+            'vfotune',       // 1.10 — put VFOs somewhere without switching to them
+            'iqtune']);      // 1.11 — move the VFO inside an IQ stream
 });
 
 // Commands are only ever added, and only at the end. A client tests for one by

@@ -446,6 +446,19 @@ one where no receiver window ever appears.
   It listens on 127.0.0.1 unless told otherwise, since it hands out audio and
   lets whoever connects retune the receiver.
 
+  A client taking **IQ** (SDC) has a VFO inside the stream, and it is kept with
+  the one selected in the page's IQ Demodulator panel, both ways: a click on a
+  signal in SDC moves that VFO to it, dragging that VFO moves SDC's marker, and
+  the mode goes along. The stream's centre stays put, so the panorama does not
+  jump; a frequency outside it retunes the receiver. The IQ Demodulator has to
+  be running for the signal to be heard, and a client does not start it. It
+  needs a page with the `iqtune` command (page API 1.11). On an older one a
+  click is only echoed, and a mode change is not acted on while IQ flows — it
+  used to go to the receiver, which ended the stream. Clients on audio (WSJT-X,
+  JTDX) tune the receiver itself, as ever.
+  Tests: `test/tciserver.test.js` (the protocol) and `test/surface.test.js`
+  (the preload, between the server and a page).
+
   The audio never passes through the volume and mute controls: it is tapped
   ahead of them (the `audio` command, API 1.4), so muting the speakers does not
   silence a decoder. The page opens a `MessageChannel` and the preload passes

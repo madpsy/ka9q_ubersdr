@@ -763,7 +763,9 @@ t('in IQ, a click inside the panorama moves the VFO and not the receiver', () =>
     control.length = 0;
     sent.length = 0;
     s.onText(conn, 'vfo:0,0,14030000;');
-    assert.deepStrictEqual(control, [], 'no retune: the panorama would jump under the pointer');
+    // No `frequency`, which would be a retune: the panorama would jump under the
+    // pointer. The page is told where in the stream to listen instead.
+    assert.deepStrictEqual(control, [{ iq: { seq: s.iqTuneSeq, frequency: 14030000 } }]);
     assert.deepStrictEqual(sent, ['vfo:0,0,14030000;']);
     sent.length = 0;
     s.onText(conn, 'vfo:0,0;');
@@ -778,7 +780,10 @@ t('in IQ, a VFO outside the span retunes the centre to it', () => {
     s.update({ mode: 'iq48' });
     control.length = 0;
     s.onText(conn, 'vfo:0,0,14100000;');   // 50 kHz away, span ±24 kHz
-    assert.deepStrictEqual(control, [{ frequency: 14100000 }]);
+    // And the page's own VFO comes to it, rather than staying as far off the new
+    // centre as it was off the old one.
+    assert.deepStrictEqual(control, [
+        { frequency: 14100000, iq: { seq: s.iqTuneSeq, frequency: 14100000 } }]);
 });
 
 t('in IQ, dds moves the centre and keeps a VFO still inside it', () => {
@@ -791,7 +796,8 @@ t('in IQ, dds moves the centre and keeps a VFO still inside it', () => {
     control.length = 0;
     sent.length = 0;
     s.onText(conn, 'dds:0,7060000;');
-    assert.deepStrictEqual(control, [{ frequency: 7060000 }]);
+    assert.deepStrictEqual(control, [
+        { frequency: 7060000, iq: { seq: s.iqTuneSeq, frequency: 7040000 } }]);
     assert.deepStrictEqual(sent, ['dds:0,7060000;'], 'the VFO stays on its signal');
     sent.length = 0;
     s.onText(conn, 'dds:0,7200000;');
@@ -809,6 +815,126 @@ t('leaving IQ brings the VFO back to the receiver', () => {
     s.onText(conn, 'iq_stop:0;');
     settle();
     assert.ok(sent.includes('vfo:0,0,7050000;'), sent.join('|'));
+});
+
+// --- the VFO the page listens to inside the stream ---------------------------
+
+/** A client taking 96 kHz of IQ, centred on 14.050 MHz, with nothing sent yet. */
+function inIQ() {
+    const w = iqServer();
+    w.s.update({ mode: 'usb', frequency: 14050000 });
+    w.s.onText(w.conn, 'iq_samplerate:96000;iq_start:0;');
+    w.settle();
+    w.s.update({ mode: 'iq96' });
+    w.control.length = 0;
+    w.sent.length = 0;
+    /** The page saying where its VFO is, having dealt with everything so far. */
+    w.page = (frequency, mode = 'usb', seq = w.s.iqTuneSeq) => w.s.update({ iqVfo: { seq, frequency, mode } });
+    return w;
+}
+
+t('in IQ, the page moving its VFO moves the client\'s', () => {
+    const { page, sent, control } = inIQ();
+    page(14032000);
+    assert.deepStrictEqual(sent, ['vfo:0,0,14032000;'], 'the marker and not the panorama');
+    page(14032000);
+    assert.strictEqual(sent.length, 1, 'said once');
+    assert.deepStrictEqual(control, [], 'and never sent back to the page');
+});
+
+t('in IQ, a client\'s own click coming back from the page is no news', () => {
+    const { s, conn, page, sent } = inIQ();
+    s.onText(conn, 'vfo:0,0,14032000;');
+    sent.length = 0;
+    page(14032000);
+    assert.deepStrictEqual(sent, []);
+});
+
+t('in IQ, a report from before the latest click does not drag the marker back', () => {
+    const { s, conn, page, sent } = inIQ();
+    s.onText(conn, 'vfo:0,0,14032000;');
+    const first = s.iqTuneSeq;
+    s.onText(conn, 'vfo:0,0,14033000;');
+    sent.length = 0;
+    page(14032000, 'usb', first);
+    assert.deepStrictEqual(sent, []);
+    // Nor when something else arrives while it is the last thing heard.
+    s.update({ frequency: 14050000, mode: 'iq96' });
+    assert.deepStrictEqual(sent, []);
+    page(14033000);
+    assert.deepStrictEqual(sent, []);
+});
+
+t('in IQ, where the page really put the VFO is what the client is told', () => {
+    // Too near the edge for the filter: the page stops it short.
+    const { s, conn, page, sent } = inIQ();
+    s.onText(conn, 'vfo:0,0,14098000;');
+    sent.length = 0;
+    page(14095300);
+    assert.deepStrictEqual(sent, ['vfo:0,0,14095300;']);
+});
+
+t('in IQ, a change of band is followed whichever half arrives first', () => {
+    for (const vfoFirst of [true, false]) {
+        const { s, page, sent } = inIQ();
+        page(14032000);
+        const parts = [() => page(7032000), () => s.update({ frequency: 7050000, mode: 'iq96' })];
+        if (!vfoFirst) parts.reverse();
+        for (const p of parts) p();
+        assert.strictEqual(s.listenHz(), 7032000, `vfo first: ${vfoFirst}`);
+        assert.strictEqual(sent.filter((l) => l.startsWith('vfo')).pop(), 'vfo:0,0,7032000;');
+    }
+});
+
+t('in IQ, a client\'s mode is the listening VFO\'s, and the stream goes on', () => {
+    // Sent to the receiver it would take it out of IQ, and end the very stream
+    // the client is drawing.
+    const { s, conn, control, sent } = inIQ();
+    s.onText(conn, 'modulation:0,cw;');
+    assert.deepStrictEqual(control, [{ iq: { seq: s.iqTuneSeq, mode: 'cwu' } }]);
+    assert.deepStrictEqual(sent, ['modulation:0,cw;']);
+    s.onText(conn, 'modulation:0,dsb;');
+    assert.strictEqual(control[1].iq.mode, 'dsb', 'which the receiver has not got');
+    s.onText(conn, 'modulation:0,wfm;');
+    assert.strictEqual(control.length, 2, 'and there is no wide FM to give');
+});
+
+t('in IQ, the page\'s mode is the client\'s, unless it already means that', () => {
+    const { s, conn, page, sent } = inIQ();
+    page(14050000, 'cwl');
+    assert.deepStrictEqual(sent, ['modulation:0,cw;']);
+    s.onText(conn, 'modulation:0,digu;');
+    sent.length = 0;
+    page(14050000, 'usb');
+    assert.deepStrictEqual(sent, [], 'DIGU is USB here, and stays DIGU there');
+    page(14050000, 'ecss');
+    assert.deepStrictEqual(sent, ['modulation:0,sam;']);
+});
+
+t('a client on audio is not moved by the page\'s IQ VFO', () => {
+    // WSJT-X, on a receiver its operator has put into IQ by hand.
+    const { s, conn, sent, control } = server();
+    s.update({ frequency: 14074000, mode: 'usb' });
+    s.onText(conn, 'audio_start:0;');
+    s.update({ mode: 'iq96' });
+    sent.length = 0;
+    control.length = 0;
+    s.update({ iqVfo: { seq: 0, frequency: 14080000, mode: 'cwu' } });
+    assert.deepStrictEqual(sent, []);
+    s.onText(conn, 'vfo:0,0,14076000;modulation:0,lsb;');
+    assert.deepStrictEqual(control, [{ frequency: 14076000 }, { mode: 'lsb' }]);
+});
+
+t('back out of IQ, the client is on the receiver\'s dial and mode again', () => {
+    const { s, conn, page, sent, settle } = inIQ();
+    page(14032000, 'cwu');
+    sent.length = 0;
+    s.onText(conn, 'iq_stop:0;');
+    settle();
+    s.update({ iqVfo: { seq: s.iqTuneSeq, frequency: null, mode: null } });
+    s.update({ frequency: 14050000, mode: 'usb' });
+    assert.ok(sent.includes('vfo:0,0,14050000;'), sent.join('|'));
+    assert.ok(sent.includes('modulation:0,usb;'), sent.join('|'));
 });
 
 // --- clients that will not take no for an answer (SDC) ----------------------

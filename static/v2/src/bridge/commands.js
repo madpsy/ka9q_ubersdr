@@ -35,9 +35,10 @@ import {
 } from '../controls/surfaces.js';
 import {
     MAX_FREQ, MIN_FREQ, MODES, MODE_BY_ID, SQUELCH_MAX, SQUELCH_MIN,
-    bandwidthLimits, squelchEnabled,
+    bandwidthLimits, isIQ, squelchEnabled,
 } from '../radio/constants.js';
 import { VFO_IDS, getVfos, selectVfo, stepVfo, moveVfo } from '../lib/vfos.js';
+import { IQ_VFO_MODES, iqVfoState, tuneIQVfo } from '../lib/iqVfo.js';
 
 // --- argument checking ------------------------------------------------------
 
@@ -703,6 +704,50 @@ export const COMMANDS = {
             else applied.push(id);
         }
         return { applied, refused };
+    },
+
+    /**
+     * iqtune — move the VFO being listened to inside an IQ stream.
+     *
+     *   { frequency?, mode?, center? }
+     *
+     * In IQ, `tune` moves the whole stream; this moves the IQ demodulator's
+     * selected VFO within it and leaves the stream alone. `mode` is one of the
+     * demodulator's, not the receiver's: `mode` the command would leave IQ.
+     *
+     * `center` retunes the receiver as well. In the one command because the VFO
+     * is kept as an offset from the centre: sent as a `tune` first, the offset
+     * would be worked out against wherever the receiver was before it.
+     *
+     * With the tuning locked a new centre is not taken, and nor is the rest of
+     * the command: it was for a stream that is not there. The reply says where
+     * things are, as it does for `tune`.
+     */
+    iqtune(args, ctx) {
+        const { tuning } = ctx.state();
+        if (!isIQ(tuning.mode)) throw new BridgeError(ERR.UNSUPPORTED, 'the receiver is not in an IQ mode');
+        const running = () => !!(ctx.iqDemodRunning && ctx.iqDemodRunning());
+
+        const frequency = number(args, 'frequency');
+        const center = number(args, 'center');
+        if (center !== null) inRange(center, MIN_FREQ, MAX_FREQ, 'center');
+        const mode = args.mode === undefined ? null : args.mode;
+        if (mode !== null && !IQ_VFO_MODES.includes(mode)) {
+            throw new BridgeError(ERR.BAD_ARGS, `no mode "${mode}" — one of ${IQ_VFO_MODES.join(', ')}`);
+        }
+        if (frequency === null && center === null && mode === null) {
+            throw new BridgeError(ERR.BAD_ARGS, 'nothing to tune');
+        }
+
+        const moves = center !== null && Math.round(center) !== tuning.frequency;
+        if (moves && ctx.actions.tuneRefused && ctx.actions.tuneRefused()) return iqVfoState(tuning, running());
+        const next = moves ? { ...tuning, frequency: Math.round(center) } : tuning;
+        // The VFO first: refused, it leaves the receiver where it was too.
+        if (!tuneIQVfo(next.frequency, { frequency, mode })) {
+            throw new BridgeError(ERR.BAD_ARGS, `frequency ${frequency} is outside the IQ stream`);
+        }
+        if (moves) ctx.actions.tuneTo({ frequency: next.frequency });
+        return iqVfoState(next, running());
     },
 };
 

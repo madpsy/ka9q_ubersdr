@@ -368,6 +368,28 @@ t('6 m is inside what a 60 MHz receiver advertises', () => {
 // these pin this end of it: what is asked of the page and when, what a client is
 // told, and that the receiver is always put back.
 
+/** Time that passes only when told to, running what falls due on the way. */
+function fakeClock() {
+    let at = 1000;
+    let jobs = [];
+    return {
+        now: () => at,
+        after(fn, ms) { const job = { fn, at: at + ms }; jobs.push(job); return () => { jobs = jobs.filter((x) => x !== job); }; },
+        pass(ms) {
+            const end = at + ms;
+            for (;;) {
+                const next = jobs.filter((x) => x.at <= end).sort((a, b) => a.at - b.at)[0];
+                if (!next) break;
+                jobs = jobs.filter((x) => x !== next);
+                at = Math.max(at, next.at);
+                next.fn();
+            }
+            at = end;
+        },
+        waiting: () => jobs.length,
+    };
+}
+
 /**
  * A server whose settle timer is in the test's hands, with a client attached
  * and the page's questions recorded. `settle()` runs the pending timer.
@@ -377,6 +399,7 @@ function iqServer(opts = {}) {
     const asks = [];
     const statuses = [];
     let timer = null;
+    const clock = fakeClock();
     const s = new TciServer({
         onControl: (c) => control.push(c),
         onIQ: (q) => asks.push(q),
@@ -385,6 +408,7 @@ function iqServer(opts = {}) {
             timer = { fn, ms };
             return () => { if (timer && timer.fn === fn) timer = null; };
         },
+        clock,
         ...opts,
     });
     const conn = fake();
@@ -397,7 +421,7 @@ function iqServer(opts = {}) {
         return !!t2;
     };
     return {
-        s, conn, control, asks, statuses, settle,
+        s, conn, control, asks, statuses, settle, clock,
         sent: conn.sent, frames: conn.frames,
         pending: () => !!timer,
         delay: () => (timer ? timer.ms : null),
@@ -455,7 +479,7 @@ t('before the page has said what is allowed, the request is repeated back', () =
     const { s, conn, sent } = iqServer();
     sent.length = 0;
     s.onText(conn, 'iq_samplerate:192000;');
-    assert.deepStrictEqual(sent, ['iq_samplerate:192000;']);
+    assert.deepStrictEqual(sent, ['if_limits:-96000,96000;', 'iq_samplerate:192000;']);
 });
 
 t('a rate that is not a TCI rate is answered with the one that stands', () => {
@@ -535,6 +559,108 @@ t('IQ frames flow once the receiver is in IQ, at its own rate', () => {
     assert.deepStrictEqual(sent, [], 'and only once');
 });
 
+t('no frame is longer than TCI\'s 4096 floats, and none of it is lost', () => {
+    // SDC's buffer is exactly that: a longer frame crashes it.
+    const joined = (list) => {
+        const out = [];
+        for (const f of list) {
+            const n = f.readUInt32LE(20);
+            assert.ok(n > 0 && n <= 4096, `${n} floats`);
+            assert.strictEqual(n % 2, 0, 'I and Q stay together');
+            assert.strictEqual(f.length, 64 + n * 4);
+            for (let i = 0; i < n; i++) out.push(f.readFloatLE(64 + i * 4));
+        }
+        return out;
+    };
+    const { s, conn, frames, settle, clock } = iqServer();
+    s.onText(conn, 'iq_samplerate:96000;iq_start:0;');
+    settle();
+    s.update({ mode: 'iq96' });
+    // 60 ms, in a view that does not start at the front of its buffer.
+    const whole = new Float32Array(11530);
+    whole.set(iqBlock(5760), 10);
+    const block = whole.subarray(10);
+    s.pushAudio(block, 5760, 96000);
+    clock.pass(60);
+    assert.strictEqual(frames.length, 3);
+    assert.deepStrictEqual(joined(frames), Array.from(block));
+
+    const a = server();
+    a.s.onText(a.conn, 'audio_start:0;');
+    a.s.pushAudio(new Float32Array(1440), 720, 12000);
+    assert.ok(a.frames.length > 1);
+    assert.ok(Math.abs(joined(a.frames).length / 2 - 2880) <= 4);
+});
+
+/** A server sending `rate` to a client, and when each frame reached it. */
+function streaming(rate) {
+    const x = iqServer();
+    x.s.onText(x.conn, `iq_samplerate:${rate};iq_start:0;`);
+    x.settle();
+    x.s.update({ mode: `iq${rate / 1000}` });
+    const times = [];
+    const { binary } = x.conn;
+    x.conn.binary = (buf) => { times.push(x.clock.now()); return binary(buf); };
+    const block = iqBlock(rate * 0.06);
+    return { ...x, times, block: () => x.s.pushAudio(block, block.length / 2, rate) };
+}
+const sentPairs = (frames) => frames.reduce((n, f) => n + f.readUInt32LE(20) / 2, 0);
+
+t('a block goes out evenly, not all at once', () => {
+    // SDC loses samples otherwise: a dozen frames at a time at 384 kHz.
+    const { clock, times, frames, block } = streaming(384000);
+    for (let i = 0; i < 50; i++) { block(); clock.pass(60); }
+    assert.strictEqual(sentPairs(frames), 50 * 23040, 'all of it');
+    const gaps = times.slice(1).map((x, i) => x - times[i]);
+    assert.ok(Math.min(...gaps) >= 1, `closest pair ${Math.min(...gaps)} ms`);
+    assert.ok(Math.max(...gaps) <= 6.5, `widest gap ${Math.max(...gaps)} ms`);
+});
+
+t('blocks arriving unevenly leave no standing delay', () => {
+    const { s, clock, frames, block } = streaming(192000);
+    let n = 0;
+    // Late then early by up to 45 ms, and three at once now and again.
+    for (let i = 0; i < 200; i++) {
+        block(); n++;
+        if (i % 50 === 20) { block(); block(); n += 2; clock.pass(120); }
+        clock.pass(i % 2 ? 105 : 15);
+        assert.ok(s.iqQueuedMs <= 200, `${s.iqQueuedMs} ms waiting`);
+    }
+    for (let i = 0; i < 20; i++) { block(); n++; clock.pass(60); }
+    assert.ok(s.iqQueuedMs <= 60, `${s.iqQueuedMs} ms still waiting`);
+    clock.pass(200);
+    assert.strictEqual(sentPairs(frames), n * 11520, 'and nothing lost');
+    assert.strictEqual(clock.waiting(), 0);
+});
+
+t('a long stall is caught up at once', () => {
+    const { s, clock, frames, block } = streaming(96000);
+    for (let i = 0; i < 20; i++) block();
+    assert.ok(s.iqQueuedMs <= 200);
+    clock.pass(300);
+    assert.strictEqual(sentPairs(frames), 20 * 5760);
+});
+
+t('nothing waiting is sent after iq_stop, or at the old rate', () => {
+    const { s, conn, clock, frames, block } = streaming(384000);
+    block();
+    let n = frames.length;
+    s.onText(conn, 'iq_stop:0;');
+    clock.pass(500);
+    assert.strictEqual(frames.length, n);
+    s.onText(conn, 'iq_start:0;');
+    block();
+    s.update({ mode: 'iq96' });
+    n = frames.length;
+    s.pushAudio(iqBlock(5760), 5760, 96000);
+    clock.pass(500);
+    assert.ok(frames.slice(n).every((f) => f.readUInt32LE(4) === 96000));
+    s.pushAudio(iqBlock(5760), 5760, 96000);
+    s.server = { removeAllListeners() {}, close() {} };
+    s.stop();
+    assert.strictEqual(clock.waiting(), 0);
+});
+
 t('a change of width is announced before its first frame', () => {
     const { s, conn, sent, settle } = iqServer();
     s.onText(conn, 'iq_start:0;');
@@ -544,7 +670,7 @@ t('a change of width is announced before its first frame', () => {
     s.update({ mode: 'iq192' });
     sent.length = 0;
     s.pushAudio(iqBlock(100), 100, 192000);
-    assert.deepStrictEqual(sent, ['iq_samplerate:192000;']);
+    assert.deepStrictEqual(sent, ['if_limits:-96000,96000;', 'iq_samplerate:192000;']);
 });
 
 t('the tail of the previous mode is not sent as IQ', () => {
@@ -662,7 +788,7 @@ t('a different width turned down while streaming keeps the one flowing', () => {
     sent.length = 0;
     s.iqResult({ seq: asks[1].seq, outcome: 'declined' });
     assert.strictEqual(s.iq, true, 'asked to change width, not to stop');
-    assert.deepStrictEqual(sent, ['iq_samplerate:96000;'], 'and told the rate it still has');
+    assert.deepStrictEqual(sent, ['if_limits:-48000,48000;', 'iq_samplerate:96000;'], 'and told the rate it still has');
 });
 
 t('a stale answer is ignored', () => {
@@ -770,6 +896,77 @@ t('in IQ, a click inside the panorama moves the VFO and not the receiver', () =>
     sent.length = 0;
     s.onText(conn, 'vfo:0,0;');
     assert.deepStrictEqual(sent, ['vfo:0,0,14030000;'], 'and reads back where it was put');
+});
+
+t('in IQ, a click sent as an offset moves the VFO too', () => {
+    // SDC's click: `if`, not `vfo`.
+    const { s, conn, control, sent, settle } = iqServer();
+    s.update({ mode: 'usb', frequency: 14050000 });
+    s.onText(conn, 'iq_samplerate:96000;if:0,0,0;iq_start:0;');
+    settle();
+    s.update({ mode: 'iq96' });
+    control.length = 0;
+    sent.length = 0;
+    s.onText(conn, 'if:0,0,-7916;');
+    assert.deepStrictEqual(control, [{ iq: { seq: s.iqTuneSeq, frequency: 14042084 } }]);
+    assert.deepStrictEqual(sent, ['vfo:0,0,14042084;', 'if:0,0,-7916;']);
+    control.length = 0;
+    sent.length = 0;
+    s.onText(conn, 'if:0,0;if:0,0,60000;if:0,0,x;if:1,0,500;if:0,1,500;');
+    assert.deepStrictEqual(control, [], 'asking, or a place outside the stream, moves nothing');
+    assert.deepStrictEqual(sent, ['if:0,0,-7916;', 'if:0,0,-7916;', 'if:0,0,-7916;', 'if:1,0,0;', 'if:0,1,0;']);
+});
+
+t('a wide stream lets the client\'s VFO go as far as it reaches', () => {
+    // Told 48 kHz either way in a 192 kHz panorama, SDC recentres the receiver
+    // for a click further out.
+    const { s, conn, control, sent, settle } = iqServer();
+    s.update({ mode: 'usb', frequency: 14040000 });
+    s.onText(conn, 'iq_samplerate:192000;iq_start:0;');
+    settle();
+    s.update({ mode: 'iq192' });
+    assert.strictEqual(sent.filter((x) => x === 'if_limits:-96000,96000;').length, 1, 'said once');
+    control.length = 0;
+    s.onText(conn, 'if:0,0,71518;');
+    assert.deepStrictEqual(control, [{ iq: { seq: s.iqTuneSeq, frequency: 14111518 } }]);
+    const late = fake();
+    s.accept(late);
+    assert.ok(late.sent.includes('if_limits:-96000,96000;'), 'and to whoever joins');
+    // Never less than it always was, and back to that when the stream narrows.
+    s.onText(conn, 'iq_samplerate:48000;');
+    assert.ok(sent.includes('if_limits:-48000,48000;'));
+});
+
+t('the offset a client sends with every start leaves the VFO alone', () => {
+    const { s, conn, control, sent, settle } = iqServer();
+    s.update({ mode: 'usb', frequency: 14050000 });
+    s.onText(conn, 'if:0,0,0;iq_start:0;');
+    settle();
+    s.update({ mode: 'iq96' });
+    s.onText(conn, 'if:0,0,-5000;');
+    control.length = 0;
+    sent.length = 0;
+    s.onText(conn, 'iq_stop:0;if:0,0,0;iq_start:0;');
+    assert.deepStrictEqual(control, []);
+    assert.ok(sent.includes('if:0,0,-5000;'), 'and the client is told where it is');
+});
+
+t('a client starting IQ on a receiver already in it is told where the VFO is', () => {
+    const { s, conn, sent } = iqServer();
+    s.update({ mode: 'iq96', frequency: 14050000 });
+    s.update({ iqVfo: { seq: s.iqTuneSeq, frequency: 14042000, mode: 'cwu' } });
+    sent.length = 0;
+    s.onText(conn, 'if:0,0,0;iq_start:0;');
+    assert.ok(sent.includes('vfo:0,0,14042000;'), sent.join(' '));
+});
+
+t('outside IQ there is no offset, and asking for one does not retune', () => {
+    const { s, conn, control, sent } = iqServer();
+    s.update({ mode: 'usb', frequency: 14050000 });
+    sent.length = 0;
+    s.onText(conn, 'if:0,0,1500;');
+    assert.deepStrictEqual(control, []);
+    assert.deepStrictEqual(sent, ['if:0,0,0;']);
 });
 
 t('in IQ, a VFO outside the span retunes the centre to it', () => {

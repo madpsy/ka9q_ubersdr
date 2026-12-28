@@ -27,7 +27,8 @@
 //     ready;  start;
 //
 // Afterwards each side sends changes as they happen, in the same `name:args;`
-// form. What arrives that this acts on is `vfo`/`dds` (retune), `modulation`
+// form. What arrives that this acts on is `vfo`/`dds` (retune), `if` (the VFO
+// again, as an offset from `dds`: what SDC sends for a click), `modulation`
 // (mode), and `audio_start`/`audio_stop`.
 //
 // ── Two receivers, one radio ───────────────────────────────────────────────
@@ -98,6 +99,14 @@ const DEFAULT_PORT = 60001;
 // Python server before this one declared 48 k and resampled to it as well.
 const AUDIO_RATE = 48000;
 
+// The most floats in one binary frame, audio or IQ. TCI's stream structure is a
+// header and `uint8_t data[16384]` (TCI Protocol 2.1), and SDC takes it at its
+// word: longer frames corrupt its heap, and it dies a second or so into the
+// stream. The receiver's blocks are up to 60 ms, which is 11520
+// floats at 96 kHz and past 4096 even as 48 kHz audio. Even, so I and Q (and
+// left and right) are never parted.
+const MAX_FRAME_FLOATS = 4096;
+
 // Above this much unwritten audio the client is not keeping up. Roughly two
 // thirds of a second at 48 kHz stereo float32 — long enough to ride out a
 // scheduler hiccup, short enough that what does arrive is not minutes stale.
@@ -109,8 +118,25 @@ const BACKLOG_BYTES = 256 * 1024;
 // from a panorama is a visible stripe.
 const IQ_BACKLOG_SEC = 0.5;
 
+// IQ is sent evenly rather than as it arrives. The receiver's blocks are up to
+// 60 ms, which at 384 kHz is a dozen frames back to back, and SDC has nowhere
+// to put that many: it lights OVF over its waterfall and throws samples away,
+// most of the time at that rate. A radio sends a frame as soon as it has one, so
+// that is what clients are built for.
+//
+// This is how much may be waiting to go out before it is hurried along, and
+// before it is simply sent: a block early, or two, after a stall.
+const IQ_QUEUE_MS = 70;
+const IQ_QUEUE_MAX_MS = 200;
+
 // TCI's IQ rates, which are also the receiver's wide IQ presets one for one.
 const IQ_RATES = [48000, 96000, 192000, 384000];
+
+// How often a port somebody else has is tried again.
+const PORT_RETRY_MS = 2000;
+
+// What clients are told, at least, of how far their VFO may go from the centre.
+const IF_LIMIT = 48000;
 
 // How long a burst of IQ commands is given to settle before the page is asked.
 // Clients send `iq_samplerate` and `iq_start` back to back, in either order and
@@ -324,6 +350,20 @@ function iqHeader(receiver, sampleRate, floats) {
     return header;
 }
 
+/** Interleaved float32 as TCI frames, none longer than a client has room for. */
+function streamFrames(header, pcm, floats, sampleRate) {
+    const out = [];
+    for (let at = 0; at < floats; at += MAX_FRAME_FLOATS) {
+        const n = Math.min(MAX_FRAME_FLOATS, floats - at);
+        // A view of the right bytes: `pcm` may be part of a larger buffer.
+        out.push(Buffer.concat([
+            header(0, sampleRate, n),
+            Buffer.from(pcm.buffer, pcm.byteOffset + at * 4, n * 4),
+        ]));
+    }
+    return out;
+}
+
 /** Splits a frame into its commands. Same wire format as tci.js. */
 function parseFrame(text) {
     const out = [];
@@ -356,7 +396,7 @@ class TciServer {
      * back through `iqResult` carrying the same `seq`. `defer` is the timer the
      * settle delay runs on, `(fn, ms) => cancel`; a test passes its own.
      */
-    constructor({ port, host, deviceName, onControl, onStatus, onIQ, defer } = {}) {
+    constructor({ port, host, deviceName, onControl, onStatus, onIQ, defer, clock } = {}) {
         this.port = Number(port) || DEFAULT_PORT;
         // Loopback by default. This hands out the receiver's audio and lets
         // whoever connects retune it, so it opens to the whole network only if
@@ -370,6 +410,19 @@ class TciServer {
             const timer = setTimeout(fn, ms);
             return () => clearTimeout(timer);
         });
+
+        // The same for IQ's pace, kept apart because it runs all the time.
+        this.clock = clock || {
+            now: () => performance.now(),
+            after: (fn, ms) => {
+                const timer = setTimeout(fn, ms);
+                return () => clearTimeout(timer);
+            },
+        };
+        this.iqQueue = [];               // frames waiting their turn: { frame, ms }
+        this.iqQueuedMs = 0;             // how long all of them last
+        this.iqDue = 0;                  // when the first of them goes
+        this.iqTimer = null;
 
         this.server = null;
         this.clients = new Set();
@@ -417,6 +470,9 @@ class TciServer {
         this.iqCancel = null;            // the settle timer, while one runs
         this.iqOwned = null;             // the IQ mode this server put the receiver in
         this.modeBeforeIQ = null;        // what to put it back to
+        this.wanted = false;             // started, whether or not the port is ours yet
+        this.portRetry = null;           // the timer that tries a taken port again
+        this.ifLimit = IF_LIMIT;         // clients' VFO limit either side of the centre
         this.iqSentRate = null;          // the rate clients were last told frames come at
         this.iqHeld = false;             // the client said iq_stop; kept for IQ_LINGER_MS
         this.iqLinger = null;            // the timer that ends a held IQ
@@ -437,6 +493,9 @@ class TciServer {
 
     start() {
         if (this.server) return Promise.resolve(true);
+        this.wanted = true;
+        if (this.portRetry) { this.portRetry(); this.portRetry = null; }
+        const was = this.error;
         this.error = null;
         return new Promise((resolve) => {
             const server = createWsServer({ onConnection: (conn) => this.accept(conn) });
@@ -446,14 +505,27 @@ class TciServer {
                 // EADDRINUSE 127.0.0.1:60001" is not what the operator needs to
                 // read in a panel.
                 this.error = err.code === 'EADDRINUSE'
-                    ? `port ${this.port} is already in use`
+                    ? `port ${this.port} is already in use — waiting for it`
                     : err.message;
-                this.server = null;
                 try { server.close(); } catch (e) { /* never listened */ }
-                this.report();
+                if (!this.wanted) { this.error = null; resolve(false); return; }
+                // Often this app's own doing: another receiver's window has the
+                // port, and the operator is about to close it. Given up on, the
+                // client would find nobody there until the surface was switched
+                // off and on.
+                if (err.code === 'EADDRINUSE') {
+                    this.portRetry = this.defer(() => { this.portRetry = null; this.start(); }, PORT_RETRY_MS);
+                }
+                if (this.error !== was) this.report();
                 resolve(false);
             });
             server.listen(this.port, this.host, () => {
+                // Switched off, or started twice, while the port was opening.
+                if (!this.wanted || this.server) {
+                    server.close();
+                    resolve(!!this.server);
+                    return;
+                }
                 this.server = server;
                 this.report();
                 resolve(true);
@@ -465,6 +537,9 @@ class TciServer {
         // Before the clients go, so the receiver is put back where it was:
         // switching the surface off must not leave it streaming IQ to nobody.
         this.endIQ({ tell: false });
+        this.wanted = false;
+        this.error = null;
+        if (this.portRetry) { this.portRetry(); this.portRetry = null; }
         const server = this.server;
         this.server = null;
         for (const conn of Array.from(this.clients)) conn.close(1001, 'server stopping');
@@ -587,9 +662,8 @@ class TciServer {
             'trx_count:2;',
             'channel_count:2;',
             `vfo_limits:${this.minFrequency},${this.maxFrequency};`,
-            // The IF passband a client may place itself within, either side of
-            // the tuned frequency.
-            'if_limits:-48000,48000;',
+            // How far from the centre a client may put its VFO.
+            `if_limits:-${this.ifLimit},${this.ifLimit};`,
             `modulations_list:${MODULATIONS};`,
             `audio_samplerate:${AUDIO_RATE};`,
             `iq_samplerate:${this.reportedIQRate()};`,
@@ -642,6 +716,10 @@ class TciServer {
                 // behaves. In IQ it is the centre of what is being sent.
                 if (args.length >= 2) this.tuneCentre(rx, parseInt(args[1], 10));
                 else conn.text(`dds:${rx},${this.frequency};`);
+                break;
+            case 'if':
+                // if:<rx>,<vfo>,<offset> to set; if:<rx>,<vfo> to ask.
+                this.offsetFromClient(conn, rx, args);
                 break;
             case 'modulation':
                 if (args.length >= 2) this.modeFromClient(rx, String(args[1]).toLowerCase());
@@ -738,6 +816,26 @@ class TciServer {
         this.broadcast(`dds:0,${hz};`);
         this.broadcast(`vfo:0,0,${hz};`);
         this.retune(hz);
+    }
+
+    /**
+     * `if`: the VFO as an offset from the centre, which is how SDC says where
+     * in its panorama was clicked. Always answered with the offset as it stands.
+     *
+     * Only while IQ flows. Outside it the receiver is tuned where it listens,
+     * so there is nothing to be offset from. Nor between an iq_stop and the
+     * iq_start that follows: SDC sends `if:0,0,0` with every start, a default
+     * and not a click, and it would pull the operator's VFO to the centre.
+     */
+    offsetFromClient(conn, rx, args) {
+        const vfo = args.length > 1 ? parseInt(args[1], 10) : 0;
+        const offset = args.length > 2 ? parseInt(args[2], 10) : NaN;
+        const span = this.iqHeld ? null : this.iqActiveRate();
+        if (rx === 0 && vfo === 0 && span && Math.abs(offset) <= span / 2) {
+            this.tuneFromClient(rx, vfo, this.frequency + offset);
+        }
+        const now = rx === 0 && vfo === 0 ? this.listenHz() - this.frequency : 0;
+        conn.text(`if:${rx},${vfo},${now};`);
     }
 
     /**
@@ -839,6 +937,15 @@ class TciServer {
 
     announceIQRate(rate) {
         this.iqSentRate = rate;
+        // The VFO may go as far as the stream does, and TCI sends the limits
+        // again when the rate changes. Held at 48 kHz, SDC answers
+        // a click further out in a wide panorama by moving the centre — the
+        // whole picture jumps, for a signal it already had.
+        const limit = Math.max(IF_LIMIT, rate / 2);
+        if (limit !== this.ifLimit) {
+            this.ifLimit = limit;
+            this.broadcast(`if_limits:-${limit},${limit};`);
+        }
         this.broadcast(`iq_samplerate:${rate};`);
     }
 
@@ -883,6 +990,7 @@ class TciServer {
      * is only restarting. See IQ_LINGER_MS.
      */
     holdIQ() {
+        this.dropIQQueue();
         this.broadcast('iq_stop:0;');
         if (!this.iq || this.iqHeld) return;
         this.iqHeld = true;
@@ -928,6 +1036,9 @@ class TciServer {
         // the receiver is in IQ, which may be after the operator has answered
         // a dialog; until then a client simply has nothing to draw yet.
         this.broadcast('iq_start:0;');
+        // Already in IQ: the page may have its VFO anywhere in the stream, and
+        // need not say so again until it moves.
+        this.followPageVfo();
         this.askForIQ();
         this.report();
     }
@@ -1003,6 +1114,7 @@ class TciServer {
     endIQ({ tell }) {
         if (this.iqCancel) { this.iqCancel(); this.iqCancel = null; }
         if (this.iqLinger) { this.iqLinger(); this.iqLinger = null; }
+        this.dropIQQueue();
         // A held stream's client was told by the iq_stop that started the
         // hold; it still hears where its VFO went, below.
         const held = this.iqHeld;
@@ -1126,8 +1238,8 @@ class TciServer {
      * Audio from the receiver: interleaved stereo float32 at whatever rate the
      * mode runs at.
      *
-     * Resampled to 48 kHz, wrapped in its header and sent as one binary frame
-     * per block. A client too slow to drain what it has already been sent is
+     * Resampled to 48 kHz and sent as binary frames, each with its header. A
+     * client too slow to drain what it has already been sent is
      * skipped rather than queued behind: audio being fed to a decoder is worth
      * nothing late, and a growing kernel buffer is how a stalled client takes
      * the whole process's memory with it.
@@ -1144,15 +1256,12 @@ class TciServer {
         const resampled = this.resampler.process(pcm, frames, sampleRate, AUDIO_RATE);
         if (!resampled.length) return false;
 
-        // A view of the right bytes, not a copy of them: `process` may return
-        // a subarray of a larger buffer.
-        const body = Buffer.from(resampled.buffer, resampled.byteOffset, resampled.byteLength);
-        const frame = Buffer.concat([audioHeader(0, AUDIO_RATE, resampled.length), body]);
+        const out = streamFrames(audioHeader, resampled, resampled.length, AUDIO_RATE);
 
         let sent = false;
         for (const conn of Array.from(this.clients)) {
             if (conn.socket.writableLength > BACKLOG_BYTES) { this.dropped++; continue; }
-            conn.binary(frame);
+            for (const frame of out) conn.binary(frame);
             sent = true;
         }
         return sent;
@@ -1168,17 +1277,69 @@ class TciServer {
      * announced is announced before its first frame, so a client that reads
      * the rate from the text side rather than the header still sees the
      * truth when the width changes.
+     *
+     * Frames leave at the stream's own pace: see IQ_QUEUE_MS.
      */
     pushIQ(pcm, frames, sampleRate) {
         if (!IQ_RATES.includes(sampleRate)) return false;
         const floats = Math.min(frames * 2, pcm.length);
         if (!floats) return false;
-        if (sampleRate !== this.iqSentRate) this.announceIQRate(sampleRate);
+        if (sampleRate !== this.iqSentRate) {
+            // What is left at the old rate would arrive after the new one was
+            // announced.
+            this.dropIQQueue();
+            this.announceIQRate(sampleRate);
+        }
 
-        const body = Buffer.from(pcm.buffer, pcm.byteOffset, floats * 4);
-        const frame = Buffer.concat([iqHeader(0, sampleRate, floats), body]);
-        const limit = Math.max(BACKLOG_BYTES, sampleRate * 2 * 4 * IQ_BACKLOG_SEC);
+        if (!this.iqQueue.length) this.iqDue = Math.max(this.iqDue, this.clock.now());
+        for (const frame of streamFrames(iqHeader, pcm, floats, sampleRate)) {
+            const ms = ((frame.length - 64) / 8 / sampleRate) * 1000;
+            this.iqQueue.push({ frame, ms });
+            this.iqQueuedMs += ms;
+        }
+        return this.pumpIQ();
+    }
 
+    /**
+     * Send the IQ frames whose time has come, and come back for the next.
+     *
+     * Each takes as long as it lasts, less a tenth while more than a block is
+     * waiting, so a queue that built up over a late block or a slower clock
+     * drains instead of becoming a standing delay. A timer that comes late
+     * sends all it owes, which is still a few frames rather than the block.
+     */
+    pumpIQ() {
+        if (this.iqTimer) { this.iqTimer(); this.iqTimer = null; }
+        const now = this.clock.now();
+        let sent = false;
+        while (this.iqQueue.length) {
+            // Far too much waiting: out at once, and not counted as its turn.
+            const hurry = this.iqQueuedMs > IQ_QUEUE_MAX_MS;
+            if (!hurry && this.iqDue > now) break;
+            const { frame, ms } = this.iqQueue.shift();
+            if (!hurry) this.iqDue += this.iqQueuedMs > IQ_QUEUE_MS ? ms * 0.9 : ms;
+            this.iqQueuedMs -= ms;
+            if (this.sendIQ(frame)) sent = true;
+        }
+        if (this.iqQueue.length) {
+            this.iqTimer = this.clock.after(() => { this.iqTimer = null; this.pumpIQ(); },
+                Math.max(1, this.iqDue - now));
+        } else {
+            this.iqQueuedMs = 0;
+        }
+        return sent;
+    }
+
+    dropIQQueue() {
+        if (this.iqTimer) { this.iqTimer(); this.iqTimer = null; }
+        this.iqQueue = [];
+        this.iqQueuedMs = 0;
+        this.iqDue = 0;
+    }
+
+    /** One IQ frame to every client keeping up. */
+    sendIQ(frame) {
+        const limit = Math.max(BACKLOG_BYTES, frame.readUInt32LE(4) * 2 * 4 * IQ_BACKLOG_SEC);
         let sent = false;
         for (const conn of Array.from(this.clients)) {
             if (conn.socket.writableLength > limit) { this.dropped++; continue; }
@@ -1190,6 +1351,6 @@ class TciServer {
 }
 
 module.exports = {
-    TciServer, Resampler, audioHeader, iqHeader, parseFrame, grantIQRate, iqModeFor, iqRateOf,
+    TciServer, Resampler, MAX_FRAME_FLOATS, audioHeader, iqHeader, parseFrame, grantIQRate, iqModeFor, iqRateOf,
     FROM_CLIENT, TO_CLIENT, AUDIO_RATE, DEFAULT_PORT, IQ_RATES, IQ_SETTLE_MS, IQ_LINGER_MS,
 };

@@ -15,6 +15,7 @@ node cacheversion.test.js
 node tci.test.js
 node slices.test.js
 node tciserver.test.js
+node tciport.test.js
 node surface.test.js
 node wsserver.test.js
 node tuningrange.test.js

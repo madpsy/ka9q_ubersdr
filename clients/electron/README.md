@@ -442,13 +442,20 @@ one where no receiver window ever appears.
   resampled to the 48 kHz those clients expect. `wsserver.js` is a WebSocket
   server in about as little as RFC 6455 allows, because Node has none and this
   client has no runtime dependencies; `tciserver.js` is the protocol on top.
+  No binary frame carries more than 4096 floats, TCI's own limit: SDC crashes
+  on a longer one.
+  IQ frames leave evenly rather than a block at a time, which overran SDC at
+  384 kHz (its OVF light, and lost samples).
 
   It listens on 127.0.0.1 unless told otherwise, since it hands out audio and
-  lets whoever connects retune the receiver.
+  lets whoever connects retune the receiver. Each receiver window has a server of its
+  own, all on the same port: the first has it, and another takes over within a
+  couple of seconds of its closing.
 
   A client taking **IQ** (SDC) has a VFO inside the stream, and it is kept with
   the one selected in the page's IQ Demodulator panel, both ways: a click on a
-  signal in SDC moves that VFO to it, dragging that VFO moves SDC's marker, and
+  signal in SDC moves that VFO to it (SDC sends it as `if`, an offset from the
+  centre; `vfo` does the same), dragging that VFO moves SDC's marker, and
   the mode goes along. The stream's centre stays put, so the panorama does not
   jump; a frequency outside it retunes the receiver. The IQ Demodulator has to
   be running for the signal to be heard, and a client does not start it. It
@@ -456,8 +463,8 @@ one where no receiver window ever appears.
   click is only echoed, and a mode change is not acted on while IQ flows — it
   used to go to the receiver, which ended the stream. Clients on audio (WSJT-X,
   JTDX) tune the receiver itself, as ever.
-  Tests: `test/tciserver.test.js` (the protocol) and `test/surface.test.js`
-  (the preload, between the server and a page).
+  Tests: `test/tciserver.test.js` (the protocol), `test/tciport.test.js` (the
+  port) and `test/surface.test.js` (the preload, between the server and a page).
 
   The audio never passes through the volume and mute controls: it is tapped
   ahead of them (the `audio` command, API 1.4), so muting the speakers does not

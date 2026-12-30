@@ -113,6 +113,7 @@ func LoadSessionRecords(db *sql.DB, startTime, endTime time.Time, authMethods []
 		); err != nil {
 			return nil, fmt.Errorf("session scan: %w", err)
 		}
+		rec.UserSessionID = originalSessionID(rec.ID, rec.UserSessionID)
 		rec.StartedAt = time.Unix(startedAt, 0).UTC()
 		rec.LastSeen = time.Unix(lastSeen, 0).UTC()
 		if endedAt.Valid {

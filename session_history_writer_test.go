@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -159,5 +161,174 @@ func TestOpenSessionsSweptOnStartup(t *testing.T) {
 	}
 	if endedAt != lastSeen.Unix() {
 		t.Errorf("ended_at = %d, want %d (the last time it was seen)", endedAt, lastSeen.Unix())
+	}
+}
+
+// ─── the same id coming back ──────────────────────────────────────────────────
+
+var returnBase = time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC)
+
+func returnAt(minutes float64) time.Time {
+	return returnBase.Add(time.Duration(minutes * float64(time.Minute)))
+}
+
+// visit is one connection by id. FirstSeen is when the server first met the id,
+// which the session manager remembers across disconnects.
+func visit(w *sessionHistoryWriter, id, band string, firstSeen, from, to time.Time) {
+	w.recordActive(SessionActivityEntry{
+		UserSessionID: id, ClientIP: "198.51.100.7", SessionTypes: []string{"audio"},
+		Bands: []string{band}, Modes: []string{"usb"}, Protocol: "kiwi",
+		CreatedAt: from, FirstSeen: firstSeen,
+	}, from.Unix())
+	w.closeSession(id, map[string]bool{band: true}, nil, to.Unix())
+}
+
+func loadAll(t *testing.T, mgr *DBManager) []SessionHistoryRecord {
+	t.Helper()
+	recs, err := LoadSessionRecords(mgr.ReadDB(), returnAt(-1e5), returnAt(1e5), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return recs
+}
+
+func spans(recs []SessionHistoryRecord) []string {
+	var out []string
+	for _, r := range recs {
+		end := "open"
+		if r.EndedAt != nil {
+			end = r.EndedAt.Format("15:04:05")
+		}
+		out = append(out, r.StartedAt.Format("15:04:05")+"-"+end)
+	}
+	return out
+}
+
+func TestReturningIDStartsANewRowAfterAGap(t *testing.T) {
+	const id = "kiwi-1757000000-198.51.100.7"
+	for _, tc := range []struct {
+		name string
+		gap  float64 // minutes away
+		want []string
+	}{
+		{"blip", 0.5, []string{"09:00:00-09:15:30"}},
+		{"exactly the grace", 1, []string{"09:00:00-09:16:00"}},
+		{"just past the grace", 61.0 / 60, []string{"09:00:00-09:05:00", "09:06:01-09:16:01"}},
+		{"two hours", 120, []string{"09:00:00-09:05:00", "11:05:00-11:15:00"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mgr := newSessionStatsTestDB(t)
+			w := newSessionHistoryWriter(mgr.DB(), nil)
+			visit(w, id, "20m", returnAt(0), returnAt(0), returnAt(5))
+			visit(w, id, "40m", returnAt(0), returnAt(5+tc.gap), returnAt(15+tc.gap))
+
+			recs := loadAll(t, mgr)
+			if got := spans(recs); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("sessions = %v, want %v", got, tc.want)
+			}
+			for _, r := range recs {
+				if r.UserSessionID != id {
+					t.Errorf("read back id %q, want the client's own %q", r.UserSessionID, id)
+				}
+			}
+			// Bands stay with the visit that was on them.
+			if len(recs) == 2 && (!reflect.DeepEqual(recs[0].Bands, []string{"20m"}) || !reflect.DeepEqual(recs[1].Bands, []string{"40m"})) {
+				t.Errorf("bands = %v then %v, want [20m] then [40m]", recs[0].Bands, recs[1].Bands)
+			}
+		})
+	}
+}
+
+func TestReturningIDManyTimes(t *testing.T) {
+	mgr := newSessionStatsTestDB(t)
+	w := newSessionHistoryWriter(mgr.DB(), nil)
+	for i := 0; i < 50; i++ {
+		visit(w, "kiwi-1-198.51.100.7", "20m", returnAt(0), returnAt(float64(i*10)), returnAt(float64(i*10+2)))
+	}
+	recs := loadAll(t, mgr)
+	if len(recs) != 50 {
+		t.Fatalf("%d sessions, want 50", len(recs))
+	}
+	for _, r := range recs {
+		if d := r.EndedAt.Sub(r.StartedAt); d != 2*time.Minute || r.UserSessionID != "kiwi-1-198.51.100.7" {
+			t.Fatalf("session %d: id %q lasting %v, want 2m under the client's id", r.ID, r.UserSessionID, d)
+		}
+	}
+	if n := countRows(t, mgr, `SELECT COUNT(*) FROM session_band`); n != 50 {
+		t.Errorf("%d band rows, want one per visit", n)
+	}
+}
+
+// A client refused for an hour before it got a slot was not connected for it.
+func TestSessionStartsWhenConnectedNotWhenFirstSeen(t *testing.T) {
+	mgr := newSessionStatsTestDB(t)
+	visit(newSessionHistoryWriter(mgr.DB(), nil), "kiwi-1-198.51.100.7", "20m", returnAt(0), returnAt(60), returnAt(65))
+	if got, want := spans(loadAll(t, mgr)), []string{"10:00:00-10:05:00"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("sessions = %v, want %v", got, want)
+	}
+}
+
+// A connection that outlives the record of its end (the end of the previous one
+// was logged late, or a snapshot was taken mid-teardown) carries on in its row.
+func TestLateEndDoesNotSplitALiveSession(t *testing.T) {
+	mgr := newSessionStatsTestDB(t)
+	w := newSessionHistoryWriter(mgr.DB(), nil)
+	entry := SessionActivityEntry{UserSessionID: "u", ClientIP: "198.51.100.7", CreatedAt: returnAt(1), FirstSeen: returnAt(0)}
+	w.recordActive(entry, returnAt(1).Unix())
+	w.closeSession("u", nil, nil, returnAt(1.1).Unix())
+	w.recordActive(entry, returnAt(6).Unix()) // next snapshot, five minutes on
+	if got, want := spans(loadAll(t, mgr)), []string{"09:01:00-open"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("sessions = %v, want %v", got, want)
+	}
+}
+
+func TestReturningIDAcrossARestart(t *testing.T) {
+	mgr := newSessionStatsTestDB(t)
+	first := newSessionHistoryWriter(mgr.DB(), nil)
+	first.recordActive(SessionActivityEntry{UserSessionID: "u", ClientIP: "198.51.100.7", CreatedAt: returnAt(0)}, returnAt(0).Unix())
+	first.touchOpenSessions(returnAt(10).Unix())
+	// The process dies; the client is back twenty minutes later.
+	second := newSessionHistoryWriter(mgr.DB(), nil)
+	second.sweepOpenSessions()
+	visit(second, "u", "20m", returnAt(30), returnAt(30), returnAt(40))
+	if got, want := spans(loadAll(t, mgr)), []string{"09:00:00-09:10:00", "09:30:00-09:40:00"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("sessions = %v, want %v", got, want)
+	}
+}
+
+func TestOriginalSessionID(t *testing.T) {
+	for _, tc := range []struct {
+		id           int64
+		stored, want string
+	}{
+		{7, "abc", "abc"}, {7, "abc#7", "abc"}, {8, "abc#7", "abc#7"}, {7, "abc#17", "abc#17"}, {7, "abc#7#7", "abc#7"},
+	} {
+		if got := originalSessionID(tc.id, tc.stored); got != tc.want {
+			t.Errorf("originalSessionID(%d, %q) = %q, want %q", tc.id, tc.stored, got, tc.want)
+		}
+	}
+}
+
+// What an operator saw: 110 clients taking turns on 30 slots, each keeping its
+// id, drawn as nearly all of them connected at once.
+func TestActivityChartDoesNotCountTimeAway(t *testing.T) {
+	mgr := newSessionStatsTestDB(t)
+	w := newSessionHistoryWriter(mgr.DB(), nil)
+	const clients, slots, turn = 110, 30, 5 // five minutes on, then to the back of the queue
+	for m := 0; m < 240; m += turn {
+		for s := 0; s < slots; s++ {
+			c := (m/turn*slots + s) % clients
+			visit(w, fmt.Sprintf("kiwi-%d-198.51.100.7", c), "20m", returnAt(0),
+				returnAt(float64(m)).Add(time.Second), returnAt(float64(m+turn)).Add(-time.Second))
+		}
+	}
+	peak := 0
+	for _, b := range SessionBucketsFromRecords(loadAll(t, mgr), returnAt(0), returnAt(240), 1) {
+		if n := b["auth_breakdown"].(map[string]int)["regular"]; n > peak {
+			peak = n
+		}
+	}
+	if peak != slots {
+		t.Errorf("chart peaks at %d, want the %d that were connected", peak, slots)
 	}
 }

@@ -3,6 +3,8 @@ package main
 import (
 	"database/sql"
 	"log"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -17,8 +19,19 @@ import (
 // whole session, and the periodic heartbeat is a single UPDATE across every open
 // row rather than a row per active session.
 //
+// An id can come back, though: kiwirecorder keeps one for the life of the
+// process, and a browser tab left open reconnects with its own. A return within
+// sessionReconnectGrace is the same session. A later one is a new session with a
+// row of its own, so the time away is not counted as time connected; see
+// retireEndedSession.
+//
 // See session_history_migration.go for the one-off conversion of the legacy
 // `sessions` snapshot log into this shape.
+
+// sessionReconnectGrace is how long a listener can be gone and still be carrying
+// on the same session, in seconds: long enough for a network blip or a page
+// reopening its sockets, short enough not to matter on the activity graph.
+const sessionReconnectGrace = 60
 
 type sessionHistoryWriter struct {
 	db     *sql.DB
@@ -61,11 +74,12 @@ func (w *sessionHistoryWriter) recordActive(entry SessionActivityEntry, now int6
 		return
 	}
 
+	// When this connection was made, not entry.FirstSeen: the session manager
+	// remembers that across disconnects, and sets it even for an attempt it then
+	// refuses because the receiver is full.
 	startedAt := now
-	for _, candidate := range []int64{unixOrZero(entry.FirstSeen), unixOrZero(entry.CreatedAt)} {
-		if candidate > 0 && candidate < startedAt {
-			startedAt = candidate
-		}
+	if created := unixOrZero(entry.CreatedAt); created > 0 && created < startedAt {
+		startedAt = created
 	}
 
 	country, countryCode := entry.Country, entry.CountryCode
@@ -100,6 +114,11 @@ func (w *sessionHistoryWriter) recordActive(entry SessionActivityEntry, now int6
 		return
 	}
 	defer tx.Rollback()
+	retired, err := retireEndedSession(tx, entry.UserSessionID, startedAt)
+	if err != nil {
+		log.Printf("[session history] retiring earlier session %s: %v", entry.UserSessionID, err)
+		return
+	}
 	uaID, err := userAgentIDTx(tx, w.parser, entry.UserAgent)
 	if err != nil {
 		log.Printf("[session history] interning user agent: %v", err)
@@ -142,12 +161,47 @@ func (w *sessionHistoryWriter) recordActive(entry SessionActivityEntry, now int6
 		return
 	}
 
+	if retired {
+		w.mu.Lock()
+		delete(w.ids, entry.UserSessionID) // it named the retired row
+		w.mu.Unlock()
+	}
+
 	sessionID, err := w.sessionID(entry.UserSessionID)
 	if err != nil {
 		log.Printf("[session history] resolving session %s: %v", entry.UserSessionID, err)
 		return
 	}
 	w.recordBandsModes(sessionID, entry.Bands, entry.Modes)
+}
+
+// retireEndedSession frees userSessionID for a new row when the row holding it
+// ended more than sessionReconnectGrace before startedAt, and reports whether it
+// did. The gap is measured to when the connection was made, not to when it is
+// being recorded: a session whose end was logged late has not been away.
+//
+// user_session_id is UNIQUE, and SQLite can only drop that by rebuilding the
+// table, so the ended row gives the id up instead: its own row id is appended,
+// and originalSessionID takes it off again on the way out.
+func retireEndedSession(tx *sql.Tx, userSessionID string, startedAt int64) (bool, error) {
+	res, err := tx.Exec(`
+		UPDATE session SET user_session_id = user_session_id || ? || id
+		WHERE user_session_id = ? AND ended_at IS NOT NULL AND ended_at < ?`,
+		retiredSessionMark, userSessionID, startedAt-sessionReconnectGrace)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+const retiredSessionMark = "#"
+
+// originalSessionID is the id the client used for the session stored in row id,
+// whether or not the row has been retired. Only the row's own number is removed,
+// so an id that happens to end like a retired one is left as it is.
+func originalSessionID(id int64, stored string) string {
+	return strings.TrimSuffix(stored, retiredSessionMark+strconv.FormatInt(id, 10))
 }
 
 // recordBandsModes adds any newly visited bands and modes. Repeats are no-ops,

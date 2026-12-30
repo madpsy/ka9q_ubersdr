@@ -27,8 +27,7 @@
 # Usage:
 #   generate_wisdom.sh                    generate wisdom for this receiver's rate
 #   generate_wisdom.sh --max-rate         generate for both supported RX888 rates
-#                                         (a Hermes-Lite 2 or Web-888 has one rate: no
-#                                         effect)
+#                                         (a Hermes-Lite 2 has one rate: no effect)
 #   generate_wisdom.sh --upload-only      upload the existing wisdom file
 #   generate_wisdom.sh --upload-only --fft-sizes=rof1620000,rof3240000
 #                                         ...declaring what it contains, for a file
@@ -144,7 +143,7 @@ cpu_name_for() {
 # ── Parse command line arguments ─────────────────────────────────────────────
 
 MAX_RATE=0
-ONE_RATE=""             # the receiver's name when it has a single, fixed rate
+IS_HL2=0
 UPLOAD_ONLY=0
 TRANSFORM_JSON=0
 FFT_SIZES_OVERRIDE=""
@@ -202,11 +201,6 @@ FFT_HIGH="rof3240000"   # 129.6 MSPS at the default blocktime/overlap
 # server only accepts this rate for an HL2, so the rate itself identifies one.
 RATE_HL2=76800000
 FFT_HL2="rof1920000"    # 76.8 MSPS at the default blocktime/overlap
-
-# Likewise a Web-888 (kiwi-offload's radiod driver): half its 122.88 MHz ADC clock,
-# 0-30.72 MHz.
-RATE_WEB888=61440000
-FFT_WEB888="rof1536000" # 61.44 MSPS at the default blocktime/overlap
 
 # ── --transform-json: what does the installed wisdom actually cover? ──────────
 #
@@ -308,10 +302,9 @@ emit_transform_json() {
         esac
     }
 
-    # The rates this receiver can run at: the RX888's two, or the one of a
-    # Hermes-Lite 2 or a Web-888.
+    # The rates this receiver can run at: the RX888's two, or a Hermes-Lite 2's one.
     local _rates="$RATE_LOW $RATE_HIGH"
-    case "$_samprate" in "$RATE_HL2"|"$RATE_WEB888") _rates="$_samprate" ;; esac
+    [ "$_samprate" = "$RATE_HL2" ] && _rates="$RATE_HL2"
     local _rates_json="" _rate _name
     for _rate in $_rates; do
         _name=$(_fft_name_for "$_rate")
@@ -386,14 +379,11 @@ if [ -n "$_SR_INFO" ]; then
     echo "  (read from $([ "${source:-}" = "api" ] && echo "the running server" || echo "the radiod config"))"
     echo "  blocktime ${blocktime}s, overlap ${overlap} -> radiod plans ${fft_name}"
 
-    case "$samprate" in
-        "$RATE_HL2")    ONE_RATE="Hermes-Lite 2" ;;
-        "$RATE_WEB888") ONE_RATE="Web-888" ;;
-    esac
-    if [ -n "$ONE_RATE" ]; then
-        # One fixed rate, so one transform, and nothing to offer.
+    if [ "$samprate" = "$RATE_HL2" ]; then
+        # A Hermes-Lite 2: one fixed rate, so one transform, and nothing to offer.
+        IS_HL2=1
         FFT_SIZES="$fft_name"
-        echo "  This is a ${ONE_RATE}: it has one sample rate, so ${fft_name} is all it needs."
+        echo "  This is a Hermes-Lite 2: it has one sample rate, so ${fft_name} is all it needs."
     elif [ "$fft_name" = "$FFT_HIGH" ]; then
         # At the high rate, generate for both — deliberately, and not symmetrically with
         # the low rate.
@@ -474,12 +464,12 @@ fi
 
 # --max-rate forces both even at the low rate: for a receiver about to be raised to
 # 129.6, so the wisdom is ready before the change rather than hours after it. At the high
-# rate both are already included and this changes nothing. A Hermes-Lite 2 or
-# a Web-888 has no other rate, so for one it changes nothing either: adding the RX888's
-# transforms would spend hours on wisdom radiod never uses.
-if [ $MAX_RATE -eq 1 ] && [ -n "$ONE_RATE" ]; then
+# rate both are already included and this changes nothing. A Hermes-Lite 2 has no
+# other rate, so for one it changes nothing either: adding the RX888's transforms would
+# spend hours on wisdom radiod never uses.
+if [ $MAX_RATE -eq 1 ] && [ $IS_HL2 -eq 1 ]; then
     echo
-    echo "--max-rate: a ${ONE_RATE} has only one sample rate; generating ${FFT_SIZES} only."
+    echo "--max-rate: a Hermes-Lite 2 has only one sample rate; generating ${FFT_SIZES} only."
 elif [ $MAX_RATE -eq 1 ]; then
     _added=0
     for _both in "$FFT_HIGH" "$FFT_LOW"; do
@@ -512,14 +502,14 @@ esac
 # ── Is this a transform set the community catalog carries? ────────────────────
 #
 # The catalog stores wisdom for the transforms the supported front end sample rates
-# produce, and nothing else: the RX888's two, the Hermes-Lite 2's and the Web-888's. A receiver
+# produce, and nothing else: the RX888's two and the Hermes-Lite 2's one. A receiver
 # with a non-default blocktime or overlap lands on another name — the forward FFT length is
 # N = samprate x blocktime x overlap/(overlap-1) — and for those, local generation
 # works exactly as before but there is nothing to download and nothing to upload.
 #
 # Checked here, before any network call, so such a receiver is told once at the
 # start rather than getting an HTTP 400 after several hours of generation.
-CATALOG_FFT_SIZES="${FFT_WEB888} ${FFT_LOW} ${FFT_HL2} ${FFT_HIGH}"
+CATALOG_FFT_SIZES="${FFT_LOW} ${FFT_HL2} ${FFT_HIGH}"
 CATALOG_ELIGIBLE=1
 for _sz in $FFT_SIZES; do
     case " $CATALOG_FFT_SIZES " in

@@ -19,11 +19,21 @@ t('the state: working only when somebody is really being checked', () => {
     const at = { last_contact: '2026-01-01T00:00:00Z' };
     const say = st => H.describeState(st, () => 'then');
     assert.strictEqual(say({ enabled: false, ...at }).tone, 'off');
+    assert.match(say({ enabled: false }).text, /^Anybody can connect/);
+    assert.match(say({ enabled: false, programs: { only: false } }).text, /^Anybody can connect/);
+    assert.match(say({ enabled: false, programs: { only: true } }).text, /Other programs are refused/);
+    assert.match(say({ enabled: false, suspended: true, programs: { only: true } }).text, /^Anybody can connect/);
     assert.strictEqual(say({ enabled: true, ...at }).tone, 'good');
     for (const st of [{}, { ...at, unregistered: true }, { ...at, suspended: true }, { ...at, failing_since: 'x' }]) {
         assert.strictEqual(say({ enabled: true, ...st }).tone, 'warn', JSON.stringify(st));
     }
     assert.match(say({ enabled: true, ...at, failing_since: 'x', unregistered: true }).text, /let in until it is back.*then/);
+});
+
+t('the ports that are not covered', () => {
+    assert.strictEqual(H.uncoveredPorts({}), '');
+    assert.strictEqual(H.uncoveredPorts({ uncovered_websdr: true }), 'WebSDR port');
+    assert.strictEqual(H.uncoveredPorts({ uncovered_kiwisdr: true, uncovered_websdr: true }), 'KiwiSDR and WebSDR ports');
 });
 
 const count = o => ({ asked: 0, by_pass: 0, by_password: 0, by_address: 0, by_outage: 0, passed: 0, ...o });
@@ -127,7 +137,7 @@ t('config.yaml.example has help for every setting', () => {
     const from = src.indexOf('function parseYamlComments');
     const parse = vm.runInNewContext('(' + src.slice(from, src.indexOf('\n    }\n', from) + 6) + ')');
     const help = parse(fs.readFileSync(path.join(STATIC, '../config/config.yaml.example'), 'utf8'));
-    for (const [key, want] of [['', /keeps out scripts/], ['.enabled', /Turn the check on/], ['.verify_url', /Address of the verify service/], ['.pass_hours', /asked again/], ['.approved_apps_only', /only let in web browsers/], ['.also_allow', /More apps to approve/]]) {
+    for (const [key, want] of [['', /keeps out scripts/], ['.enabled', /Turn the check on/], ['.verify_url', /Address of the verify service/], ['.pass_hours', /asked again/], ['.approved_apps_only', /Only let in web browsers/], ['.also_allow', /More apps to approve/]]) {
         assert.match(String(help['server.human_check' + key]), want, key);
     }
 });

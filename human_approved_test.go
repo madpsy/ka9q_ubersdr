@@ -3,11 +3,15 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -108,6 +112,211 @@ func TestApprovedAppsOnly(t *testing.T) {
 	st := rig.hc.Status(&rig.sm.config.Server).Programs
 	if !st.Only || len(st.Allowed) != 4 || st.Since != nil || st.RefusedApps[0].Agent != "python-requests/2.31" || st.RefusedApps[0].Count != 3 || st.RefusedApps[0].Why != "not in the list" {
 		t.Errorf("status: %+v", st)
+	}
+}
+
+// setModes turns the check and the approved apps setting on or off, as the admin page does.
+func (rig *humanRig) setModes(check, only bool) {
+	cfg := *rig.hc.cfg.Load()
+	cfg.Enabled, cfg.ApprovedAppsOnly = check, only
+	rig.hc.Configure(cfg)
+}
+
+// The setting does the same with the check off, except that nobody is asked.
+func TestApprovedAppsOnlyWithoutTheCheck(t *testing.T) {
+	rig := newHumanRig(t)
+	rig.setModes(false, true)
+	connect := func(n int, ip, password, ua string, headers ...string) string {
+		status, resp := rig.connect(ip, ConnectionCheckRequest{UserSessionID: humanUUID(n), Password: password}, from(ua, headers...))
+		if resp.Allowed != (status == http.StatusOK) || resp.HumanChallenge != nil {
+			t.Errorf("%s: %d %+v", ua, status, resp)
+		}
+		return resp.Code
+	}
+	const script = "python-requests/2.31"
+	if got := connect(1, vfoTestIP, "", script); got != ProgramNotApproved {
+		t.Errorf("a script: %q", got)
+	}
+	if _, err := rig.listen(humanUUID(1)); !errors.Is(err, errHumanNotAdmitted) {
+		t.Errorf("a refused script that goes on anyway: %v", err)
+	}
+	if rig.sm.HumanAdmitted(vfoTestIP, humanUUID(1)) {
+		t.Error("a refused script may use the DX cluster")
+	}
+	for i, ua := range []string{testChromeUA, testAppUA, "UberSDR_TUI/1.0", "hl2trx/1"} {
+		if got := connect(10+i, vfoTestIP, "", ua, "Accept-Language"); got != "" {
+			t.Errorf("%s: %q", ua, got)
+		}
+	}
+	if _, err := rig.listen(humanUUID(10)); err != nil {
+		t.Errorf("a browser cannot listen: %v", err)
+	}
+	if got := connect(20, "192.168.1.5", "", script); got != "" {
+		t.Errorf("bypassed address: %q", got)
+	}
+	rig.sm.config.Server.BypassPassword = "sesame"
+	if got := connect(21, vfoTestIP, "sesame", script); got != "" {
+		t.Errorf("bypass password: %q", got)
+	}
+	for _, id := range []string{"kiwi-123456789-" + vfoTestIP, websdrUserSessionID("", vfoTestIP)} {
+		if _, err := rig.listen(id); err != nil {
+			t.Errorf("%s: %v", id, err)
+		}
+	}
+	rig.setApproved(true, "python-requests/")
+	if got := connect(22, vfoTestIP, "", script); got != "" {
+		t.Errorf("approved by the owner: %q", got)
+	}
+	rig.setApproved(true, "")
+
+	// The service down changes nothing. It can still suspend this.
+	rig.health = ""
+	rig.hc.tick(context.Background())
+	if got := connect(23, vfoTestIP, "", script); got != ProgramNotApproved {
+		t.Errorf("service down: %q", got)
+	}
+	if st := rig.hc.Status(&rig.sm.config.Server); st.Enabled || st.Active || st.FailingSince == nil || !st.Programs.Only || st.Programs.RefusedTotal != 2 {
+		t.Errorf("status: %+v %+v", st, st.Programs)
+	}
+	rig.health = `{"status":"ok","suspend":true}`
+	rig.hc.tick(context.Background())
+	if got := connect(24, vfoTestIP, "", script); got != "" || !rig.hc.Status(&rig.sm.config.Server).Suspended {
+		t.Errorf("suspended: %q", got)
+	}
+	rig.health = `{"status":"ok"}`
+	rig.hc.tick(context.Background())
+
+	// Nobody was asked, so nothing is counted, and with both off anybody gets in.
+	if c := rig.hc.counts; c != (humanCounts{}) || len(rig.hc.unsent) != 0 {
+		t.Errorf("counted %+v, %d parts", c, len(rig.hc.unsent))
+	}
+	rig.setModes(false, false)
+	if got := connect(25, vfoTestIP, "", script); got != "" {
+		t.Errorf("both off: %q", got)
+	}
+	if _, err := rig.listen(humanUUID(26)); err != nil {
+		t.Errorf("both off, a session: %v", err)
+	}
+	var none *HumanCheck
+	if none.ApprovedAppsOnly() || none.guards() {
+		t.Error("a nil HumanCheck is on")
+	}
+}
+
+// Who got in while only this setting was on has not passed the check, and who was
+// connected before it was turned on has not been looked at.
+func TestApprovedAppsOnlySwitchedLive(t *testing.T) {
+	rig := newHumanRig(t)
+	browser := from(testChromeUA, "Accept-Language")
+	connect := func(n int, edit func(*http.Request)) string {
+		_, resp := rig.connect(vfoTestIP, ConnectionCheckRequest{UserSessionID: humanUUID(n)}, edit)
+		return resp.Code
+	}
+	rig.setModes(false, false)
+	connect(1, from("python-requests/2.31"))
+	old, err := rig.listen(humanUUID(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rig.setModes(false, true)
+	if _, ok := rig.sm.GetSession(old.ID); !ok {
+		t.Error("cut off somebody who was listening")
+	}
+	if _, err := rig.listen(humanUUID(1)); err == nil {
+		t.Error("a script that was connected before may open more")
+	}
+	if got := connect(2, browser); got != "" {
+		t.Fatalf("a browser: %q", got)
+	}
+	if _, err := rig.listen(humanUUID(2)); err != nil {
+		t.Fatal(err)
+	}
+
+	rig.setModes(true, true)
+	if _, err := rig.listen(humanUUID(2)); err == nil {
+		t.Error("goes on without the check after it was turned on")
+	}
+	if got := connect(2, browser); got != HumanCheckRequired {
+		t.Errorf("the check was turned on: %q", got)
+	}
+	// Somebody who passed it stays in when it is turned off again.
+	pass := rig.pass()
+	if _, resp := rig.connect(vfoTestIP, ConnectionCheckRequest{UserSessionID: humanUUID(3), HumanPass: pass}, browser); !resp.Allowed {
+		t.Fatalf("with a pass: %+v", resp)
+	}
+	rig.setModes(false, true)
+	if _, err := rig.listen(humanUUID(3)); err != nil {
+		t.Errorf("the check was turned off: %v", err)
+	}
+}
+
+// With the check off, the service is asked for the list and told of no visitors.
+func TestApprovedListWithoutTheCheck(t *testing.T) {
+	rig := newHumanRig(t)
+	list := strings.TrimSpace(strings.Replace(string(humanBuiltInPrograms), `"starts": ["hl2trx/"]`, `"starts": ["hl2trx/", "newapp/"]`, 1))
+	var mu sync.Mutex
+	known, reports, keys := false, 0, 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch r.URL.Path {
+		case "/health":
+			fmt.Fprintf(w, `{"status":"ok","known":%v,"programs":%q}`, known, programsVersion([]byte(list)))
+		case "/programs":
+			fmt.Fprint(w, list)
+		case "/instance/report":
+			body, _ := io.ReadAll(r.Body)
+			if strings.Contains(string(body), "visitors") || strings.Contains(string(body), vfoTestIP) {
+				t.Errorf("reported a visitor: %s", body)
+			}
+			reports++
+			known = true
+			fmt.Fprint(w, "{}")
+		case "/keys":
+			keys++
+			fmt.Fprint(w, "{}")
+		}
+	}))
+	defer srv.Close()
+	hc, err := NewHumanCheck(HumanCheckConfig{VerifyURL: srv.URL}, filepath.Join(t.TempDir(), "key"), humanTestInstance)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rig.hc = hc
+	rig.sm.SetHumanCheck(hc)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { hc.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+
+	time.Sleep(100 * time.Millisecond)
+	mu.Lock()
+	if reports != 0 {
+		t.Error("asked the service with both settings off")
+	}
+	mu.Unlock()
+	cfg := *hc.cfg.Load()
+	cfg.ApprovedAppsOnly = true
+	hc.Configure(cfg)
+	registered := false
+	for i := 0; i < 100 && !registered; i++ { // by Run, which the setting has to wake
+		time.Sleep(20 * time.Millisecond)
+		st := hc.Status(&rig.sm.config.Server)
+		registered = st.LastContact != nil && !st.Unregistered
+	}
+	if !registered {
+		t.Error("the service was not contacted when the setting was turned on")
+	}
+	rig.connect(vfoTestIP, ConnectionCheckRequest{UserSessionID: humanUUID(1)}, from("python-requests/2.31"))
+	hc.tick(ctx)
+	hc.tick(ctx)
+	if _, resp := rig.connect(vfoTestIP, ConnectionCheckRequest{UserSessionID: humanUUID(2)}, from("newapp/1")); !resp.Allowed {
+		t.Errorf("the list was not fetched: %+v", resp)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if reports != 1 || keys != 0 {
+		t.Errorf("%d reports, want the one that registers; %d requests for keys", reports, keys)
 	}
 }
 

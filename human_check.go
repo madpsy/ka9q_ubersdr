@@ -53,6 +53,8 @@ import (
 // same pass, so a lost reply can be asked for again and nothing is gained by it.
 //
 // The KiwiSDR and WebSDR ports are not covered.
+//
+// approved_apps_only (human_approved.go) works with the check on or off.
 
 const (
 	humanVerifyURL = "https://verify.ubersdr.org"
@@ -244,6 +246,11 @@ func (hc *HumanCheck) Configure(cfg HumanCheckConfig) {
 	case old != nil && old.Enabled:
 		log.Printf("Human check is off")
 	}
+	if only := cfg.ApprovedAppsOnly; only && (old == nil || !old.ApprovedAppsOnly) {
+		log.Printf("Only web browsers and approved apps can connect without a bypass")
+	} else if !only && old != nil && old.ApprovedAppsOnly {
+		log.Printf("Programs other than web browsers and approved apps can connect again")
+	}
 	select {
 	case hc.wake <- struct{}{}:
 	default:
@@ -253,6 +260,12 @@ func (hc *HumanCheck) Configure(cfg HumanCheckConfig) {
 // On says whether the check is on. Nothing else here works before it ever was,
 // except Status, HandleStats and the pages. A nil HumanCheck is off.
 func (hc *HumanCheck) On() bool { return hc != nil && hc.cfg.Load().Enabled }
+
+// guards says whether anybody can be refused here at all: by the check, or because
+// only approved apps may connect.
+func (hc *HumanCheck) guards() bool {
+	return hc != nil && (hc.cfg.Load().Enabled || hc.cfg.Load().ApprovedAppsOnly)
+}
 
 func (hc *HumanCheck) verifyURL() string { return hc.cfg.Load().VerifyURL }
 
@@ -429,7 +442,7 @@ func (hc *HumanCheck) verifyStatement(s HumanStatement) error {
 // Run keeps watching the verify service, mostly to notice it coming back.
 func (hc *HumanCheck) Run(ctx context.Context) {
 	for {
-		if !hc.On() {
+		if !hc.guards() {
 			select {
 			case <-ctx.Done():
 				return
@@ -439,7 +452,7 @@ func (hc *HumanCheck) Run(ctx context.Context) {
 		}
 		hc.tick(ctx)
 		hc.mu.Lock()
-		keysDue, wait := hc.now().Sub(hc.keysAt) >= humanKeysEvery, humanProbeEvery
+		keysDue, wait := hc.On() && hc.now().Sub(hc.keysAt) >= humanKeysEvery, humanProbeEvery
 		if !hc.failing.IsZero() {
 			wait = humanProbeFresh
 		}
@@ -461,7 +474,8 @@ func (hc *HumanCheck) Run(ctx context.Context) {
 // tick asks how the verify service is, and reports to it when that is due. It
 // serves only receivers that the collector knows, and a report is what makes it
 // look us up. So an unregistered one reports at once and every minute: a new one
-// becomes known when its start-up report has reached the collector.
+// becomes known when its start-up report has reached the collector. With the check
+// off there is nothing else to report, and only the list of approved apps to get.
 func (hc *HumanCheck) tick(ctx context.Context) {
 	defer hc.logUnregistered()
 	hc.probe(ctx)
@@ -469,7 +483,7 @@ func (hc *HumanCheck) tick(ctx context.Context) {
 	hc.mu.Lock()
 	unregistered := hc.unregistered
 	due := hc.failing.IsZero() && !hc.lastOK.IsZero() && !hc.suspended &&
-		(unregistered || hc.now().Sub(hc.reported) >= humanReportEvery)
+		(unregistered || hc.On() && hc.now().Sub(hc.reported) >= humanReportEvery)
 	if due {
 		hc.reported = hc.now() // the next one makes up for one that fails
 	}
@@ -497,10 +511,13 @@ func (hc *HumanCheck) logUnregistered() {
 		return
 	}
 	hc.loggedUnregistered = hc.unregistered
-	if hc.unregistered {
+	switch {
+	case hc.unregistered && hc.On():
 		log.Printf("Human check: this receiver is not registered with UberSDR's instance collector yet, letting everybody in")
-	} else {
-		log.Printf("Human check: this receiver is registered, the check is on")
+	case hc.unregistered:
+		log.Printf("Human check: this receiver is not registered with UberSDR's instance collector yet, keeping the list of approved apps we have")
+	default:
+		log.Printf("Human check: this receiver is registered")
 	}
 }
 
@@ -760,7 +777,11 @@ func (hc *HumanCheck) probe(ctx context.Context) {
 	if err != nil {
 		if hc.failing.IsZero() {
 			hc.failing = now
-			log.Printf("Human check: the verify service is not answering, letting everybody in: %v", err)
+			meanwhile := "letting everybody in"
+			if !hc.On() {
+				meanwhile = "keeping the list of approved apps we have"
+			}
+			log.Printf("Human check: the verify service is not answering, %s: %v", meanwhile, err)
 		}
 		return
 	}
@@ -888,6 +909,10 @@ func (sm *SessionManager) SetHumanCheck(hc *HumanCheck) {
 	sm.mu.Unlock()
 }
 
+// humanUnchecked takes the place of a pass where only approved_apps_only is on. It
+// is worth nothing once the check itself is.
+const humanUnchecked = "unchecked"
+
 // admitHuman records that a session id may listen. It is forgotten along with
 // the id's User-Agent, five minutes after its last session ends.
 func (sm *SessionManager) admitHuman(userSessionID, passID string) {
@@ -904,7 +929,7 @@ func (sm *SessionManager) humanAdmission(userSessionID string) (passID string, o
 	sm.mu.RLock()
 	defer sm.mu.RUnlock()
 	passID, ok = sm.humanAdmitted[userSessionID]
-	return passID, ok && sm.humanPassHasRoomLocked(passID, userSessionID)
+	return passID, ok && passID != humanUnchecked && sm.humanPassHasRoomLocked(passID, userSessionID)
 }
 
 func (sm *SessionManager) humanPassHasRoom(passID, userSessionID string) bool {
@@ -939,11 +964,11 @@ var errHumanNotAdmitted = errors.New("Invalid session. Please refresh the page a
 // sessions have no address, and the KiwiSDR and WebSDR ports, which are not
 // covered, make ids of their own that no client can present as a UUID.
 func (sm *SessionManager) checkHumanLocked(clientIP, userSessionID string) error {
-	if !sm.humanCheck.On() || clientIP == "" || userSessionID != "" && !isValidUUID(userSessionID) {
+	if !sm.humanCheck.guards() || clientIP == "" || userSessionID != "" && !isValidUUID(userSessionID) {
 		return nil
 	}
 	passID, ok := sm.humanAdmitted[userSessionID]
-	if !ok || !sm.humanPassHasRoomLocked(passID, userSessionID) {
+	if !ok || sm.humanCheck.On() && (passID == humanUnchecked || !sm.humanPassHasRoomLocked(passID, userSessionID)) {
 		return errHumanNotAdmitted
 	}
 	return nil
@@ -1115,10 +1140,12 @@ func (hc *HumanCheck) Status(server *ServerConfig) HumanCheckStatus {
 	hc.mu.Lock()
 	defer hc.mu.Unlock()
 	st.Programs = hc.programsStatusLocked(cfg)
-	if !cfg.Enabled {
+	if cfg.Enabled {
+		st.Enabled, st.Active, st.Counts = true, !open, hc.counts
+	} else if !cfg.ApprovedAppsOnly {
 		return st
 	}
-	st.Enabled, st.Active, st.Suspended, st.Unregistered, st.Counts = true, !open, hc.suspended, hc.unregistered, hc.counts
+	st.Suspended, st.Unregistered = hc.suspended, hc.unregistered
 	if t := hc.lastOK; !t.IsZero() {
 		st.LastContact = &t
 	}

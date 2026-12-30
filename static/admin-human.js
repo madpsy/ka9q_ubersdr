@@ -15,7 +15,8 @@
 
     // What the state card says. Whenever the check cannot be done, everybody is let in.
     function describeState(st, when = t => new Date(t).toLocaleString()) {
-        if (!st.enabled) return { tone: 'off', title: 'Off', text: 'Anybody can connect.' };
+        if (!st.enabled) return { tone: 'off', title: 'Off', text: !st.programs?.only || st.suspended ? 'Anybody can connect.'
+            : 'Web browsers and approved apps can connect without a check. Other programs are refused, see below.' };
         if (st.failing_since) return { tone: 'warn', title: 'On, but the verify service is not answering',
             text: `Everybody is let in until it is back. No answer since ${when(st.failing_since)}.` };
         if (!st.last_contact) return { tone: 'warn', title: 'On, contacting the verify service…', text: '' };
@@ -118,6 +119,12 @@
         return '';
     }
 
+    // The ports that let anybody in: "KiwiSDR port", or "".
+    function uncoveredPorts(st) {
+        const names = [st.uncovered_kiwisdr && 'KiwiSDR', st.uncovered_websdr && 'WebSDR'].filter(Boolean);
+        return names.length ? `${names.join(' and ')} port${names.length > 1 ? 's' : ''}` : '';
+    }
+
     function addressResult(a) {
         if (a.passed) return 'Passed';
         return a.shown || a.refused ? 'Gave up' : 'Never opened it';
@@ -153,7 +160,7 @@
 
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = { esc, describeState, buckets, describeRow, addressResult, passedVisitors, updateConfigCopy, flag,
-            versionsOf, describeProgram, exactPattern, oddBrowser, nameToAllow, addName };
+            versionsOf, describeProgram, uncoveredPorts, exactPattern, oddBrowser, nameToAllow, addName };
         return;
     }
 
@@ -231,7 +238,7 @@
         if (editing) return; // do not take the field away from somebody who is typing
         card.className = 'hc-card' + ({ good: ' hc-good', warn: ' hc-warn' }[s.tone] || '');
         const icon = { good: '✅', warn: '⚠️', off: '⚪' }[s.tone];
-        const ports = [status.uncovered_kiwisdr && 'KiwiSDR', status.uncovered_websdr && 'WebSDR'].filter(Boolean).join(' and ');
+        const ports = uncoveredPorts(status);
         card.innerHTML = `
             <div class="hc-head"><div><div class="hc-title">${icon} ${esc(s.title)}</div><div class="hc-note">${esc(s.text)}</div></div>
                 <button type="button" class="btn ${status.enabled ? 'btn-secondary' : ''}" style="width: auto; margin: 0;" data-switch="${!status.enabled}" ${busy ? 'disabled' : ''}>
@@ -241,21 +248,21 @@
                 <button type="button" class="btn btn-secondary hc-small" data-hours>Save</button></div>
             <div class="hc-note">Changes apply at once, with no restart. People who are already listening are asked the next time they connect.<br>
                 Checked by ${esc(status.verify_url)}, which can be changed on the Config tab (server → human_check).
-                ${status.enabled && ports ? `<br>The check does not cover the ${ports} port${ports.includes('and') ? 's' : ''}, where anybody can still connect.` : ''}</div>`;
+                ${status.enabled && ports ? `<br>The check does not cover the ${ports}, where anybody can still connect.` : ''}</div>`;
     }
 
     function renderApps() {
         const p = status.programs, box = $('hcApps');
         if (!p || document.activeElement?.id === 'hcAlso') return;
-        const off = !status.enabled, dis = busy || off ? 'disabled' : '';
+        const ports = uncoveredPorts(status);
         const updated = p.since ? `last updated ${new Date(p.since).toLocaleString()}` : 'still the one this version came with';
         const refused = p.refused_apps || [];
         const details = box.querySelector('details')?.open;
         box.innerHTML = `<div class="hc-card">
-            <div class="hc-row" style="margin-top: 0; flex-wrap: nowrap;"><input type="checkbox" id="hcOnly" ${p.only ? 'checked' : ''} ${dis}>
+            <div class="hc-row" style="margin-top: 0; flex-wrap: nowrap;"><input type="checkbox" id="hcOnly" ${p.only ? 'checked' : ''} ${busy ? 'disabled' : ''}>
                 <label for="hcOnly" class="hc-title">Only web browsers and approved apps</label></div>
-            <div class="hc-note">${off ? 'This works only while the human check is on.<br>' : ''}Other programs are refused at once, without the check. Anybody with the bypass password or a
-                bypassed IP address is not affected.<br>A program can give a false name, so this keeps out most other programs, not all.</div>
+            <div class="hc-note">${p.only && status.suspended ? '<b>Paused by the verify service, so any program can connect until it ends the pause.</b><br>' : ''}Other programs are refused at once. This works whether the human check is on or off.
+                Anybody with the bypass password or a bypassed IP address is not affected${ports ? `, and the ${ports} ${ports.endsWith('s') ? 'are' : 'is'} not covered` : ''}.<br>A program can give a false name, so this keeps out most other programs, not all.</div>
             <div class="hc-note"><b>Approved now:</b> ${esc((p.allowed || []).join(', '))}.${p.refused?.length ? ` <b>Never:</b> ${esc(p.refused.join(', '))}.` : ''}
                 The list is kept by UberSDR and updates itself (${esc(updated)}).</div>
             <div class="hc-row"><label for="hcAlso">Also allow names that start with</label>
@@ -265,7 +272,7 @@
                 <tr><th>Program</th><th>Why</th><th class="hc-n">Times</th><th>Last</th><th></th></tr>
                 ${refused.map(e => { const name = nameToAllow(e.agent); return `<tr><td class="hc-ua">${esc(e.agent || 'No name given')}</td><td>${esc(e.why)}</td><td class="hc-n">${num(e.count)}</td>
                     <td>${esc(new Date(e.last).toLocaleString())}</td><td>${name ? `<button type="button" class="btn btn-secondary hc-small" data-allow="${esc(name)}" title="Allow names that start with ${esc(name)}">Allow</button>` : ''}</td></tr>`; }).join('')}
-                </table></div></details>` : p.only && !off ? '<div class="hc-note">No program has been refused since the server started.</div>' : ''}</div>`;
+                </table></div></details>` : p.only ? '<div class="hc-note">No program has been refused since the server started.</div>' : ''}</div>`;
     }
 
     async function loadStatus() {

@@ -4261,16 +4261,16 @@ func handleConnectionCheck(w http.ResponseWriter, r *http.Request, sessions *Ses
 	}
 
 	// Last, so that nobody does the check for a receiver that would still say no
-	var humanPassID string
+	humanPassID := humanUnchecked
+	if sessions.humanCheck.refuseProgram(r, sessions, clientIP, passwordResult == bypassPasswordOK) {
+		response.Allowed = false
+		response.Reason = programNotApprovedReason
+		response.Code = ProgramNotApproved
+		w.WriteHeader(http.StatusForbidden)
+		json.NewEncoder(w).Encode(response)
+		return
+	}
 	if hc := sessions.humanCheck; hc.On() {
-		if hc.refuseProgram(r, sessions, clientIP, passwordResult == bypassPasswordOK) {
-			response.Allowed = false
-			response.Reason = programNotApprovedReason
-			response.Code = ProgramNotApproved
-			w.WriteHeader(http.StatusForbidden)
-			json.NewEncoder(w).Encode(response)
-			return
-		}
 		var ok bool
 		humanPassID, ok = hc.allow(r, sessions, clientIP, req.UserSessionID, req.HumanPass, passwordResult == bypassPasswordOK)
 		if !ok {
@@ -4290,7 +4290,7 @@ func handleConnectionCheck(w http.ResponseWriter, r *http.Request, sessions *Ses
 	if userAgent != "" {
 		sessions.SetUserAgent(req.UserSessionID, userAgent)
 	}
-	if sessions.humanCheck.On() {
+	if sessions.humanCheck.guards() {
 		sessions.admitHuman(req.UserSessionID, humanPassID)
 	}
 

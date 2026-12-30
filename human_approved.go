@@ -16,8 +16,9 @@ import (
 	"time"
 )
 
-// server.human_check.approved_apps_only: of those who would have to pass the
-// human check, only web browsers and approved apps get it at all.
+// server.human_check.approved_apps_only: programs that are not web browsers or
+// approved apps are refused, except for bypassed users. It works with the human
+// check on, before the check is offered, and just as well with it off.
 //
 // The list of approved apps (human_programs.go) comes from the verify service.
 // Its /health, which is asked every minute anyway, names the version, and the
@@ -145,9 +146,9 @@ func (hc *HumanCheck) refreshPrograms(ctx context.Context) {
 }
 
 // ApprovedAppsOnly says whether only browsers and approved apps are let in now.
-// The service can suspend that along with the check.
+// The service can suspend that, as it can the check.
 func (hc *HumanCheck) ApprovedAppsOnly() bool {
-	if !hc.On() || !hc.cfg.Load().ApprovedAppsOnly {
+	if hc == nil || !hc.cfg.Load().ApprovedAppsOnly {
 		return false
 	}
 	hc.mu.Lock()

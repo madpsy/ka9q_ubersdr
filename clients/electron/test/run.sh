@@ -20,6 +20,7 @@ node surface.test.js
 node wsserver.test.js
 node tuningrange.test.js
 node omnirig.test.js
+node flrig.test.js
 node hid.test.js
 node bluetooth.test.js
 node devicepicker.test.js

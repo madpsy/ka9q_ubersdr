@@ -38,6 +38,20 @@ var flrigToSDR = map[string]string{
 	"RTTY":  "usb",
 	"PSK31": "usb",
 	"FT8":   "usb",
+
+	// The DATA modes (Icom's -D, numbered on rigs with several), read as the mode
+	// they are a variant of. Never written: see isDataVariant.
+	"USB-D": "usb", "USB-D1": "usb", "USB-D2": "usb", "USB-D3": "usb",
+	"LSB-D": "lsb", "LSB-D1": "lsb", "LSB-D2": "lsb", "LSB-D3": "lsb",
+	"AM-D": "am", "AM-D1": "am", "AM-D2": "am", "AM-D3": "am",
+	"FM-D": "fm", "FM-D1": "fm", "FM-D2": "fm", "FM-D3": "fm",
+}
+
+// isDataVariant reports whether the rig's mode is the DATA version of flrigMode,
+// as USB-D1 is of USB. Writing USB to a rig in USB-D1 changes nothing the receiver
+// hears and takes the rig off its data input.
+func isDataVariant(rigMode, flrigMode string) bool {
+	return strings.HasPrefix(rigMode, flrigMode+"-D")
 }
 
 var sdrToFlrig = map[string]string{
@@ -255,6 +269,12 @@ func (f *FlrigSync) flushSDRToRig() {
 		pushed = true
 	}
 	if modeChanged {
+		// A rig that will not say what it is on is written to, as it always was.
+		if rigMode, err := f.xmlrpcGetMode(); err == nil && isDataVariant(rigMode, flrigMode) {
+			modeChanged = false
+		}
+	}
+	if modeChanged {
 		if err := f.xmlrpcSetMode(flrigMode); err != nil {
 			return
 		}
@@ -447,7 +467,10 @@ func (f *FlrigSync) poll() error {
 				f.lastSdrFreq = freq
 			}
 			if modeChanged {
-				f.lastSdrMode = modeRaw
+				// What the echo will carry, which for a rig in RTTY is USB: the
+				// rig's own name here would not match it, and the echo would take
+				// the rig out of the mode it was just put in.
+				f.lastSdrMode = sdrToFlrig[sdrMode]
 			}
 			f.mu.Unlock()
 			f.OnFreqMode(freq, sdrMode)

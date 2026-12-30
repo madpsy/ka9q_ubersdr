@@ -194,6 +194,87 @@ t('switching flrig off in the popup does not seize the panel\'s choice', async (
     assert.strictEqual(patch.select, undefined, 'disabling is not a choice of transport');
 });
 
+// The rig's DATA modes. Icom's have names of their own (USB-D, and USB-D1 to D3
+// on rigs with several), which this side has to know for the mode they are.
+
+const flrigCalls = (bg, method) => bg.fetchCalls
+    .filter(([, o]) => String((o && o.body) || '').includes(`<methodName>${method}<`));
+const modesWritten = (bg) => flrigCalls(bg, 'rig.set_mode')
+    .map(([, o]) => /<string>([^<]*)<\/string>/.exec(o.body)[1]);
+const modesSent = (bg) => bg.sentTo(7, 'cmd:set_mode').map((m) => m.mode);
+// Past the quiet spell after a VFO switch, and a few polls.
+const polls = (ms = 150) => new Promise((r) => { setTimeout(r, ms); });
+
+/** The rig leads; `rig.mode` is what it is on, and can be changed. */
+async function rigLeads(rig) {
+    const bg = await withTab({ flrigPort: LIVE_PORT, rig });
+    await bg.say(7, { type: 'ubersdr:radiocontrol', rc: rc({ direction: 'radio-to-sdr' }) });
+    await polls(600);
+    return bg;
+}
+
+/** The receiver leads, on `mode`. */
+async function receiverLeads(rig, mode) {
+    const bg = await withTab({ flrigPort: LIVE_PORT, rig });
+    await bg.say(7, { type: 'popup:set_tab_vfo', tabId: 7, vfo: 'A' });
+    await bg.say(7, { type: 'ubersdr:radiocontrol', rc: rc() });
+    await polls(600);
+    await bg.say(7, { type: 'ubersdr:state', state: { freq: 14074000, mode } });
+    await polls();
+    return bg;
+}
+
+t('a rig going into a DATA mode takes the receiver to that sideband', async () => {
+    const rig = { mode: 'LSB' };
+    const bg = await rigLeads(rig);
+    for (const [mode, want] of [
+        ['USB-D1', 'usb'], ['LSB-D', 'lsb'], ['USB-D', 'usb'], ['LSB-D3', 'lsb'],
+        ['AM-D2', 'am'], ['FM-D', 'fm'],
+    ]) {
+        rig.mode = mode;
+        await polls();
+        assert.strictEqual(modesSent(bg).pop(), want, mode);
+    }
+    assert.deepStrictEqual(modesWritten(bg), [], 'and nothing went back to the rig');
+});
+
+t('USB to USB-D1 does not set the page\'s mode again', async () => {
+    // Setting it resets the passband, so the operator's filter would be lost.
+    const rig = { mode: 'USB' };
+    const bg = await rigLeads(rig);
+    const before = modesSent(bg).length;
+    rig.mode = 'USB-D1';
+    await polls();
+    assert.strictEqual(modesSent(bg).length, before);
+    rig.mode = 'LSB-D1';
+    await polls();
+    assert.strictEqual(modesSent(bg).pop(), 'lsb', 'a real change still goes');
+});
+
+t('a receiver in USB leaves a rig in USB-D1 alone, and still moves it to LSB', async () => {
+    const rig = { mode: 'USB-D1' };
+    const bg = await receiverLeads(rig, 'usb');
+    assert.ok(flrigCalls(bg, 'rig.set_vfo').length, 'the receiver is leading');
+    assert.deepStrictEqual(modesWritten(bg), []);
+
+    await bg.say(7, { type: 'ubersdr:state', state: { mode: 'lsb' } });
+    await polls();
+    assert.deepStrictEqual(modesWritten(bg), ['LSB']);
+    await bg.say(7, { type: 'ubersdr:state', state: { mode: 'usb' } });
+    await polls();
+    assert.deepStrictEqual(modesWritten(bg), ['LSB', 'USB']);
+});
+
+t('a rig that will not say its mode is still written to', async () => {
+    const rig = { mode: 'USB' };
+    const bg = await receiverLeads(rig, 'usb');
+    const before = modesWritten(bg).length;
+    rig.noMode = true;
+    await bg.say(7, { type: 'ubersdr:state', state: { mode: 'lsb' } });
+    await polls();
+    assert.deepStrictEqual(modesWritten(bg).slice(before), ['LSB']);
+});
+
 (async () => {
     for (const [name, fn] of tests) {
         try { await fn(); console.log('ok    ' + name); pass++; }

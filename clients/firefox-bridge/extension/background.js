@@ -805,6 +805,12 @@ const FLRIG_TO_SDR = {
     'AM':  'am',  'SAM': 'sam',
     'FM':  'fm',  'NFM': 'nfm', 'WFM': 'fm',
     'RTTY': 'usb', 'PSK31': 'usb', 'FT8': 'usb',
+    // The DATA modes (Icom's -D, numbered on rigs with several), read as the
+    // mode they are a variant of. Never written: see isDataVariant.
+    'USB-D': 'usb', 'USB-D1': 'usb', 'USB-D2': 'usb', 'USB-D3': 'usb',
+    'LSB-D': 'lsb', 'LSB-D1': 'lsb', 'LSB-D2': 'lsb', 'LSB-D3': 'lsb',
+    'AM-D':  'am',  'AM-D1':  'am',  'AM-D2':  'am',  'AM-D3':  'am',
+    'FM-D':  'fm',  'FM-D1':  'fm',  'FM-D2':  'fm',  'FM-D3':  'fm',
 };
 const SDR_TO_FLRIG = {
     'usb': 'USB', 'lsb': 'LSB',
@@ -812,6 +818,13 @@ const SDR_TO_FLRIG = {
     'am':  'AM',  'sam': 'SAM',
     'fm':  'FM',  'nfm': 'NFM',
 };
+
+// Whether the rig's mode is the DATA version of `flrigMode` — USB-D1 for USB.
+// Writing USB to a rig in USB-D1 changes nothing the receiver hears and takes
+// the rig off its data input.
+function isDataVariant(rigMode, flrigMode) {
+    return String(rigMode).startsWith(flrigMode + '-D');
+}
 
 async function flrigGetFreq() {
     const val = await xmlrpcCall('rig.get_vfo', []);
@@ -927,7 +940,11 @@ async function flushSdrToFlrig() {
             const flrigMode = SDR_TO_FLRIG[mode.toLowerCase()];
             if (flrigMode && flrigMode !== _lastSdrMode) {
                 _lastSdrMode = flrigMode;
-                await flrigSetMode(flrigMode);
+                // Asked rather than remembered: the poll's last reading can be
+                // from before a write of ours. A rig that will not say is
+                // written to, as it always was.
+                const rigMode = await flrigGetMode().catch(() => null);
+                if (!isDataVariant(rigMode, flrigMode)) await flrigSetMode(flrigMode);
             }
         }
     } catch (err) {
@@ -1157,6 +1174,8 @@ async function pollFlrigToSdr() {
             const freqChanged = _lastFlrigFreq === null || freq !== _lastFlrigFreq;
             const modeChanged = sdrMode !== null && modeRaw !== _lastFlrigMode;
 
+            const wasSdrMode  = FLRIG_TO_SDR[_lastFlrigMode] || null;
+
             if (freqChanged) _lastFlrigFreq = freq;
             if (modeChanged) _lastFlrigMode = modeRaw;
 
@@ -1172,7 +1191,9 @@ async function pollFlrigToSdr() {
                     _lastSdrFreq = freq;
                     forwardCommandToTab({ type: 'cmd:set_freq', freq });
                 }
-                if (modeChanged) {
+                // Not for USB to USB-D1: the page is on the right mode already,
+                // and setting it again would put its filter back to the default.
+                if (modeChanged && sdrMode !== wasSdrMode) {
                     _lastSdrMode = modeRaw;
                     forwardCommandToTab({ type: 'cmd:set_mode', mode: sdrMode });
                 }

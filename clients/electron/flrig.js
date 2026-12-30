@@ -39,6 +39,11 @@ const RETRY_MS = 1000;
 // Mode names, both ways. flrig speaks the rig's own vocabulary and the receiver
 // speaks v2's; the pairs that have no counterpart are simply absent, and a rig
 // sitting in one of them is shown but not pushed either way.
+//
+// The DATA modes (Icom's -D, numbered on rigs with several) are read as the mode
+// they are a variant of, and never written: SDR_TO_FLRIG has none of them.
+// Knowing USB-D1 for USB is also what keeps a receiver in USB from "correcting"
+// the rig out of it.
 const FLRIG_TO_SDR = {
     USB: 'usb', LSB: 'lsb',
     'USB-D': 'usb',
@@ -49,6 +54,8 @@ const FLRIG_TO_SDR = {
     'LSB-D1': 'lsb',
     'LSB-D2': 'lsb',
     'LSB-D3': 'lsb',
+    'AM-D': 'am', 'AM-D1': 'am', 'AM-D2': 'am', 'AM-D3': 'am',
+    'FM-D': 'fm', 'FM-D1': 'fm', 'FM-D2': 'fm', 'FM-D3': 'fm',
     CW: 'cwu', CWR: 'cwl', CWL: 'cwl',
     AM: 'am', SAM: 'sam',
     FM: 'fm', NFM: 'nfm', WFM: 'fm',

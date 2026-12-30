@@ -4986,7 +4986,8 @@ class RadioGUI:
             'CWR': 'CWL',
             'FM': 'FM'
         }
-        sdr_mode = mode_map.get(rig_mode, 'USB')
+        # FLRig names Icom's DATA modes USB-D, LSB-D1 and so on: the same mode to a receiver
+        sdr_mode = mode_map.get(rig_mode.split('-D')[0], 'USB')
 
         # Only update if mode lock is not enabled
         if not self.mode_lock_var.get():

@@ -159,7 +159,13 @@ class FlrigClient:
             raise ConnectionError("Not connected to flrig")
         
         try:
-            self.server.rig.set_mode(mode.upper())
+            mode = mode.upper()
+            # A rig in USB-D1 told USB comes off its data input, and nothing the
+            # receiver hears changes
+            current = self.server.rig.get_mode() or ''
+            if current.startswith(mode + '-D'):
+                return
+            self.server.rig.set_mode(mode)
         except Exception as e:
             self.connected = False
             raise ConnectionError(f"Communication error: {e}")

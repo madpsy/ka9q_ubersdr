@@ -219,7 +219,7 @@ if [ "$RUN_TESTS" -eq 1 ]; then
   echo -e "${GREEN}Testing${NC}"
   # The native library first, so the first run exercises it.
   gcc -O2 -shared -fPIC -o pcm_v4_native.so pcm_v4_native.c
-  "$VENV/bin/python" -m unittest test_pcm_v4 test_tuning_range test_spectrum_v2 -q
+  "$VENV/bin/python" -m unittest test_pcm_v4 test_tuning_range test_spectrum_v2 test_flrig_control -q
   # Again through the pure Python decoder the client falls back to. Both must
   # match the server's stream bit for bit.
   UBERSDR_PCMV4_PURE=1 "$VENV/bin/python" -m unittest test_pcm_v4 -q

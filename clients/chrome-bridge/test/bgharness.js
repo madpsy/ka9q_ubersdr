@@ -9,7 +9,7 @@
 const fs = require('fs');
 const path = require('path');
 
-function makeBackground(extDir, { flrigPort = 0 } = {}) {
+function makeBackground(extDir, { flrigPort = 0, rig = { mode: 'USB' } } = {}) {
     const store = {};
     const listeners = { message: [], activated: [], removed: [], updated: [], alarm: [] };
     const toTabs = [];        // [tabId, message]
@@ -65,8 +65,10 @@ function makeBackground(extDir, { flrigPort = 0 } = {}) {
         if (!ok) return Promise.reject(new Error('ECONNREFUSED'));
         const body = String((opts && opts.body) || '');
         const method = (/<methodName>([^<]+)<\/methodName>/.exec(body) || [])[1];
+        if (method === 'rig.set_mode') rig.mode = /<string>([^<]*)<\/string>/.exec(body)[1];
+        if (method === 'rig.get_mode' && rig.noMode) return Promise.reject(new Error('no mode'));
         const val = method === 'rig.get_vfo' ? '<double>14074000</double>'
-            : method === 'rig.get_mode' ? '<string>USB</string>'
+            : method === 'rig.get_mode' ? `<string>${rig.mode}</string>`
                 : method === 'rig.get_AB' ? '<string>A</string>'
                     : '<int>0</int>';
         return Promise.resolve({

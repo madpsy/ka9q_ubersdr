@@ -41,6 +41,14 @@ const RETRY_MS = 1000;
 // sitting in one of them is shown but not pushed either way.
 const FLRIG_TO_SDR = {
     USB: 'usb', LSB: 'lsb',
+    'USB-D': 'usb',
+    'USB-D1': 'usb',
+    'USB-D2': 'usb',
+    'USB-D3': 'usb',
+    'LSB-D': 'lsb',
+    'LSB-D1': 'lsb',
+    'LSB-D2': 'lsb',
+    'LSB-D3': 'lsb',
     CW: 'cwu', CWR: 'cwl', CWL: 'cwl',
     AM: 'am', SAM: 'sam',
     FM: 'fm', NFM: 'nfm', WFM: 'fm',

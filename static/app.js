@@ -11,9 +11,9 @@ import { adjustBandwidth, updateBandwidthTooltips, initializeBandwidthControl } 
 import { screenWakeLock } from './wake-lock.js';
 
 // Capture the URL parameters that were present when the page first loaded.
-// updateURL() rewrites window.location.search as soon as DOMContentLoaded fires
-// (via loadVFOState → updateURL), so any async code that reads
-// window.location.search later will see the rewritten URL and incorrectly
+// updateURL() rewrites window.location.search on the first tune, mode, bandwidth
+// or zoom change, which can come before async startup code has run. Code that
+// reads window.location.search later may see the rewritten URL and incorrectly
 // think the user specified ?freq=, ?mode= etc.  Using this snapshot ensures
 // fetchSiteDescription() only skips server defaults when the user genuinely
 // navigated to the page with those parameters.
@@ -6505,7 +6505,11 @@ function updateURL() {
     } catch (e) { /* ignore malformed storage */ }
 
     // Update URL without reloading page
-    const newURL = window.location.pathname + '?' + params.toString();
+    // Keep the ?v1 opt-out if the page was opened with it: without it the server
+    // redirects this address to /v2/ (see handleIndexPage), so a refresh,
+    // bookmark or shared link would leave the classic interface.
+    const v1 = initialPageParams.has('v1') ? 'v1&' : '';
+    const newURL = window.location.pathname + '?' + v1 + params.toString();
     window.history.replaceState({}, '', newURL);
 }
 

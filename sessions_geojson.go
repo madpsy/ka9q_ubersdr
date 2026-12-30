@@ -175,7 +175,7 @@ var geoJSONIDKey = func() []byte {
 
 // geoJSONFeatureID turns a session identifier into an opaque marker id. The
 // feed is public, and the raw identifiers must not be: KiwiSDR and WebSDR user
-// session ids embed the client IP ("kiwi-<ts>-<ip>", "websdr-<ts>-<ip>"), and
+// session ids embed the client IP ("kiwi-<ts>-<ip>", "websdr-<page>-<ip>"), and
 // native ones are the client's own session UUID. The hash is keyed because an
 // unkeyed one could be reversed by trying every IPv4 address.
 func geoJSONFeatureID(sessionID string) string {

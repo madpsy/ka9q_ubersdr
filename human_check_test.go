@@ -630,7 +630,7 @@ func TestHumanCheckInAnotherBrowser(t *testing.T) {
 // Their sessions carry ids of the server's own making.
 func TestHumanCheckLeavesKiwiAndWebSDRAlone(t *testing.T) {
 	rig := newHumanRig(t)
-	for _, id := range []string{"kiwi-123456789-" + vfoTestIP, websdrUserSessionID(vfoTestIP)} {
+	for _, id := range []string{"kiwi-123456789-" + vfoTestIP, websdrUserSessionID("", vfoTestIP)} {
 		if _, err := rig.listen(id); err != nil {
 			t.Errorf("%s: %v", id, err)
 		}

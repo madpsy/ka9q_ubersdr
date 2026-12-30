@@ -200,9 +200,13 @@ func (h *WebSDRHandler) registerUser(entry *websdrUserEntry) {
 	h.usersMu.Unlock()
 }
 
-func (h *WebSDRHandler) unregisterUser(sessionID string) {
+// unregisterUser removes entry, unless the page has reconnected its audio and a
+// newer entry already stands under the same id.
+func (h *WebSDRHandler) unregisterUser(entry *websdrUserEntry) {
 	h.usersMu.Lock()
-	delete(h.users, sessionID)
+	if h.users[entry.sessionID] == entry {
+		delete(h.users, entry.sessionID)
+	}
 	h.usersMu.Unlock()
 }
 
@@ -444,14 +448,45 @@ func newWebSDRConn(conn *websocket.Conn, handler *WebSDRHandler, clientIP string
 
 // websdrUserSessionID derives the userSessionID for a WebSDR connection.
 //
-// Timestamp (seconds) + IP means the audio and waterfall WebSocket connections
-// from the same page load share the same UUID (they connect within the same
-// second), while a new tab opened later gets a different timestamp → different
-// UUID → independent sessions. This mirrors the KiwiSDR emulation's
-// "kiwi-<timestamp>-<IP>" scheme.
-func websdrUserSessionID(clientIP string) string {
-	return fmt.Sprintf("websdr-%d-%s", time.Now().Unix(), clientIP)
+// The page names itself in pid= (see websdrPageIDJS), so its audio and waterfall
+// WebSockets share one id however far apart they connect, a waterfall that is
+// closed and reopened is still the same listener's, and another tab is another
+// listener. This mirrors the KiwiSDR emulation's "kiwi-<timestamp>-<IP>" scheme.
+//
+// A client that sends no usable pid= is named by the clock instead, which pairs
+// its connections only when they arrive in the same second.
+func websdrUserSessionID(pageID, clientIP string) string {
+	if !websdrPageIDPattern.MatchString(pageID) {
+		pageID = strconv.FormatInt(time.Now().Unix(), 10)
+	}
+	return "websdr-" + pageID + "-" + clientIP
 }
+
+var websdrPageIDPattern = regexp.MustCompile(`^[0-9a-z]{8,32}$`)
+
+// websdrPageIDJS gives the page an id and adds it to every WebSocket the page
+// opens to this server.
+//
+// It wraps the constructor, and is served in bandinfo.js, because that is the one
+// script both the desktop and the mobile page load first and no browser caches.
+// Changing the URLs in the sound and waterfall scripts would go wrong for anyone
+// holding an old copy of one of them: one connection would carry the id and the
+// other would not, and they would be counted as two listeners every time.
+const websdrPageIDJS = `(function(){
+var W=window.WebSocket,id="",k;
+if(!W)return;
+while(id.length<16)id+=Math.random().toString(36).slice(2);
+id=id.slice(0,16);
+function P(u,p){
+u=String(u);
+if(u.indexOf("/~~")>=0)u+=(u.indexOf("?")<0?"?":"&")+"pid="+id;
+return p===undefined?new W(u):new W(u,p);
+}
+P.prototype=W.prototype;
+for(k in {CONNECTING:0,OPEN:0,CLOSING:0,CLOSED:0})P[k]=W[k];
+window.WebSocket=P;
+})();
+`
 
 // identityForSession returns the identity a User-Agent ban is matched against for
 // a WebSDR session: the name the client supplied via "/~~param?name=" (recorded
@@ -498,7 +533,7 @@ func (h *WebSDRHandler) handleAudioStream(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	userSessionID := websdrUserSessionID(clientIP)
+	userSessionID := websdrUserSessionID(r.URL.Query().Get("pid"), clientIP)
 	if h.rejectBannedIdentity(w, clientIP, userSessionID) {
 		return
 	}
@@ -537,7 +572,7 @@ func (h *WebSDRHandler) handleAudioStream(w http.ResponseWriter, r *http.Request
 	}
 	c.userEntry = entry
 	h.registerUser(entry)
-	defer h.unregisterUser(userSessionID)
+	defer h.unregisterUser(entry)
 
 	freqHz := uint64(c.tuneKHz * 1000)
 	session, err := h.sessions.CreateSessionWithBandwidthAndPassword(
@@ -1148,7 +1183,7 @@ func (h *WebSDRHandler) handleWaterfallStream(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	userSessionID := websdrUserSessionID(clientIP)
+	userSessionID := websdrUserSessionID(r.URL.Query().Get("pid"), clientIP)
 	if h.rejectBannedIdentity(w, clientIP, userSessionID) {
 		return
 	}
@@ -2368,6 +2403,7 @@ func (h *WebSDRHandler) handleBandInfoJS(w http.ResponseWriter, r *http.Request)
 
 	chseq := h.chseq.get()
 
+	io.WriteString(w, websdrPageIDJS)
 	fmt.Fprintf(w, "var nbands=%d;\n", len(bands))
 	fmt.Fprintf(w, "var ini_freq=-1.000000;\n")
 	fmt.Fprintf(w, "var ini_mode='';\n")

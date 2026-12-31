@@ -241,6 +241,15 @@ func TestVerifyReceiverAgainstFrontend(t *testing.T) {
 		t.Errorf("an agreeing front end must be silent, got %v", issues)
 	}
 
+	// A front end that measures its clock reports the measured rate, not the nominal one:
+	// a Web-888 corrected by GPS, or a Hermes-Lite 2 with its crystal calibrated.
+	for _, measured := range []int{64_800_127, 64_799_352, 64_806_480} {
+		off := &FrontendStatus{InputSamprate: measured, FeLowEdge: 5_000, FeHighEdge: 31_492_800}
+		if issues := verifyReceiverAgainstFrontend(rc, off); len(issues) != 0 {
+			t.Errorf("%d Hz is the same rate, measured; got %v", measured, issues)
+		}
+	}
+
 	// A front end that genuinely cannot reach what we advertise is worth saying.
 	narrow := &FrontendStatus{InputSamprate: 64_800_000, FeLowEdge: 15_000, FeHighEdge: 20_000_000}
 	if issues := verifyReceiverAgainstFrontend(rc, narrow); len(issues) != 1 {
@@ -437,7 +446,7 @@ func TestTuningRangeIsOneShape(t *testing.T) {
 	want := []string{
 		"min_frequency", "max_frequency",
 		"spectrum_span_hz", "spectrum_center_hz",
-		"input_samprate", "samprate_source",
+		"input_samprate", "samprate_source", "input_device",
 	}
 
 	rc := ReceiverConfig{
@@ -1617,5 +1626,49 @@ func TestHL2FrontendRate(t *testing.T) {
 	}
 	if d := radiodDeviceFromConfBytes(rx); d != "rx888" {
 		t.Fatalf("device: got %q", d)
+	}
+}
+
+func TestWeb888FrontendRate(t *testing.T) {
+	conf := []byte("[global]\nhardware = web888\nsamprate = 12000\n\n[web888]\ndevice = web888\naddress = 169.254.88.88\n")
+	rate, err := samprateFromRadiodConfBytes(conf)
+	if err != nil || rate != SamprateWeb888 {
+		t.Fatalf("Web-888 without a samprate key: got %d, %v; want %d", rate, err, SamprateWeb888)
+	}
+	if got := receiverSpanFor(rate); got != 30_000_000 {
+		t.Fatalf("Web-888 span: got %d, want 30000000", got)
+	}
+	if err := validateRadiodSamprate(conf, SamprateHalf, false); err != nil {
+		t.Fatalf("Web-888 config refused: %v", err)
+	}
+	with := func(keys string) []byte {
+		return []byte("[global]\nhardware = web888\n[web888]\ndevice = web888\n" + keys +
+			"[rx888]\nsamprate = 129600000\n") // left over from an RX888: not read
+	}
+	for _, ok := range []string{"", "samprate = 64800000\n", "samprate = 64.8m\n", "half = low\n"} {
+		if err := validateRadiodSamprate(with(ok), SamprateHalf, false); err != nil {
+			t.Errorf("%q refused: %v", ok, err)
+		}
+	}
+	// the RX888's full rate is not one of its choices, thermal agreement or not
+	for _, bad := range []string{"samprate = 129600000\n", "samprate = 76800000\n", "half = high\n"} {
+		if err := validateRadiodSamprate(with(bad), SamprateHalf, true); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "radiod.conf")
+	if err := os.WriteFile(path, with(""), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rc := resolveReceiverFrom(path)
+	if rc.Driver() != "web888" || rc.Samprate() != SamprateWeb888 || rc.MaxFreq() != 30_000_000 {
+		t.Fatalf("resolved %+v", rc)
+	}
+	if (ReceiverConfig{}).Driver() != "rx888" {
+		t.Fatal("a receiver nobody described is an RX888")
+	}
+	band := map[string]interface{}{"enabled": true, "frequency": float64(50_313_000)}
+	if err := validateDecoderBandRange(band, rc); err == nil || strings.Contains(err.Error(), "RX888") {
+		t.Fatalf("6 m on a Web-888: %v", err)
 	}
 }

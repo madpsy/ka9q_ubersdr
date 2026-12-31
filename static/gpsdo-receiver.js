@@ -2,11 +2,12 @@
 //
 // Shared by the setup wizard (step 1) and the admin page's GPSDO tab. The RX888
 // Mk II takes a 27 MHz reference on REF IN; a Hermes-Lite 2 locks its 76.8 MHz
-// clock to 10 MHz. The server says which receiver this instance runs, from
-// radiod's config (/admin/gpsdo-health's `receiver`, gpsdo_health.go), and its
-// health checks expect that one's frequency, so the dropdown starts there. The
-// other stays on offer: the GPSDO may be being set up before the receiver it is
-// for, or for another box.
+// clock to 10 MHz, and a Web-888 takes 10 MHz on EXT CLK (with ext_clock on in its
+// own config). The server says which receiver this instance runs, from radiod's
+// config (/admin/gpsdo-health's `receiver`, gpsdo_health.go), and its health checks
+// expect that one's frequency, so the dropdown starts there. The others stay on
+// offer: the GPSDO may be being set up before the receiver it is for, or for
+// another box.
 //
 // The GPSDO itself is reached through UberSDR's /gpsdo/ proxy to the
 // ubersdr-leobodnar container: /gpsdo/events for live status, and
@@ -18,6 +19,7 @@
     const PRESETS = [
         { id: 'rx888', label: 'RX888 Mk II', frequency_hz: 27000000 },
         { id: 'hl2', label: 'Hermes-Lite 2', frequency_hz: 10000000 },
+        { id: 'web888', label: 'Web-888', frequency_hz: 10000000 },
     ];
 
     const mhz = (hz) => (Number(hz) / 1e6).toFixed(6).replace(/\.?0+$/, '') + ' MHz';

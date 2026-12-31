@@ -38,20 +38,24 @@ for d in /sys/bus/usb/devices/*; do
     fi
 done
 
-# A Hermes-Lite 2 front end (hermeslite2's radiod driver) is on Ethernet, not USB, and
-# runs at its fixed 76.8 MSPS, the one rate the server accepts for it. Ask the running
-# receiver which it is, so an HL2 receiver is not failed for having no RX888.
-hl2_frontend=0
+# A Hermes-Lite 2 or a Web-888 front end is on Ethernet, not USB. Ask the running
+# receiver which it is, so such a receiver is not failed for having no RX888. (An HL2
+# also by its rate, 76.8 MSPS, for a server too old to name the driver.)
+eth_frontend=""
 _hc_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [[ -x "$_hc_dir/get-samprate.sh" ]] \
-   && [[ "$("$_hc_dir/get-samprate.sh" 2>/dev/null | sed -n 's/^samprate=//p')" == "76800000" ]]; then
-    hl2_frontend=1
+if [[ -x "$_hc_dir/get-samprate.sh" ]]; then
+    _hc_sr=$("$_hc_dir/get-samprate.sh" 2>/dev/null)
+    if grep -qx 'device=web888' <<<"$_hc_sr"; then
+        eth_frontend="Web-888 front end (64.8 MSPS, on Ethernet)"
+    elif grep -qxE 'device=hl2|samprate=76800000' <<<"$_hc_sr"; then
+        eth_frontend="Hermes-Lite 2 front end (76.8 MSPS, on Ethernet)"
+    fi
 fi
 
 if (( rx888_found )); then
     ok "RX888 found (vendor: $RX888_VENDOR, product: $RX888_PRODUCT)"
-elif (( hl2_frontend )); then
-    ok "Hermes-Lite 2 front end (76.8 MSPS, on Ethernet): no RX888 needed"
+elif [[ -n "$eth_frontend" ]]; then
+    ok "$eth_frontend: no RX888 needed"
 else
     fail "RX888 not found (expected vendor: $RX888_VENDOR, product: $RX888_PRODUCT)"
 fi

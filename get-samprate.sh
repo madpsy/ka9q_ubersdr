@@ -30,6 +30,9 @@
 #   fft_size   The transform radiod plans, e.g. 1620000
 #   fft_name   The fftwf-wisdom name for it, e.g. rof1620000
 #   source     "api" or "conf"
+#   device     radiod's front end driver: "rx888", "hl2" or "web888". A Web-888 runs at
+#              the RX888's lower rate, so the rate alone doesn't tell them apart. Empty
+#              when the server is too old to say and its config can't be read.
 #
 # Default output is shell-eval friendly (KEY=value). --fft prints just fft_name.
 #
@@ -47,6 +50,7 @@ MODE="env"
 
 SAMPRATE=""
 SOURCE=""
+DEVICE=""
 
 # ── 1. The running server ─────────────────────────────────────────────────────
 # No jq: this is one integer out of a flat object, and get-cpu.sh sets the precedent
@@ -59,6 +63,7 @@ if [ -n "$_json" ]; then
     if [ -n "$_tr" ]; then
         SAMPRATE=$(printf '%s' "$_tr" | sed -n 's/.*"input_samprate"[[:space:]]*:[[:space:]]*\([0-9]\{1,\}\).*/\1/p')
         [ -n "$SAMPRATE" ] && SOURCE="api"
+        DEVICE=$(printf '%s' "$_tr" | sed -n 's/.*"input_device"[[:space:]]*:[[:space:]]*"\([a-z0-9_-]*\)".*/\1/p')
     fi
 fi
 
@@ -118,6 +123,12 @@ OVERLAP=""
 if _read_conf; then
     _hw=$(_conf_key global hardware)
     _hw="${_hw:-rx888}"
+    if [ -z "$DEVICE" ]; then
+        DEVICE=$(_conf_key "${_hw,,}" device)
+        DEVICE="${DEVICE:-$_hw}"; DEVICE="${DEVICE,,}"
+        # It is printed for eval, so nothing but a driver's name.
+        case "$DEVICE" in *[!a-z0-9_-]*) DEVICE="" ;; esac
+    fi
     if [ -z "$SAMPRATE" ]; then
         _raw=$(_conf_key "${_hw,,}" samprate)
         [ -z "$_raw" ] && _raw=$(_conf_key rx888 samprate)
@@ -152,12 +163,13 @@ EOF2
 
 case "$MODE" in
     fft)  echo "rof${FFT_SIZE}" ;;
-    json) printf '{"samprate":%s,"blocktime":%s,"overlap":%s,"fft_size":%s,"fft_name":"rof%s","source":"%s"}\n' \
-              "$SAMPRATE" "$BLOCKTIME" "$OVERLAP" "$FFT_SIZE" "$FFT_SIZE" "$SOURCE" ;;
+    json) printf '{"samprate":%s,"blocktime":%s,"overlap":%s,"fft_size":%s,"fft_name":"rof%s","source":"%s","device":"%s"}\n' \
+              "$SAMPRATE" "$BLOCKTIME" "$OVERLAP" "$FFT_SIZE" "$FFT_SIZE" "$SOURCE" "$DEVICE" ;;
     *)    echo "samprate=${SAMPRATE}"
           echo "blocktime=${BLOCKTIME}"
           echo "overlap=${OVERLAP}"
           echo "fft_size=${FFT_SIZE}"
           echo "fft_name=rof${FFT_SIZE}"
-          echo "source=${SOURCE}" ;;
+          echo "source=${SOURCE}"
+          echo "device=${DEVICE}" ;;
 esac

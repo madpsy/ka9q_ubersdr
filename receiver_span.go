@@ -48,6 +48,11 @@ const (
 	// VLF listeners for no gain here.
 	receiverMinFrequency = 10_000
 
+	// samprateTolerance is how far, as a fraction, the rate radiod reports may be from
+	// the configured one and still be the same rate: far more than any crystal's error,
+	// far less than the difference between two rates a receiver can be set to.
+	samprateTolerance = 1e-3
+
 	// receiverTodaySpanHz is the span every fallback path resolves to — the value the
 	// whole codebase used to hardcode. Referenced by name so the compatibility contract
 	// is greppable.
@@ -93,6 +98,9 @@ type ReceiverConfig struct {
 	// /api/description and the admin health panel so an operator can tell a discovered
 	// value from an assumed one.
 	SamprateSource string
+	// Device is the radiod driver the config loads: "rx888", "hl2" or "web888". Empty
+	// when nobody said, which Driver() reads as an RX888.
+	Device string
 	// SpanHz is the width of the spectrum display, starting at 0 Hz.
 	SpanHz uint64
 	// CenterHz is SpanHz/2 — the centre of the full-span spectrum channel.
@@ -162,6 +170,15 @@ func (rc ReceiverConfig) Source() string {
 	return "fallback"
 }
 
+// Driver is the front end's radiod driver. An RX888 when nobody said, which is what
+// every receiver was before there was a choice.
+func (rc ReceiverConfig) Driver() string {
+	if rc.Device != "" {
+		return rc.Device
+	}
+	return "rx888"
+}
+
 // TuningRange is the receiver's frequency range as published to everything outside this
 // process: /api/description, the v2 shell's inlined window.__UBERSDR__, and the instance
 // reporter's periodic and startup reports.
@@ -182,6 +199,9 @@ func (rc ReceiverConfig) TuningRange() map[string]interface{} {
 		"spectrum_center_hz": rc.Centre(),
 		"input_samprate":     rc.Samprate(),
 		"samprate_source":    rc.Source(),
+		// A Web-888 shares the RX888's rate, so the rate alone no longer says which
+		// receiver this is: generate_wisdom.sh and check-health.sh need to know.
+		"input_device": rc.Driver(),
 	}
 }
 
@@ -262,10 +282,10 @@ func samprateFromRadiodConf(path string) (int, error) {
 // the admin config editor checks what it is about to write before writing it.
 func samprateFromRadiodConfBytes(data []byte) (int, error) {
 	sections := parseRadiodConf(data)
-	// A Hermes-Lite 2's rate is fixed by its ADC clock, so a missing or different
-	// samprate key cannot make it anything else.
-	if _, device := radiodFrontend(sections); device == "hl2" {
-		return SamprateHL2, nil
+	// A Hermes-Lite 2's rate is fixed by its ADC clock, and a Web-888's likewise, so a
+	// missing or different samprate key cannot make it anything else.
+	if _, device := radiodFrontend(sections); fixedSamprates[device].rate != 0 {
+		return fixedSamprates[device].rate, nil
 	}
 	// The section name is conventionally the device name, but "hardware = ..." in
 	// [global] is what actually chooses it, so follow that before guessing.
@@ -374,8 +394,14 @@ func resolveReceiverFrom(path string) ReceiverConfig {
 		samprate, source = receiverFallbackSamprate, "fallback"
 	}
 
+	device := ""
+	if data, err := os.ReadFile(path); err == nil {
+		device = radiodDeviceFromConfBytes(data)
+	}
+
 	span := receiverSpanFor(samprate)
 	rc := ReceiverConfig{
+		Device:         device,
 		InputSamprate:  samprate,
 		SamprateSource: source,
 		SpanHz:         span,
@@ -403,7 +429,11 @@ func verifyReceiverAgainstFrontend(rc ReceiverConfig, status *FrontendStatus) []
 	}
 	var issues []string
 
-	if status.InputSamprate > 0 && status.InputSamprate != rc.Samprate() {
+	// A different rate, not a measured one: a Web-888's driver reports its ADC clock as
+	// GPS measures it, and a Hermes-Lite 2's as its crystal is calibrated, both parts per
+	// million from the nominal figure resolved here. The span is the same either way.
+	off := math.Abs(float64(status.InputSamprate)/float64(rc.Samprate()) - 1)
+	if status.InputSamprate > 0 && off > samprateTolerance {
 		issues = append(issues, fmt.Sprintf(
 			"radiod reports %.4f Msps but the server resolved %.4f Msps from %s — "+
 				"the spectrum span (%.0f MHz) is wrong until this is reconciled",
@@ -557,6 +587,21 @@ const (
 // thermal question: the HL2 runs at this rate always.
 const SamprateHL2 = 76_800_000
 
+// SamprateWeb888 is a Web-888's rate (kiwi-offload's radiod driver, "device = web888"):
+// half its 129.6 MHz ADC clock, fixed. The same number as the RX888's lower rate, which
+// is what makes the RX888's FFT wisdom fit it, but it has no higher one to go to.
+const SamprateWeb888 = 64_800_000
+
+// fixedSamprates are the front ends with one sample rate, by radiod driver.
+var fixedSamprates = map[string]struct {
+	rate  int
+	label string // for messages
+	what  string
+}{
+	"hl2":    {SamprateHL2, "Hermes-Lite 2", "76.8 MSPS, 0-36 MHz"},
+	"web888": {SamprateWeb888, "Web-888", "64.8 MSPS, 0-30 MHz"},
+}
+
 // SamprateThermalWarning is what an operator has to agree to before the full rate is
 // accepted. Deliberately blunt: the failure it describes is physical and permanent, and
 // upstream ka9q-radio defaults to half speed *because* of it.
@@ -566,7 +611,7 @@ const SamprateThermalWarning = "Running the RX888 MkII at 129.6 MSPS makes it ru
 	"physically breaks. Only continue if this receiver's RX888 has been modified for it."
 
 // validateRadiodSamprate checks the front end's samprate in a radiod config about to be
-// saved: [rx888] must be one of the two rates above, an HL2 its fixed one.
+// saved: [rx888] must be one of the two rates above, an HL2 or a Web-888 its fixed one.
 //
 // currentRate is what the server resolved at startup, and thermalAck is the operator's
 // explicit agreement to the warning above. Raising the rate without that agreement is
@@ -574,14 +619,21 @@ const SamprateThermalWarning = "Running the RX888 MkII at 129.6 MSPS makes it ru
 // set and asking again on every unrelated edit would train people to click through it.
 func validateRadiodSamprate(content []byte, currentRate int, thermalAck bool) error {
 	sections := parseRadiodConf(content)
-	if section, device := radiodFrontend(sections); device == "hl2" {
-		// The HL2's rate is its ADC clock: a samprate key may say so, or be left out.
+	section, device := radiodFrontend(sections)
+	if fixed, ok := fixedSamprates[device]; ok {
+		// The rate is the radio's ADC clock: a samprate key may say so, or be left out.
 		if raw, ok := sections[section]["samprate"]; ok {
 			rate, err := parseRadiodFrequency(raw)
-			if err != nil || rate != SamprateHL2 {
-				return fmt.Errorf("[%s] samprate = %s: a Hermes-Lite 2 always runs at %d (76.8 MSPS, 0-36 MHz); "+
-					"set that or leave the key out", section, raw, SamprateHL2)
+			if err != nil || rate != fixed.rate {
+				return fmt.Errorf("[%s] samprate = %s: a %s always runs at %d (%s); "+
+					"set that or leave the key out", section, raw, fixed.label, fixed.rate, fixed.what)
 			}
+		}
+		// The Web-888 can send 32.4-64.8 MHz instead, which the spectrum, starting at
+		// 0 Hz, has no way to show.
+		if half := sections[section]["half"]; device == "web888" && strings.EqualFold(half, "high") {
+			return fmt.Errorf("[%s] half = %s: UberSDR shows 0-30 MHz, the Web-888's lower half; "+
+				"set half = low or leave the key out", section, half)
 		}
 		return nil
 	}

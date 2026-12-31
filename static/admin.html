@@ -1558,7 +1558,7 @@
                         <h3 style="margin-top: 0;">📡 Receiver reference</h3>
                         <p style="margin: 0 0 12px; color: #555; font-size: 14px;">
                             Sets the GPSDO's output to the reference your receiver takes and enables the clock output:
-                            27 MHz for the RX888 Mk II, 10 MHz for the Hermes-Lite 2. The receiver this instance runs,
+                            27 MHz for the RX888 Mk II, 10 MHz for the Hermes-Lite 2 and the Web-888 (which also needs <code>ext_clock = on</code> in its own settings). The receiver this instance runs,
                             from the radiod config, is preselected, and the health checks expect its frequency.
                         </p>
                         <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center;">
@@ -8259,6 +8259,7 @@ frame.contentWindow.postMessage({ command: 'getState', params: {} }, SDR_ORIGIN)
         // if they go back. Fetched once; a server without tuning_range is 10 kHz-30 MHz,
         // which is what this file assumed before the span became configurable.
         let receiverRange = { min: 10000, max: 30000000 };
+        let receiverDevice = 'rx888'; // radiod's front end driver
         (async function loadReceiverRange() {
             try {
                 const r = await fetch('/api/description');
@@ -8267,6 +8268,7 @@ frame.contentWindow.postMessage({ command: 'getState', params: {} }, SDR_ORIGIN)
                 if (t && t.min_frequency > 0 && t.max_frequency > 0) {
                     receiverRange = { min: t.min_frequency, max: t.max_frequency };
                 }
+                if (t && t.input_device) receiverDevice = t.input_device;
             } catch (e) { /* keep the defaults */ }
         })();
 
@@ -15355,7 +15357,7 @@ function resetStationIdColor() {
                             // on once the front end reaches them. Flagged so it is clear
                             // why enabling one is refused today.
                             inReceiverRange(band.frequency || 0) ? '' :
-                            ` <span title="Outside this receiver's range (${receiverRangeLabel()}) — cannot be enabled until the RX888 sample rate is raised" style="color:#856404;background:#fff3cd;border-radius:3px;padding:1px 6px;font-size:11px;white-space:nowrap;">out of range</span>`
+                            ` <span title="Outside this receiver's range (${receiverRangeLabel()}) — cannot be enabled${receiverDevice === 'rx888' ? ' until the RX888 sample rate is raised' : ''}" style="color:#856404;background:#fff3cd;border-radius:3px;padding:1px 6px;font-size:11px;white-space:nowrap;">out of range</span>`
                         }</td>
                         <td style="padding: 8px; text-align: center;">${displayDepth}</td>
                         <td style="padding: 8px; text-align: center;">${band.enabled ? '✓' : '—'}</td>
@@ -15739,8 +15741,8 @@ function resetStationIdColor() {
             // server refuses this too; saying so here avoids an opaque 400.
             if (enabled && !inReceiverRange(frequency)) {
                 showAlert(`Cannot enable this band: ${(frequency / 1e6).toFixed(3)} MHz is outside `
-                    + `this receiver's range (${receiverRangeLabel()}). Save it disabled, or raise `
-                    + `the RX888 sample rate.`, 'error');
+                    + `this receiver's range (${receiverRangeLabel()}). Save it disabled`
+                    + (receiverDevice === 'rx888' ? `, or raise the RX888 sample rate.` : `.`), 'error');
                 return;
             }
 
@@ -20389,9 +20391,10 @@ const tooltipLine2 = timeStr;
         // told apart from an edit that leaves it where it already was.
         let currentRadiodSamprate = null;
 
-        // A Hermes-Lite 2 (hermeslite2's radiod driver) runs at its fixed 76.8 MHz ADC
-        // clock, 0-36 MHz; none of the RX888's rate choices or warnings apply to it.
-        const RATE_HL2 = 76800000;
+        // Front ends with one sample rate, by radiod driver: a Hermes-Lite 2 (76.8 MHz,
+        // 0-36 MHz) and a Web-888 running kiwi-offload (64.8 MHz, 0-30 MHz). None of the
+        // RX888's rate choices or warnings apply to them.
+        const FIXED_RATES = { hl2: 76800000, web888: 64800000 };
 
         // The driver radiod loads: the section [global] hardware names, its "device" key
         // (defaulting to the section name), lower case. 'rx888' when the file says nothing.
@@ -20490,15 +20493,18 @@ const tooltipLine2 = timeStr;
         function updateRadiodSamprateWarning(text) {
             const banner = document.getElementById('radiodSamprateWarning');
             if (banner) {
-                banner.style.display = readRx888Samprate(text) === RATE_FULL ? 'block' : 'none';
+                const full = !FIXED_RATES[radiodFrontendDevice(text)] && readRx888Samprate(text) === RATE_FULL;
+                banner.style.display = full ? 'block' : 'none';
             }
             updateRadiodSamprateToggle(text);
         }
 
         // Which rate the toggle would move to, or null when it should not be offered:
         // no [rx888] samprate to rewrite, or a rate that is neither of the two supported
-        // ones — that has to be fixed in the editor, not flipped.
+        // ones — that has to be fixed in the editor, not flipped. Nor for a front end with
+        // one rate, whose config may still hold an [rx888] section it doesn't use.
         function radiodToggleTarget(text) {
+            if (FIXED_RATES[radiodFrontendDevice(text)]) return null;
             const rate = readRx888Samprate(text);
             if (rate === RATE_FULL) return RATE_HALF;
             if (rate === RATE_HALF) return RATE_FULL;
@@ -20779,14 +20785,14 @@ const tooltipLine2 = timeStr;
                 // one that counts — this pass exists so the operator is told before the
                 // request goes out, and so the thermal agreement is taken deliberately
                 // rather than by clicking through a 400.
-                const isHL2 = radiodFrontendDevice(configContent) === 'hl2';
-                const rate = isHL2 ? RATE_HL2 : readRx888Samprate(configContent);
+                const fixedRate = FIXED_RATES[radiodFrontendDevice(configContent)];
+                const rate = fixedRate || readRx888Samprate(configContent);
                 if (rate === null) {
                     showAlert('This config has no [rx888] samprate line. It is required, and must be '
                         + '64800000 (0-30 MHz) or 129600000 (0-60 MHz).', 'error');
                     return;
                 }
-                if (!isHL2 && rate !== RATE_HALF && rate !== RATE_FULL) {
+                if (!fixedRate && rate !== RATE_HALF && rate !== RATE_FULL) {
                     showAlert(`samprate ${rate.toLocaleString()} is not supported. It must be exactly `
                         + `${RATE_HALF.toLocaleString()} (64.8 MSPS, 0-30 MHz) or `
                         + `${RATE_FULL.toLocaleString()} (129.6 MSPS, 0-60 MHz) — only these two divide `
@@ -20798,7 +20804,7 @@ const tooltipLine2 = timeStr;
                 // change. Re-asking on every unrelated edit would train people to click
                 // through the one warning here that describes physical damage.
                 let thermalAck = false;
-                if (!isHL2 && rate === RATE_FULL && currentRadiodSamprate !== RATE_FULL) {
+                if (!fixedRate && rate === RATE_FULL && currentRadiodSamprate !== RATE_FULL) {
                     if (!preAck && !confirmThermalRisk()) {
                         showAlert('Sample rate change cancelled — nothing was saved.', 'info');
                         return;
@@ -25417,7 +25423,7 @@ const tooltipLine2 = timeStr;
             const ds = data.device_status;
             const gps = data.gps;
             // The reference this receiver takes, from the server (gpsdo_health.go):
-            // 27 MHz for an RX888, 10 MHz for a Hermes-Lite 2.
+            // 27 MHz for an RX888, 10 MHz for a Hermes-Lite 2 or a Web-888.
             const receiver = data.receiver && data.receiver.frequency_hz
                 ? data.receiver
                 : { label: 'RX888 Mk II', frequency_hz: 27000000 };
@@ -31999,6 +32005,11 @@ const tooltipLine2 = timeStr;
         // ahead, as a message for the user; null when it may.
         function calibrationProblem(target, delta) {
             const where = `[${target.section}]`;
+            if (target.device === 'web888') {
+                return `A Web-888 measures its own clock against GPS and tells radiod, so there is nothing to ` +
+                    `calibrate here. If the offset stays, look at the GPS and its antenna on the Web-888's own ` +
+                    `admin page: without a fix it runs on its uncorrected crystal.`;
+            }
             if (!target.nominal) {
                 return `The radiod front end is "${target.device}", whose nominal reference frequency is not known here, ` +
                     `so a calibration cannot be worked out for it. Only the RX888 and Hermes-Lite 2 are supported.`;

@@ -144,6 +144,7 @@ cpu_name_for() {
 
 MAX_RATE=0
 IS_HL2=0
+IS_WEB888=0
 UPLOAD_ONLY=0
 TRANSFORM_JSON=0
 FFT_SIZES_OVERRIDE=""
@@ -275,13 +276,14 @@ emit_transform_json() {
     # blocktime or overlap lands on names that are neither rof1620000 nor rof3240000.
     # Ask get-samprate.sh for this receiver's values and derive both names from them,
     # so the answer is about this machine rather than about the defaults.
-    local _blocktime="" _overlap="" _samprate=""
+    local _blocktime="" _overlap="" _samprate="" _device=""
     local _sr_info
     _sr_info=$("${SCRIPT_DIR}/get-samprate.sh" 2>/dev/null || true)
     if [ -n "$_sr_info" ]; then
         _blocktime=$(printf '%s' "$_sr_info" | sed -n 's/^blocktime=//p' | head -1)
         _overlap=$(printf '%s' "$_sr_info" | sed -n 's/^overlap=//p' | head -1)
         _samprate=$(printf '%s' "$_sr_info" | sed -n 's/^samprate=//p' | head -1)
+        _device=$(printf '%s' "$_sr_info" | sed -n 's/^device=//p' | head -1)
     fi
     # ka9q-radio's defaults, and the ones get-samprate.sh falls back to.
     _blocktime="${_blocktime:-0.02}"
@@ -302,8 +304,10 @@ emit_transform_json() {
         esac
     }
 
-    # The rates this receiver can run at: the RX888's two, or a Hermes-Lite 2's one.
+    # The rates this receiver can run at: the RX888's two, a Hermes-Lite 2's one, or a
+    # Web-888's, which is the RX888's lower one.
     local _rates="$RATE_LOW $RATE_HIGH"
+    [ "$_device" = web888 ] && _rates="$RATE_LOW"
     [ "$_samprate" = "$RATE_HL2" ] && _rates="$RATE_HL2"
     local _rates_json="" _rate _name
     for _rate in $_rates; do
@@ -384,6 +388,11 @@ if [ -n "$_SR_INFO" ]; then
         IS_HL2=1
         FFT_SIZES="$fft_name"
         echo "  This is a Hermes-Lite 2: it has one sample rate, so ${fft_name} is all it needs."
+    elif [ "${device:-}" = web888 ]; then
+        # A Web-888: the RX888's lower rate, and so its transform, but no higher one.
+        IS_WEB888=1
+        FFT_SIZES="$fft_name"
+        echo "  This is a Web-888: it has one sample rate, so ${fft_name} is all it needs."
     elif [ "$fft_name" = "$FFT_HIGH" ]; then
         # At the high rate, generate for both — deliberately, and not symmetrically with
         # the low rate.
@@ -465,11 +474,14 @@ fi
 # --max-rate forces both even at the low rate: for a receiver about to be raised to
 # 129.6, so the wisdom is ready before the change rather than hours after it. At the high
 # rate both are already included and this changes nothing. A Hermes-Lite 2 has no
-# other rate, so for one it changes nothing either: adding the RX888's transforms would
-# spend hours on wisdom radiod never uses.
+# other rate, nor has a Web-888, so for one it changes nothing either: adding the RX888's
+# transforms would spend hours on wisdom radiod never uses.
 if [ $MAX_RATE -eq 1 ] && [ $IS_HL2 -eq 1 ]; then
     echo
     echo "--max-rate: a Hermes-Lite 2 has only one sample rate; generating ${FFT_SIZES} only."
+elif [ $MAX_RATE -eq 1 ] && [ $IS_WEB888 -eq 1 ]; then
+    echo
+    echo "--max-rate: a Web-888 has only one sample rate; generating ${FFT_SIZES} only."
 elif [ $MAX_RATE -eq 1 ]; then
     _added=0
     for _both in "$FFT_HIGH" "$FFT_LOW"; do
@@ -502,8 +514,9 @@ esac
 # ── Is this a transform set the community catalog carries? ────────────────────
 #
 # The catalog stores wisdom for the transforms the supported front end sample rates
-# produce, and nothing else: the RX888's two and the Hermes-Lite 2's one. A receiver
-# with a non-default blocktime or overlap lands on another name — the forward FFT length is
+# produce, and nothing else: the RX888's two (a Web-888 uses the first) and
+# the Hermes-Lite 2's one. A receiver with a non-default blocktime or overlap lands on
+# another name — the forward FFT length is
 # N = samprate x blocktime x overlap/(overlap-1) — and for those, local generation
 # works exactly as before but there is nothing to download and nothing to upload.
 #

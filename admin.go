@@ -4678,8 +4678,12 @@ func validateDecoderBandRange(band map[string]interface{}, rx ReceiverConfig) er
 		return nil // the caller's own frequency validation reports this
 	}
 	if hz < rx.MinFreq() || hz > rx.MaxFreq() {
-		return fmt.Errorf("cannot enable this band: %.3f MHz is outside the receiver's range (%.3f-%.3f MHz). Save it disabled, or raise the RX888 sample rate",
-			float64(hz)/1e6, float64(rx.MinFreq())/1e6, float64(rx.MaxFreq())/1e6)
+		what := "Save it disabled, or raise the RX888 sample rate"
+		if rx.Driver() != "rx888" {
+			what = "Save it disabled" // one sample rate: there is nothing to raise
+		}
+		return fmt.Errorf("cannot enable this band: %.3f MHz is outside the receiver's range (%.3f-%.3f MHz). %s",
+			float64(hz)/1e6, float64(rx.MinFreq())/1e6, float64(rx.MaxFreq())/1e6, what)
 	}
 	return nil
 }

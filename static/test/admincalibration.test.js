@@ -556,5 +556,32 @@ function pageSandbox(radiodConfig, { confirms = () => true } = {}) {
         assert.strictEqual(s._els.radiodConfigEditor.value, hl2With('10m'), 'unchanged');
     });
 
+    // ---- a Web-888: GPS corrects its clock, and it has one sample rate
+    const WEB888 = '[global]\nhardware = web888\n[web888]\ndevice = web888\nsamprate = 64800000\n';
+
+    t('a Web-888 is not calibrated here, and the message says why', () => {
+        const tg = H.radiodCalibrationTarget(WEB888);
+        assert.strictEqual(tg.device, 'web888');
+        const why = H.calibrationProblem(tg, 1e-6);
+        assert.ok(/Web-888/.test(why) && /GPS/.test(why), why);
+    });
+
+    t('sample rate: a Web-888 is fixed at 64.8 MSPS, with no switch to 129.6', () => {
+        const src = fs.readFileSync(path.join(STATIC, 'admin.html'), 'utf8');
+        const ctx = {};
+        vm.createContext(ctx);
+        vm.runInContext(src.match(/const RATE_HALF = .*/)[0].replace('const', 'var') + '\n'
+            + src.match(/const RATE_FULL = .*/)[0].replace('const', 'var') + '\n'
+            + src.match(/const FIXED_RATES = .*/)[0].replace('const', 'var') + '\n'
+            + ['radiodFrontendDevice', 'readRx888Samprate', 'radiodToggleTarget']
+                .map((n) => sliceBlock(src, `function ${n}(`, n)).join('\n'), ctx);
+        const rx = '[global]\nhardware = rx888\n[rx888]\nsamprate = 64800000\n';
+        assert.strictEqual(ctx.FIXED_RATES[ctx.radiodFrontendDevice(WEB888)], 64800000);
+        assert.strictEqual(ctx.radiodToggleTarget(WEB888), null);
+        assert.strictEqual(ctx.radiodToggleTarget(WEB888 + '[rx888]\nsamprate = 64800000\n'), null, 'an unused [rx888]');
+        assert.strictEqual(ctx.FIXED_RATES[ctx.radiodFrontendDevice(rx)], undefined);
+        assert.strictEqual(ctx.radiodToggleTarget(rx), 129600000);
+    });
+
     console.log(`\n${pass} passed${process.exitCode ? ', some FAILED' : ''}`);
 })();

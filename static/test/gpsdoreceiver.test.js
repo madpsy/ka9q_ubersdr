@@ -8,7 +8,7 @@
 //   * **Configure sends the chosen one's frequency**: 10 MHz for a Hermes-Lite 2,
 //     27 MHz for an RX888, saved, then output 1 enabled.
 //   * **The status line judges against this receiver**, not against 27 MHz.
-//   * **A server too old to send presets** still gets both, the RX888 first.
+//   * **A server too old to send presets** still gets them all, the RX888 first.
 //   * **Both pages carry the elements** the script is handed.
 
 const assert = require('assert');
@@ -132,10 +132,10 @@ t('close() ends the status stream', () => {
     assert.strictEqual(streams[0].closed, true);
 });
 
-t('with no presets from the server, both are offered and the RX888 is chosen', () => {
+t('with no presets from the server, all are offered and the RX888 is chosen', () => {
     const { G, els } = page();
     G.mount({ ...els, health: { enabled: true } });
-    assert.deepStrictEqual(els.select.children.map((o) => o.value), ['rx888', 'hl2']);
+    assert.deepStrictEqual(els.select.children.map((o) => o.value), ['rx888', 'hl2', 'web888']);
     assert.strictEqual(els.select.value, 'rx888');
     G.mount({ ...els, health: null });
     assert.strictEqual(els.select.value, 'rx888');

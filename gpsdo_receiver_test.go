@@ -47,6 +47,7 @@ func TestGPSDOReceiverFromRadiodConf(t *testing.T) {
 		{"RX888", []byte("[global]\nhardware = rx888\n[rx888]\nsamprate = 64800000\n"), "rx888", 27_000_000},
 		{"Hermes-Lite 2", []byte("[global]\nhardware = hl2\n[hl2]\ndevice = hl2\naddress = 169.254.63.21\n"), "hl2", 10_000_000},
 		{"HL2 under another section name", []byte("[global]\nhardware = hf\n[hf]\ndevice = hl2\n"), "hl2", 10_000_000},
+		{"Web-888", []byte("[global]\nhardware = web888\n[web888]\ndevice = web888\nsamprate = 64800000\n"), "web888", 10_000_000},
 		{"a config naming no hardware", []byte("[global]\nstatus = hf.local\n"), "rx888", 27_000_000},
 		{"no config at all", nil, "rx888", 27_000_000},
 	}
@@ -107,8 +108,8 @@ func TestGPSDOReceiverNoticesTheConfigChanging(t *testing.T) {
 	}
 }
 
-func TestGPSDOPresetsOfferBothReceivers(t *testing.T) {
-	if len(gpsdoPresets) != 2 || gpsdoPresets[0].ID != "rx888" || gpsdoPresets[1].ID != "hl2" {
+func TestGPSDOPresetsOfferEveryReceiver(t *testing.T) {
+	if len(gpsdoPresets) != 3 || gpsdoPresets[0].ID != "rx888" || gpsdoPresets[1].ID != "hl2" || gpsdoPresets[2].ID != "web888" {
 		t.Fatalf("presets %+v", gpsdoPresets)
 	}
 	if gpsdoMHz(27_000_000) != "27" || gpsdoMHz(10_000_000) != "10" || gpsdoMHz(10_500_000) != "10.5" {

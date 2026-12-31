@@ -80,14 +80,17 @@ type GPSDOPreset struct {
 
 // gpsdoPresets are the receivers UberSDR runs on, the RX888 first because it is
 // the default. The RX888 Mk II takes 27 MHz on REF IN; a Hermes-Lite 2 locks its
-// 76.8 MHz clock to a 10 MHz reference.
+// 76.8 MHz clock to a 10 MHz reference; a Web-888 takes 10 MHz on EXT CLK, once
+// ext_clock is on in its own config.
 var gpsdoPresets = []GPSDOPreset{
 	{ID: "rx888", Label: "RX888 Mk II", FrequencyHz: 27_000_000},
 	{ID: "hl2", Label: "Hermes-Lite 2", FrequencyHz: 10_000_000},
+	{ID: "web888", Label: "Web-888", FrequencyHz: 10_000_000},
 }
 
 // gpsdoPresetForDevice is the preset for a radiod front end driver: "hl2" is a
-// Hermes-Lite 2, and anything else (an RX888, or a config naming nothing) the RX888.
+// Hermes-Lite 2, "web888" a Web-888, and anything else (an RX888, or a config naming
+// nothing) the RX888.
 func gpsdoPresetForDevice(device string) GPSDOPreset {
 	for _, p := range gpsdoPresets {
 		if p.ID == device {
@@ -143,7 +146,7 @@ func gpsdoReceiverPreset() GPSDOPreset {
 }
 
 // gpsdoExpectedFrequencyHz is the reference this receiver takes: 27 MHz for an
-// RX888, 10 MHz for a Hermes-Lite 2.
+// RX888, 10 MHz for a Hermes-Lite 2 or a Web-888.
 func gpsdoExpectedFrequencyHz() int64 {
 	return gpsdoReceiverPreset().FrequencyHz
 }

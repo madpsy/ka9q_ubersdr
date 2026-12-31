@@ -11,6 +11,8 @@ The UberSDR website provides comprehensive installation instructions, setup guid
 ---
 
 > **Note:** This is currently designed for RX888 MKII SDR hardware. Coverage follows the radiod front end sample rate: 0-30 MHz (full HF) at the default 64.8 Msps, or 0-60 MHz — 6 m included — at 129.6 Msps. See `RECEIVER_SPAN.md`.
+>
+> Two receivers on Ethernet work instead of an RX888, each on a network port of its own: a Hermes-Lite 2 (0-36 MHz), installed with `--hl2=INTERFACE`, and a Web-888 (0-30 MHz) running [kiwi-offload](https://github.com/madpsy/kiwi-offload#web-888) from its [SD card image](https://github.com/madpsy/kiwi-offload/releases/tag/web888-card), installed with `--web888=INTERFACE`.
 
 ## Quick Start
 
@@ -18,12 +20,18 @@ The UberSDR website provides comprehensive installation instructions, setup guid
 
 > **⚠️ Important:**
 > - UberSDR only works on x86_64 machines and is not compatible with ARM devices like the Raspberry Pi
-> - Ensure your RX888 MKII is plugged in before running the installation
+> - Ensure your RX888 MKII is plugged in before running the installation (or the Web-888 or Hermes-Lite 2 connected straight to its own network port)
 
 Run this one-liner to install and start everything automatically:
 
 ```bash
 curl -fsSL https://ubersdr.org/install.sh | bash
+```
+
+With a Web-888 on the port `eth1` (`--hl2=eth1` for a Hermes-Lite 2):
+
+```bash
+curl -fsSL https://ubersdr.org/install.sh | bash -s -- --web888=eth1
 ```
 
 This will install Docker, fetch prebuilt images, and perform automated installation tasks to get you up and running quickly.

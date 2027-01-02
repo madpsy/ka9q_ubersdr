@@ -118,6 +118,11 @@ function directoryRow(inst) {
         version: inst.version || '',
         availableClients: typeof inst.available_clients === 'number' ? inst.available_clients : -1,
         maxClients: inst.max_clients || 0,
+        // Only lets in people who have its password (bypassed_users_only), or
+        // who come from an address it trusts.
+        passwordOnly: !!inst.bypassed_users_only,
+        // Asks listeners to show they are human before it lets them in.
+        humanCheck: !!inst.human_check,
         snr: inst.snr_0_30_mhz || 0,
         host: inst.host,
         port: inst.port || (inst.tls ? 443 : 80),

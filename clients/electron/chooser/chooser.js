@@ -560,6 +560,67 @@ function askPassword(row, done) {
     input.focus();
 }
 
+// What a receiver asks for before it lets somebody in, as icons beside its
+// callsign — the same two, in the same order, as the web directory. Beside the
+// callsign rather than on the key: the key says what is saved here, and these
+// say what the receiver wants, which stays true once a password is saved.
+//
+// Each shape is [tag, attributes]; a stroked one is drawn as a line, the rest
+// are filled.
+const ENTRY_MARKS = [
+    {
+        // A person with a tick.
+        wanted: (row) => row.humanCheck,
+        className: 'human-mark',
+        label: 'Requires human verification',
+        viewBox: '0 0 22 16',
+        width: 17,
+        shapes: [
+            ['circle', { cx: 7, cy: 4.2, r: 3.7 }],
+            ['path', { d: 'M0 16v-1.5a5.5 5.5 0 0 1 5.5-5.5h3a5.5 5.5 0 0 1 5.5 5.5V16z' }],
+            ['path', {
+                d: 'M14.2 6.6l2.3 2.4 4.3-4.9',
+                fill: 'none',
+                stroke: 'currentColor',
+                'stroke-width': 2.2,
+                'stroke-linecap': 'round',
+                'stroke-linejoin': 'round',
+            }],
+        ],
+    },
+    {
+        // A padlock.
+        wanted: (row) => row.passwordOnly,
+        className: 'password-mark',
+        label: 'Requires a password',
+        viewBox: '0 0 14 16',
+        width: 11,
+        shapes: [
+            ['path', { d: 'M3.5 7.5V4.6a3.5 3.5 0 0 1 7 0v2.9', fill: 'none', stroke: 'currentColor', 'stroke-width': 2 }],
+            ['rect', { x: 1, y: 7, width: 12, height: 9, rx: 1.6 }],
+        ],
+    },
+];
+
+const entryMarksOf = (row) => ENTRY_MARKS.filter((mark) => mark.wanted(row));
+
+function entryMark({ className, label, viewBox, width, shapes }) {
+    const node = el('span', `entry-mark ${className}`);
+    node.title = label;
+    node.setAttribute('role', 'img');
+    node.setAttribute('aria-label', label);
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    const attrs = { viewBox, width, height: 12, fill: 'currentColor', 'aria-hidden': 'true' };
+    for (const [name, value] of Object.entries(attrs)) svg.setAttribute(name, value);
+    for (const [tag, shape] of shapes) {
+        const part = document.createElementNS(SVG_NS, tag);
+        for (const [name, value] of Object.entries(shape)) part.setAttribute(name, value);
+        svg.appendChild(part);
+    }
+    node.appendChild(svg);
+    return node;
+}
+
 function keyButton(row, done) {
     const btn = el('button', 'ghost key-btn');
     // Explicit, because this one sits inside the address form, and a button in a
@@ -570,7 +631,7 @@ function keyButton(row, done) {
         btn.classList.toggle('set', !!row.hasPassword);
         btn.title = row.hasPassword
             ? 'A password is saved for this receiver — click to change or clear it'
-            : 'Set a password for this receiver (optional)';
+            : `Set a password for this receiver (${row.passwordOnly ? 'it requires one' : 'optional'})`;
         btn.setAttribute('aria-label', btn.title);
     };
     label();
@@ -1140,6 +1201,7 @@ function cardFor(row, actions) {
     const flag = countryFlag(row.countryCode);
     if (flag) title.appendChild(el('span', 'flag', flag));
     title.appendChild(el('span', null, row.callsign || row.name));
+    for (const mark of entryMarksOf(row)) title.appendChild(entryMark(mark));
     box.appendChild(title);
     if (row.name && row.name !== row.callsign) box.appendChild(el('div', 'popup-name', row.name));
 
@@ -1150,6 +1212,9 @@ function cardFor(row, actions) {
         facts.push(`${row.availableClients} of ${row.maxClients} slots free`);
     }
     if (row.grid) facts.push(row.grid);
+    // In words as well as icons: this card is where a touchscreen, which has no
+    // tooltips, gets to read what the icons on the row mean.
+    for (const mark of entryMarksOf(row)) facts.push(mark.label);
     if (!row.online) facts.push('Offline');
     for (const fact of facts) box.appendChild(el('div', 'popup-fact', fact));
 
@@ -1330,8 +1395,17 @@ function select(key, { fromMap } = {}) {
 
     const pin = markers.get(key);
     if (pin && !fromMap && map) {
+        // The card opens once the map has arrived, not as it sets off. Leaflet
+        // pans to make room for a card, and measured mid-flight that came out
+        // wrong: on a phone's short map the top of it, callsign and all, was
+        // left above the edge. Stopped first, so that the end of an earlier
+        // flight is not taken for the end of this one.
+        map.stop();
+        map.once('moveend', () => {
+            const now = markers.get(key);
+            if (selected === key && now) now.marker.openPopup();
+        });
         map.setView(pin.pos, Math.max(map.getZoom(), PICK_ZOOM), { animate: true });
-        pin.marker.openPopup();
     }
 }
 
@@ -1486,6 +1560,7 @@ function directoryRow(row) {
         top.appendChild(flagEl);
     }
     top.appendChild(el('span', 'call', row.callsign || row.name));
+    for (const mark of entryMarksOf(row)) top.appendChild(entryMark(mark));
     top.appendChild(el('span', 'spacer'));
 
     if (row.conditionSnr != null) {

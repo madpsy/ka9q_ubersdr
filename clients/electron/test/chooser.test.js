@@ -176,7 +176,18 @@ function fakeLeaflet(log, doc) {
             log.push(['map', id, opts]);
             return {
                 _zoom: 2,
-                setView(ll, z) { log.push(['setView', ll, z]); this._zoom = z; return this; },
+                _once: [],
+                stop() { return this; },
+                once(ev, fn) { assert.strictEqual(ev, 'moveend'); this._once.push(fn); return this; },
+                // Arrives at once, unless a test holds it in flight to see what
+                // happens before it does.
+                setView(ll, z) {
+                    log.push(['setView', ll, z]);
+                    this._zoom = z;
+                    if (!log.inFlight) this.arrive();
+                    return this;
+                },
+                arrive() { log.map = this; for (const fn of this._once.splice(0)) fn(); },
                 fitBounds(b, o) { log.push(['fitBounds', b.pts, o]); return this; },
                 getZoom() { return this._zoom; },
                 // A map in a hidden panel measures its container as nothing, and
@@ -929,6 +940,57 @@ ta('a row carries distance, free slots and the bands worth trying', async () => 
     assert.deepStrictEqual(bands, ['20']);
 });
 
+ta('a receiver that requires a password says so beside its callsign', async () => {
+    const ctx = load(fakeApi({
+        directory: async () => [{ ...DIR[0], passwordOnly: true }, { ...DIR[1], passwordOnly: false }, DIR[2]],
+    }), { leaflet: true });
+    await settled();
+    const rows = ctx.document.getElementById('dir-list').children;
+    const byCall = (c) => rows.find((r) => r.find((n) => n.has('call')).textContent === c);
+
+    const top = byCall('VK2ABC').find((n) => n.has('drow-top')).children;
+    const mark = top[top.findIndex((n) => n.has('call')) + 1];
+    assert.ok(mark.has('password-mark'), 'directly to the right of the callsign');
+    assert.strictEqual(mark.title, 'Requires a password');
+    assert.match(byCall('VK2ABC').find((n) => n.has('key-btn')).title, /requires one/);
+
+    for (const open of ['G4XYZ', 'W1DED']) {   // said no, and did not say
+        assert.strictEqual(byCall(open).find((n) => n.has('password-mark')), null, open);
+        assert.match(byCall(open).find((n) => n.has('key-btn')).title, /optional/);
+    }
+
+    // The map's card says it in words too, for a screen with no tooltips.
+    const card = ctx.cardFor({ ...DIR[0], passwordOnly: true }, true);
+    assert.ok(card.find((n) => n.has('popup-title')).find((n) => n.has('password-mark')));
+    assert.ok(card.find((n) => n.has('popup-fact') && n.textContent === 'Requires a password'));
+    assert.strictEqual(ctx.cardFor(DIR[1], true).find((n) => n.has('password-mark')), null);
+});
+
+ta('a receiver that wants a human check says so, ahead of the padlock', async () => {
+    const ctx = load(fakeApi({
+        directory: async () => [
+            { ...DIR[0], humanCheck: true, passwordOnly: true }, { ...DIR[1], humanCheck: true }, DIR[2],
+        ],
+    }), { leaflet: true });
+    await settled();
+    const titles = {};
+    for (const row of ctx.document.getElementById('dir-list').children) {
+        const top = row.find((n) => n.has('drow-top')).children;
+        const at = top.findIndex((n) => n.has('call'));
+        titles[top[at].textContent] = top.slice(at + 1).filter((n) => n.has('entry-mark')).map((n) => n.title);
+        // The check is done on the receiver's own page: it is not a password.
+        if (top[at].textContent === 'G4XYZ') assert.match(row.find((n) => n.has('key-btn')).title, /optional/);
+    }
+    assert.deepStrictEqual(titles, {
+        VK2ABC: ['Requires human verification', 'Requires a password'],
+        G4XYZ: ['Requires human verification'],
+        W1DED: [],
+    });
+    const card = ctx.cardFor({ ...DIR[1], humanCheck: true }, true);
+    assert.ok(card.find((n) => n.has('popup-title')).find((n) => n.has('human-mark')));
+    assert.ok(card.find((n) => n.has('popup-fact') && n.textContent === 'Requires human verification'));
+});
+
 ta('stale conditions are not drawn as conditions', async () => {
     // An instance that stopped reporting an hour ago is not a receiver hearing
     // 40 dB on 20m; it is a receiver nobody has heard from.
@@ -1202,6 +1264,24 @@ ta('hovering a row raises its pin, and lets go of it', async () => {
     await settled();
     bare.document.getElementById('dir-list').children[0].dispatch('mouseenter');
     assert.strictEqual(drawn(bare, 'openTooltip').length, 0);
+});
+
+ta('the card waits for the map to arrive, and only the last pick gets one', async () => {
+    const ctx = load(dirApi(), { leaflet: true });
+    await settled();
+    const rows = ctx.document.getElementById('dir-list').children;
+    rows[0].dispatch('click');                      // arrives; gives us the map
+    const before = drawn(ctx, 'openPopup').length;
+    assert.strictEqual(before, 1);
+
+    ctx.log.inFlight = true;
+    rows[1].dispatch('click');
+    rows[2].dispatch('click');
+    assert.strictEqual(drawn(ctx, 'openPopup').length, before, 'not while it is moving');
+    ctx.log.map.arrive();
+    const opened = drawn(ctx, 'openPopup').slice(before);
+    assert.strictEqual(opened.length, 1);
+    assert.deepStrictEqual(opened[0][1], drawn(ctx, 'setView').pop()[1]);
 });
 
 ta('a callsign from the directory cannot become markup on a pin', async () => {

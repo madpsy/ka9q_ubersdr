@@ -544,6 +544,13 @@ select {
 .drow .call { font-weight: 600; letter-spacing: 0.3px; }
 .drow .flag { font-size: 13px; }
 
+/* What a receiver asks for before it lets somebody in — a human check, a
+   password — in the web directory's colours. On the row and on the map's card
+   alike. */
+.entry-mark { display: inline-flex; align-items: center; flex-shrink: 0; }
+.human-mark { color: #7dd3fc; }
+.password-mark { color: #fbbf24; }
+
 .dot {
     width: 8px;
     height: 8px;

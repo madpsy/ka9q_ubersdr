@@ -16,7 +16,7 @@ Copied on 2026-08-11. Four of the five `.js` files are still byte-for-byte
 identical and deliberately unmodified — they are the merge base that matters.
 `multi_monitor.js` has since taken two local changes, listed under "What has
 diverged since", and upstream's `listenable()`, which leaves out receivers that
-want a human check. `index.html` has two, described under "What the page needs" and
+want a human check or a password. `index.html` has two, described under "What the page needs" and
 "Registering a session" below.
 
 ## Smart Listen

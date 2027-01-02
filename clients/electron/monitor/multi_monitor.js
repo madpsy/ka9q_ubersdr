@@ -815,9 +815,9 @@ window.confirmNavAway        = confirmNavAway;
 
 // ─── API ─────────────────────────────────────────────────────────────────────
 
-// A receiver that wants a human check can only be listened to on its own page
+// A receiver that wants a human check or a password can only be listened to on its own page
 function listenable(instances) {
-    return (instances || []).filter(inst => !inst.human_check);
+    return (instances || []).filter(inst => !inst.human_check && !inst.bypassed_users_only);
 }
 
 async function loadInstances() {

@@ -154,7 +154,8 @@ unreachable, and hovering never moves the map: a pointer crossing the list on it
 way somewhere else should not drag the view through half the world.
 
 The list itself follows the web directory's minimal view: online dot, flag,
-callsign, average FT8 SNR, free slots, name with a sun or moon, place and
+callsign, an icon if it requires human verification and a padlock if it requires
+a password, average FT8 SNR, free slots, name with a sun or moon, place and
 distance, and a badge for every band currently at fair or better. Conditions
 older than half an hour are not drawn at all — an instance that stopped
 reporting an hour ago is not a receiver hearing 40 dB on 20 m, it is a receiver
